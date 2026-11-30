@@ -325,6 +325,37 @@ class AiSegDetector:
 
         return convert(merged, frame, cfg, started_ns=t0, sources=sources, rot_infer_ms=raw_rot.infer_ms)
 
+    def warmup(self, height: int, width: int, channels: int = 3) -> int:
+        """운영과 같은 predict 인자로 검은 uint8 영상(crop 크기)을 추론해 GPU 커널을 미리 준비한다. 추론 횟수를 돌려준다.
+
+        결과는 출력 계약만 확인하고 버린다(관측·결과로 만들지 않음). 90° 추론을 켠 설정이면 돌린 영상도 한 번 추론한다.
+        `every_n` 차례 계산(`_infer_calls`)은 바꾸지 않는다. 준비한 스레드에서만 부른다. 실패는 예외 그대로 올린다.
+        """
+        if self._model is None:
+            raise RuntimeError("AiSegDetector.warmup() before prepare()")
+
+        if threading.get_ident() != self._owner_thread:
+            raise RuntimeError("AiSegDetector must be called from the thread that ran prepare()")
+
+        for name, value in (("height", height), ("width", width), ("channels", channels)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"warmup {name} must be a positive int: {value!r}")
+
+        cfg = self._config
+        quantize = 16 if cfg.half else None
+        image = np.zeros((height, width, channels), np.uint8)
+
+        self._predict(image, quantize)
+
+        rot = cfg.rotate90_pass
+
+        if rot is None:
+            return 1
+
+        self._predict(rotate_crop(image, rot.direction), quantize)
+
+        return 2
+
     def _predict(self, image, quantize) -> RawSegOutput:
         """영상 하나를 운영 인자로 predict해 원시 출력으로 바꾼다(계약 위반은 ValueError)."""
         cfg = self._config

@@ -173,12 +173,13 @@ class RoundTripTest(Base):
         self.assertEqual(px.summary()["results"], 4)
 
     def test_prepare_info_keys_and_child_env(self):
-        """model_ready 정보는 단일 프로세스와 같은 키 + infer_process이고, 자식 env에는 자동 설치 방지 변수가 있다."""
+        """model_ready 정보는 단일 프로세스와 같은 키 + infer_process·warmup(#466)이고, 자식 env에는 자동 설치 방지 변수가 있다."""
         local = fake.make(self.cfg)
         keys = set(local.prepare())
         info = self.proxy(torch_threads=3).prepare()
 
-        self.assertEqual(set(info) - {"infer_process"}, keys)
+        self.assertEqual(set(info) - {"infer_process", "warmup"}, keys)
+        self.assertIn("warmup", info)
         self.assertEqual(info["env"], {"YOLO_AUTOINSTALL": "false", "YOLO_OFFLINE": "1"})
         ip = info["infer_process"]
         self.assertEqual((ip["factory"], ip["torch_threads_requested"], ip["torch_threads"]),
@@ -365,6 +366,131 @@ class PrepareFailureTest(Base):
 
         self.assertEqual(ctx.exception.kind, LOAD)
         self.assertIn("returncode=9", ctx.exception.cause)
+
+
+class WarmupTest(Base):
+    """준비 단계 워밍업(#466): ready 전에 빈 영상 한 번, 결과는 밖으로 나가지 않고 실패는 모델 준비 실패."""
+
+    def predict_log(self):
+        """자식 predict 기록 파일 경로와 그 파일을 쓰게 하는 환경."""
+        path = os.path.join(self.dir.name, "predicts.txt")
+
+        return path, {"FAKE_PREDICT_LOG": path}
+
+    @staticmethod
+    def read_log(path):
+        """predict 기록 줄 목록("높이 너비 최대픽셀")."""
+        if not os.path.exists(path):
+            return []
+
+        with open(path, encoding="utf-8") as f:
+            return f.read().split("\n")[:-1]
+
+    def test_warmup_runs_once_on_blank_image_before_ready(self):
+        """prepare가 돌아오기 전에 기본 크기(720×1280) 검은 영상으로 predict가 정확히 한 번 돌고, 작업·결과 계수는 0이다."""
+        path, extra = self.predict_log()
+        px = self.proxy(env=self.env(**extra))
+
+        info = px.prepare()
+
+        self.assertEqual(self.read_log(path), ["720 1280 0"])
+        self.assertEqual((info["warmup"]["shape"], info["warmup"]["passes"]), ([720, 1280, 3], 1))
+        self.assertGreaterEqual(info["warmup"]["ms"], 0.0)
+        self.assertEqual(info["infer_process"]["warmup_ms"], info["warmup"]["ms"])
+        self.assertEqual({k: px.summary()[k] for k in ("jobs", "results", "cancelled")},
+                         {"jobs": 0, "results": 0, "cancelled": 0})
+
+        _, job = self.job(image(), seq=0)
+        obs, _ = px(job, CancelToken())
+
+        self.assertEqual(obs.job_seq, 0)
+        self.assertEqual(len(self.read_log(path)), 2)   # 첫 실제 작업이 둘째 predict
+        self.assertEqual(px.summary()["results"], 1)
+
+    def test_warmup_uses_roi_size(self):
+        """ROI가 있는 설정이면 워밍업 영상은 ROI(crop) 크기다."""
+        path, extra = self.predict_log()
+        cfg_path = self.write_cfg("roi.json", weights_path=self.weights, weights_sha256=self.sha, roi=[10, 5, 120, 80])
+        px = self.proxy(cfg=load_ai_config(cfg_path), cfg_path=cfg_path, env=self.env(**extra))
+
+        info = px.prepare()
+
+        self.assertEqual((self.read_log(path), info["warmup"]["shape"]), (["80 120 0"], [80, 120, 3]))
+
+    def test_warmup_off_when_timeout_none(self):
+        """warmup_timeout_s=None이면 워밍업 predict가 없고(실패 동작도 안 탐) ready 정보에 warmup이 없다."""
+        path, extra = self.predict_log()
+        px = self.proxy(warmup_timeout_s=None, env=self.env(FAKE_WARMUP="raise", **extra))
+
+        info = px.prepare()
+
+        self.assertEqual(self.read_log(path), [])
+        self.assertNotIn("warmup", info)
+        self.assertIsNone(info["infer_process"]["warmup_ms"])
+        self.assertIsNone(px.warmup_timeout_s)
+
+    def test_warmup_delay_is_measured(self):
+        """워밍업이 0.4 s 걸리면 warmup_ms가 400 이상이고 준비는 성공한다."""
+        px = self.proxy(env=self.env(FAKE_WARMUP="delay", FAKE_WARMUP_S="0.4"))
+
+        info = px.prepare()
+
+        self.assertGreaterEqual(info["warmup"]["ms"], 400.0)
+        self.assertIsNone(px.failed)
+
+    def test_warmup_timeout_is_load_failed_and_child_ended(self):
+        """워밍업이 한도(0.5 s)를 넘으면 MODEL_LOAD_FAILED(warmup_timeout), 실패 상태이고 자식은 끝나 있다."""
+        px = self.proxy(warmup_timeout_s=0.5, env=self.env(FAKE_WARMUP="hang"))
+        t0 = time.monotonic()
+
+        with self.assertRaises(ModelPrepareError) as ctx:
+            px.prepare()
+
+        self.assertLess(time.monotonic() - t0, 5.0)
+        self.assertEqual(ctx.exception.kind, LOAD)
+        self.assertTrue(ctx.exception.cause.startswith("warmup_timeout"), ctx.exception.cause)
+        self.assertTrue(px.failed.startswith("warmup_timeout"), px.failed)
+        self.assertIsNotNone(px._proc.poll())
+
+        _, job = self.job(image())
+
+        with self.assertRaises(InferProcessError):
+            px(job, CancelToken())
+
+    def test_warmup_exception_is_load_failed(self):
+        """워밍업 predict 예외는 MODEL_LOAD_FAILED(warmup_error: 예외형: 메시지)이고 정상 준비로 바뀌지 않는다."""
+        px = self.proxy(env=self.env(FAKE_WARMUP="raise"))
+
+        with self.assertRaises(ModelPrepareError) as ctx:
+            px.prepare()
+
+        self.assertEqual((ctx.exception.kind, ctx.exception.cause),
+                         (LOAD, "warmup_error: RuntimeError: fake warmup failure"))
+        self.assertIsNotNone(px.failed)
+
+    def test_child_death_during_warmup_is_load_failed(self):
+        """워밍업 중 자식이 죽으면 MODEL_LOAD_FAILED(종료 코드 포함)."""
+        px = self.proxy(env=self.env(FAKE_WARMUP="die"))
+
+        with self.assertRaises(ModelPrepareError) as ctx:
+            px.prepare()
+
+        self.assertEqual(ctx.exception.kind, LOAD)
+        self.assertIn("returncode=11", ctx.exception.cause)
+
+    def test_warmup_argument_validation(self):
+        """워밍업 한도는 None 또는 유한 양수, 크기는 (높이, 너비) 양의 정수다. 그 밖은 ValueError."""
+        for bad in (0, -1.0, float("inf"), float("nan"), True, "1"):
+            with self.subTest(timeout=bad):
+                with self.assertRaises(ValueError):
+                    ProcessAiSegDetector(self.cfg, self.cfg_path, warmup_timeout_s=bad)
+
+        for bad in ((720,), (0, 10), (10, True), [720, 1280], (720.0, 1280)):
+            with self.subTest(shape=bad):
+                with self.assertRaises(ValueError):
+                    ProcessAiSegDetector(self.cfg, self.cfg_path, warmup_shape_hw=bad)
+
+        self.assertEqual(ProcessAiSegDetector(self.cfg, self.cfg_path).warmup_timeout_s, 30.0)
 
 
 class JobFailureTest(Base):
@@ -606,6 +732,43 @@ class RunnerTest(Base):
         self.assertIn("detect_timeout", causes)
         self.assertTrue(any(r["kind"] == "model_ready" and "infer_process" in r for r in recs), recs)
         self.assertEqual((px.summary()["late_replies"], px.failed), (1, None))
+
+    def test_warmup_does_not_use_first_detection_window(self):
+        """워밍업(0.3 s)은 첫 검출 기회를 쓰지 않는다: 1 s 걸리는 첫 실제 작업이 첫 상한(3 s)을 받아 완료되고 기록은 실제 작업뿐이다."""
+        px = self.proxy(env=self.env(FAKE_WARMUP="delay", FAKE_WARMUP_S="0.3", FAKE_DELAY_S="1.0"))
+        stream, err = io.StringIO(), io.StringIO()
+        res = run(self.frames([image(fake.DELAY), image(pos=3)]),
+                  settings(detector_config=self.cfg, profile=profile(width=W, height=H, calibration_id=CAL)),
+                  PipelineLog(JsonlRecorder(stream)), run_id=RUN_ID, detector=px, prepare=px.prepare,
+                  detector_takes_token=True, config=watch(3.0, 0.3, grace=0.3, warmup_timeout_s=5.0), stderr=err,
+                  clock_ns=FakeClock())
+        recs = lines(stream)
+        process = [(r["job_seq"], r["status"]) for r in recs if r["kind"] == "process"]
+
+        self.assertEqual((res.exit_code, res.timeouts), (0, 0), err.getvalue())
+        self.assertEqual(process, [(0, "COMPLETED"), (1, "COMPLETED")])
+        self.assertEqual([r for r in recs if r["kind"] == "event"], [])
+        ready = [r for r in recs if r["kind"] == "model_ready"]
+        self.assertEqual(len(ready), 1)
+        self.assertGreaterEqual(ready[0]["warmup"]["ms"], 300.0)
+
+    def test_runner_warmup_timeout_is_model_load_failure(self):
+        """워밍업 한도 초과는 실행기에서 프레임 없는 MODEL_LOAD_FAILED(warmup_timeout) 사건 1건 + 종료 1이다."""
+        px = self.proxy(warmup_timeout_s=0.4, env=self.env(FAKE_WARMUP="hang"))
+        stream, err = io.StringIO(), io.StringIO()
+        res = run(self.frames([image()]),
+                  settings(detector_config=self.cfg, profile=profile(width=W, height=H, calibration_id=CAL)),
+                  PipelineLog(JsonlRecorder(stream)), run_id=RUN_ID, detector=px, prepare=px.prepare,
+                  detector_takes_token=True, config=watch(3.0, 0.3, grace=0.3, warmup_timeout_s=0.4), stderr=err,
+                  clock_ns=FakeClock())
+        recs = lines(stream)
+        events = [(r["invalidation_kind"], r["cause"], r["job_seq"]) for r in recs if r["kind"] == "event"]
+
+        self.assertEqual((res.exit_code, res.stop_reason), (1, "model_load_failed"))
+        self.assertEqual(len(events), 1)
+        self.assertEqual((events[0][0], events[0][2]), ("MODEL_LOAD_FAILED", None))
+        self.assertTrue(events[0][1].startswith("warmup_timeout"), events[0])
+        self.assertEqual([r for r in recs if r["kind"] in ("process", "model_ready")], [])
 
     def test_runner_marks_job_failed_when_child_dies(self):
         """자식이 죽으면 그 작업은 INFERENCE_ERROR 실패이고 대리 객체는 실패 상태다(실행 종료 처리는 run_pipeline 몫)."""

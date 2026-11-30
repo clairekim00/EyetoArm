@@ -1,6 +1,6 @@
 # A 담당 비전 상세설계
 
-문서 버전 1.44 · 설계 초안 · 갱신 2026-11-30
+문서 버전 1.45 · 설계 초안 · 갱신 2026-11-30
 
 | 버전 | 날짜 | 변경 |
 |---|---|---|
@@ -73,6 +73,7 @@
 | 1.42 (§12.1 부품 표기, B로 넘어간 내용 삭제) | 2026-11-28 | §12.1 끝 문단 A 확정 사항의 최종 부품을 M6×12에서 M3×20으로 고침(2026-11-20 팀 회의 결정, §12 클래스 행과 맞춤). 설계 결정 변경 없음. §7.1 평가 장면 생성과 §10 통합시험 결과의 M6×12는 그때의 기록이라 그대로 둠. 4~5주차 담당 교대로 B가 맡게 된 스마트폰 실연결·자세 모델·관절점 출력을 지움: §1 목표 문장, §2 운영 경로의 관절점과 사람 자세 제어 흐름(계획서 §2.7·§11.2 참조로 바꿈), §3 그림의 스마트폰 입력·자세 경로, 모듈 표 `human_pose.py`·`phone.py`, 입력 소스 표 스마트폰 행, §10 완료 기준의 담당 표기, §12 자세 모델 행과 확정 사항의 스마트폰·사람 자세 표기, §13 제목·사람 자세 행·world 관절점 문장, §13.2 본문(번호만 남김), §1 AI 문단의 자세 모델 문장. 2026-11-11·11-15 구현 상태 기록은 그때 기록이라 그대로 둠. 1주차 계획과 변경 이력은 그때 기록이라 그대로 둠 |
 | 1.43 (스마트폰 카메라 삭제) | 2026-11-30 | A 결정 2026-11-30: 자세 추정 일정이 빠져 실제 스마트폰 카메라 내용 삭제, 코드는 그대로. 구현 상태 문단 두 곳(2026-11-11·11-15)의 스마트폰 입력, §5.1 시간 기준 문장의 `PHONE_CAPTURE`, §11 1주차 줄의 「스마트폰 어댑터·설정 형식만 준비」, §11.2 교대 표의 「스마트폰 실연결」을 지움. 지난 이력 줄은 그대로 |
 | 1.44 (§11 4~5주차를 계획서 2.0에 맞춤) | 2026-11-30 | A 결정 2026-11-30: §11 4~5주차를 계획서 2.0(물류 연동, 교대 A → C 기능 등, 12/16 발표)에 맞춤. §11 표의 4·5주차 줄을 C 기능(로봇 모델·실행) 작업으로 바꾸고, §11.2를 다시 씀(제목, 새 교대 표, 기간 11-30~12-16, 계획서 §8·§9의 C 기능 칸과 최종 통합·시험만으로 만든 날짜 표, 줄이는 순서, 맞출 것). 2026-11-26 팀 결정 교대와 사람 자세 일정(11-27~12-17)은 대체. 1~3주차와 §11.1은 그대로 |
+| 1.45 (준비 단계 워밍업 추론) | 2026-11-30 | A 결정 2026-11-30: 준비 단계 워밍업 추론, 2026-11-15 계획의 「워밍업 안 함」을 바꿈. 이유: 2026-11-15 계획은 첫 predict의 장치 준비 비용을 2~4 s로 보고 첫 검출 10 s 안에 두었으나, GPU 커널 캐시가 비면 첫 추론이 15.05~17.65 s(#465 측정)라 한도를 넘고, 영상 칸 2개가 묶여 `infer_process_stalled`(종료 1)로 끝나며 감독 스크립트가 다시 띄우지 않아 목표 0건이었음(#456 6단계 무효 2회). 11 s로 늘려도 막지 못함. 추론 자식이 모델을 불러온 뒤 빈 영상으로 한 번 추론하고 `ready`를 보냄(한도 30 s, 넘거나 예외면 MODEL_LOAD_FAILED `warmup_timeout`·`warmup_error`). 첫 검출 10 s·이후 1 s는 그대로. §3 프로세스 구성, §4 준비·감시, §9 상한·조절·기록 표를 고침 |
 | 1.44 (바뀐 계획으로 다른 절 최신화) | 2026-11-30 | A 결정 2026-11-30(「설계서 변경된 내용에 맞춰 최신화」): 4~5주차 사람 자세를 전제로 한 문장을 계획서 2.0에 맞춤. §2 운영 경로의 사람 자세 제어 항목에 설계 기록·일정에서 빠짐 표시와 4~5주차 물류 연동 참조, §7.1 4~5주차 문장, §10 현재 완료 기준의 사람 제어 완료, §12 표본 수 행의 「4주차 사람 제어 평가 전」, §13.2 삭제 사유 문장을 고침. 지난 이력, 1주차 기록, 구현 상태 기록(2026-11-11·11-15)은 그대로 |
 
 ## 1. 목적과 적용 범위
@@ -139,7 +140,7 @@ flowchart LR
 
 A·B는 WSL의 한 파이프라인(같은 프로세스 제안)에서 자료형·함수 호출로 연결합니다(A 확정: 분리 ROS 인터페이스 없음). 운영 GUI는 Windows의 별도 프로세스이므로 A는 결과 객체를 D에게 직접 넘기지 않습니다(이전의 「D에게 결과 객체 전달」·버퍼 공유 제안은 같은 프로세스 전제였음). 입력 수신과 영상 처리는 A 파이프라인에서 수행하고, GUI 객체는 D가 GUI 스레드에서만 갱신합니다.
 
-**프로세스 구성(2026-11-22 기준).** A 파이프라인은 WSL의 프로세스 하나이고, 실시간 AI 실행(`--ros-link --detector ai`)에서는 AI 추론만 **자식 프로세스 하나**로 분리합니다(기본 켬, `--no-infer-process`로 끔). 저장 영상·capture·평가 경로는 기본 끔이며 `--infer-process`로 켭니다. 시험에서 모델을 주입하면 자식으로 넘길 수 없으므로 끔이고, 주입하면서 켜면 인자 오류입니다. 분리 근거는 A 프로세스 안 Python 스레드(B center 영상 그리기·TF 수신·영상 수신)와 ultralytics 추론의 GIL 경합입니다(A 작업 기록 #258: c_stack 구성 링크 detect 16.7 Hz, GIL을 놓는 같은 비율의 CPU 부하로는 저하 없음).
+**프로세스 구성(2026-11-22 기준).** A 파이프라인은 WSL의 프로세스 하나이고, 실시간 AI 실행(`--ros-link --detector ai`)에서는 AI 추론만 **자식 프로세스 하나**로 분리합니다(기본 켬, `--no-infer-process`로 끔). 저장 영상·capture·평가 경로는 기본 끔이며 `--infer-process`로 켭니다. 시험에서 모델을 주입하면 자식으로 넘길 수 없으므로 끔이고, 주입하면서 켜면 인자 오류입니다. 분리 근거는 A 프로세스 안 Python 스레드(B center 영상 그리기·TF 수신·영상 수신)와 ultralytics 추론의 GIL 경합입니다(A 작업 기록 #258: c_stack 구성 링크 detect 16.7 Hz, GIL을 놓는 같은 비율의 CPU 부하로는 저하 없음). **준비 단계 워밍업(A 결정 2026-11-30, #466):** 자식은 모델을 불러온 뒤 `loaded`를 보내고, 운영과 같은 predict 인자로 검은 영상(ROI가 있으면 ROI 크기, 없으면 720×1280)을 한 번 추론한 다음 `ready`를 보냅니다. 결과는 관측·결과·사건 어디에도 내보내지 않고 프레임·`job_seq`를 만들지 않으며 첫 검출 기회를 쓰지 않습니다. 부모는 `loaded`부터 워밍업 한도(기본 30 s, `--warmup-timeout`) 안에 `ready`가 없으면 자식을 끝내고 MODEL_LOAD_FAILED(`warmup_timeout`), 워밍업 예외는 MODEL_LOAD_FAILED(`warmup_error`)입니다. GPU 커널 캐시가 빈 첫 추론(15.05~17.65 s, #465)을 첫 작업 대신 준비에서 치르기 위함입니다. 같은 프로세스 경로(`--no-infer-process`, `view_live_detection.py`)는 운영(c_stack)에 쓰지 않아 워밍업을 넣지 않았습니다.
 
 - 부모는 영상을 공유 메모리 슬롯 2개로 넘기고 결과를 전용 socketpair로 받습니다. 요청 번호로 늦은 응답을 버리고, 취소는 유예 0.2 s 안에 처리합니다.
 - 자식이 죽으면 그 작업은 `INFERENCE_ERROR`로 실패하고, 취소한 요청에 5 s 넘게 답이 없으면 멈춤으로 봅니다. 두 경우와 준비 실패는 실행을 종료 코드 1로 끝냅니다. 자동 재기동이나 단일 프로세스 대체 실행은 하지 않습니다.
@@ -885,7 +886,7 @@ ros2 topic hz /overview_cam/image
 | 경로 | 저장 FramePacket → `AiSegConfig`(고정 설정 스냅샷) → ROI 뷰(BGR 그대로) → ultralytics `predict(retina_masks=True)` → 마스크(=crop 해상도)에서 `RETR_CCOMP` 윤곽 → ROI 오프셋만 더한 원본 px 다각형 → `AiSegResult` + 표시용 무효 `PlanarObservation` → 기존 terminal·기록·감시·CLI |
 | 관측 | 항상 `valid=False`. 관측면·계산 윤곽·선택·표시 마스크·관측 단위 class/confidence는 None, 인스턴스별 클래스·점수는 표시 결과·기록에. 사유: CALIBRATION_MISMATCH > TOP_FACE_UNRESOLVED(대상이 여럿이어도, 개발 구현안 Q2) > CONTOUR_CLIPPED(거부 없이 잘림) > NO_OBJECT |
 | 후보 판정 | 거부 순서 비대상 → 점수 미달 → 기하 없음(EMPTY) → 작은 마스크(SMALL). polygon 유무는 기하(바깥 윤곽 3점 이상·면적 > 0)로만 정함. `candidate_count`=대상·점수 통과 수 |
-| 준비·감시 | 모델 준비(파일·sha256·`YOLO_AUTOINSTALL=false`/`YOLO_OFFLINE=1`·import·생성·task·names·장치)는 검출 worker에서 `model_load_timeout_s`(개발 10 s, **A 임시값**)로 감시. 첫 검출 10 s·이후 1 s(A 확정 개발값)는 그대로이며 준비가 첫 기회를 쓰지 않음. 준비 실패는 프레임 없는 MODEL_LOAD_FAILED·MODEL_CONFIG_INVALID 사건 1건 + 프레임 없이 종료 1. 작업 중 설정 불일치(ROI·시작 설정·class_map 밖 클래스)는 MODEL_CONFIG_INVALID 작업 실패, 출력 계약 위반(NaN 마스크·비retina 해상도 등)은 INFERENCE_ERROR. 자동 OpenCV 대체 실행 없음 |
+| 준비·감시 | 모델 준비(파일·sha256·`YOLO_AUTOINSTALL=false`/`YOLO_OFFLINE=1`·import·생성·task·names·장치)는 검출 worker에서 `model_load_timeout_s`(개발 10 s, **A 임시값**)로 감시. 첫 검출 10 s·이후 1 s(A 확정 개발값)는 그대로이며 준비가 첫 기회를 쓰지 않음. **워밍업(A 결정 2026-11-30):** 추론 프로세스를 켜면 준비 끝에 빈 영상 워밍업 추론 1회(한도 `warmup_timeout_s` 기본 30 s, 부모가 셈). 실행기 준비 감시 기한은 `model_load_timeout_s + warmup_timeout_s`(기본 40 s)로 뒤를 받침. 워밍업 초과·예외는 MODEL_LOAD_FAILED(`warmup_timeout`·`warmup_error`)이며 정상 무검출로 바꾸지 않음. 이유: 캐시 빈 첫 추론 15~17.7 s가 첫 검출 10 s를 넘어 `infer_process_stalled`로 끝났음(#456·#465). 준비 실패는 프레임 없는 MODEL_LOAD_FAILED·MODEL_CONFIG_INVALID 사건 1건 + 프레임 없이 종료 1. 작업 중 설정 불일치(ROI·시작 설정·class_map 밖 클래스)는 MODEL_CONFIG_INVALID 작업 실패, 출력 계약 위반(NaN 마스크·비retina 해상도 등)은 INFERENCE_ERROR. 자동 OpenCV 대체 실행 없음 |
 | CLI | `scripts/run_pipeline.py --detector ai --ai-config JSON [--model-load-timeout SEC] [--log-instance-geometry]`. 기본은 `--detector opencv`이며 torch·ultralytics를 import하지 않음. 신뢰도 기준은 설정 JSON `conf_threshold`로 조절(ROS 파라미터 없음) |
 
 R4 local smoke(실제 로컬 가중치 `outputs/pilot_640_1280/p640/weights/best.pt` = yolo11n-seg 640 학습, 추론 imgsz 1280, conf 0.25 개발 참고값, ultralytics 8.4.211·torch 2.11.0+cu128·RTX 5080, 저장 입력에 보정 프로파일 없음): Gazebo 평가 영상 20장(GPU·CPU·GPU+ROI 100,60,1080,600), 공개 test 20장(GPU), 합성 빈 영상 1장(GPU) 다섯 조건이 모두 종료 0·시간 초과 0·멈춤 0이었습니다. 다각형·박스는 원본(ROI 실행은 ROI) 범위 밖이 0개이고, 빈 영상은 인스턴스 0개였습니다. 첫 predict는 GPU 2.5~4.5 s·CPU 0.9 s, 이후 GPU 중앙값 8.8~13.0 ms·최댓값 41 ms, CPU 중앙값 52 ms이고, 준비는 0.86~2.9 s였습니다. 실제 Results는 retina 마스크가 crop 해상도(홀수 641×361 포함) uint8 0/1, 클래스 float32였습니다(비retina는 letterbox 736×1280이라 계약 검사가 거부). 좌표 이중 변환 확인용으로 평가 라벨과 비교한 IoU 중앙값은 0.75였습니다(평가 경로 참고값이며 검출 품질·valid 근거 아님). 증거는 `_workspace/evidence/2026-11-15-yolo-r4/`입니다.
@@ -1082,8 +1083,8 @@ AI 평면 모드에서는 검출 방식, 모델·가중치 식별자, 클래스�
 | 항목 | 현재 구현 |
 |---|---|
 | 구조 | 같은 프로세스의 검출 전용 worker 스레드 1개 + 제어 흐름 감시(설계 113 r3 A1). worker는 받은 `JobContext`를 그대로 detector에 넘기고 반환·예외를 용량 1 칸으로 돌려줌. 코어·기록·B 지점은 제어 흐름만 호출. A2(검출 자식 프로세스)는 채택하지 않음. 추론 별도 프로세스(§3, GIL 경합 해소용)를 켜도 worker가 부르는 detector가 대리 객체로 바뀔 뿐 이 감시 구조·기한·유예 규칙은 같음 |
-| 상한 | 첫 검출 10 s(run 한 번에서 detector에 실제로 넘긴 최초 작업 하나), 이후 1 s. 최초 작업이 실패·취소·시간 초과로 끝나도 다음은 1 s. 정지 요청으로 시작하지 않은 작업은 첫 기회를 쓰지 않음. 모델 재적재는 범위 밖 |
-| 조절 | `RunnerConfig(first_detect_timeout_s=…, detect_timeout_s=…)`, CLI `--first-detect-timeout SEC`·`--detect-timeout SEC`. 둘 다 None 또는 `--no-detect-timeout`이면 감시 끔(6a 동기 호출). 한쪽만 None은 설정 오류 |
+| 상한 | 첫 검출 10 s(run 한 번에서 detector에 실제로 넘긴 최초 작업 하나), 이후 1 s. 최초 작업이 실패·취소·시간 초과로 끝나도 다음은 1 s. 정지 요청으로 시작하지 않은 작업은 첫 기회를 쓰지 않음. 준비 단계 워밍업 추론(2026-11-30)은 작업이 아니므로 첫 기회를 쓰지 않음(첫 실제 작업이 「최초 작업」). 모델 재적재는 범위 밖 |
+| 조절 | `RunnerConfig(first_detect_timeout_s=…, detect_timeout_s=…)`, CLI `--first-detect-timeout SEC`·`--detect-timeout SEC`. 둘 다 None 또는 `--no-detect-timeout`이면 감시 끔(6a 동기 호출). 한쪽만 None은 설정 오류. 워밍업 한도는 `RunnerConfig(warmup_timeout_s=…)`(추론 프로세스를 켜면 30 s, 끄면 None)·CLI `--warmup-timeout SEC`(추론 프로세스 전용) |
 | 시간 경계 | 제어 흐름이 worker에 작업을 넘기기 직전부터 결과를 꺼내거나 기한을 판정할 때까지. 실측(#114)의 검출 함수 호출 경계에 스레드 전달 지연이 더해짐. 파일 열기·디코딩·B 지점·기록은 포함 안 함 |
 | 판정 | 대기 루프마다 결과 → 정지 요청 → 기한 순서로 하나만 판정. 시간 초과는 `JOB_ABORTED`(원인 `detect_timeout`) 1회, 실행기 `timeouts`로 따로 세고 종료 1. 정지 요청은 `JOB_ABORTED`(원인 `stop_requested`), 실패로 세지 않음 |
 | 늦은 결과 | 시간 초과·정지 뒤 worker가 실제로 반환할 때까지 다음 작업을 시작하지 않음(유예 0.2 s). 유예 안 반환은 코어 duplicate 응답으로 버림(기록·B 없음) |
@@ -1097,7 +1098,7 @@ AI 평면 모드에서는 검출 방식, 모델·가중치 식별자, 클래스�
 
 | 기능 | 기록 |
 |---|---|
-| 추론 별도 프로세스 | 시작 줄 `run_pipeline: infer_process=on source=default`, `run_meta`·요약에 켜짐 여부와 출처(`default`·`argument`), `run_meta.detector.infer_process`(켰을 때만), 요약 `infer_process`(복사·왕복·자식 처리·IPC 시간의 중앙·p95, 장치 이름, torch 스레드 수) |
+| 추론 별도 프로세스 | 시작 줄 `run_pipeline: infer_process=on source=default`, 준비 뒤 `run_pipeline: infer ready start_to_ready_ms=… warmup_ms=… warmup_shape=720x1280x3 warmup_timeout=30.0`(2026-11-30), `model_ready.warmup`(ms·크기·추론 횟수)·`model_ready.infer_process.warmup_ms`, `run_meta`·요약에 켜짐 여부와 출처(`default`·`argument`), `run_meta.detector.infer_process`(켰을 때만), 요약 `infer_process`(복사·왕복·자식 처리·IPC 시간의 중앙·p95, 장치 이름, torch 스레드 수) |
 | 시야 보정 | 볼트별 `applied`·`s`·`delta_mm`·`reason`. 종류별 형식이면 `spec`(고른 종류)·투영 높이·k·종류별 길이를 더함 |
 | 팔 영역 제외 | 요약 `arm_region_filter`, `run_meta` 키, `live/arm_region.jsonl` |
 | 벨트 밖 제외(§7.4) | 요약 `belt_region_filter`(켜짐·출처·경로·sha256·`frames_path`·`frames_sha256`, 계수·판정 시간), `run_meta` 키, `live/belt_region.jsonl`(제외·TF 실패·오류가 있는 프레임만, 인스턴스별 `inside_fraction`·`center_w_top_mm`) |

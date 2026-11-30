@@ -1,7 +1,9 @@
 """AI 추론 프로세스 자식 진입점. `ProcessAiSegDetector`(부모)만 띄운다: `python -m eyetoarm.vision.ai_process_child`.
 
 메시지(부모↔자식, 전용 socketpair):
-- `prepare` → `ready`(model_ready 정보·실제 torch CPU 스레드 수) 또는 `prepare_error`(분류·원인)
+- `prepare` → `loaded`(모델 불러옴) → `ready`(model_ready 정보·워밍업 시간·실제 torch CPU 스레드 수),
+  어느 단계든 실패면 `prepare_error`(분류·원인). `warmup_shape`가 있으면 `loaded`와 `ready` 사이에 그 크기의 빈 영상으로
+  한 번 추론한다(#466 워밍업: GPU 커널 준비 비용을 첫 작업 대신 준비 단계에서 치른다. 결과는 버린다)
 - `job` → `result`(AiSegResult) 또는 `job_error`(config: 설정 불일치, error: 그 밖)
 - `stop` 또는 연결 끊김 → 정리하고 끝냄
 
@@ -96,9 +98,40 @@ def _prepare(conn: Connection, factory_spec: str, payload: dict):
         refuse(InvalidationKind.MODEL_LOAD_FAILED, f"infer child prepare failed: {type(exc).__name__}: {exc}")
         return None
 
+    # 모델을 불러왔음을 먼저 알린다(부모는 이때부터 워밍업 한도를 센다)
+    conn.send(("loaded", {}))
+
+    shape = payload.get("warmup_shape")
+
+    if shape is not None:
+        warmup = _warmup(detector, shape)
+
+        if isinstance(warmup, str):
+            refuse(InvalidationKind.MODEL_LOAD_FAILED, warmup)
+            return None
+
+        info = {**info, "warmup": warmup}
+
     conn.send(("ready", {"info": info, "torch_threads": _torch_threads(payload.get("torch_threads"))}))
 
     return detector
+
+
+def _warmup(detector, shape) -> dict | str:
+    """빈 영상으로 한 번 추론한다. 성공이면 기록 정보(ms·크기·추론 횟수), 실패면 원인 문자열(`warmup_error: …`).
+
+    결과는 관측·결과·사건 어디에도 내보내지 않는다. 프레임·job_seq를 만들지 않는다.
+    """
+    t0 = time.perf_counter_ns()
+
+    try:
+        height, width, channels = (int(v) for v in shape)
+        passes = detector.warmup(height, width, channels)
+    except Exception as exc:   # 워밍업 실패는 정상 무검출로 바꾸지 않고 모델 준비 실패로 보낸다
+        return f"warmup_error: {type(exc).__name__}: {exc}"
+
+    return {"ms": round((time.perf_counter_ns() - t0) / 1e6, 3), "shape": [height, width, channels],
+            "passes": passes}
 
 
 def _run_job(conn: Connection, detector, slots: dict, payload: dict) -> None:

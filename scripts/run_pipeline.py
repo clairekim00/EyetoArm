@@ -23,6 +23,7 @@ from pathlib import Path
 import cv2
 
 from eyetoarm.vision.ai_config import load_ai_config
+from eyetoarm.vision.ai_process import WARMUP_TIMEOUT_S   # 상수만(자식 시작·torch import 없음)
 from eyetoarm.vision.pipeline_records import JsonlRecorder, PipelineLog
 from eyetoarm.vision.pipeline_runner import RunnerConfig, run, stored_source_factory
 from eyetoarm.vision.pipeline_types import PipelineSettings
@@ -125,6 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="추론 자식 프로세스를 쓰지 않는다(실시간 AI 기본 켬을 끔)")
     parser.add_argument("--infer-torch-threads", type=_positive_int, default=None, metavar="N",
                         help="추론 자식의 torch CPU 스레드 수(기본: 라이브러리 기본값, 추론 프로세스가 켜졌을 때만)")
+    parser.add_argument("--warmup-timeout", type=_positive_seconds, default=None, metavar="SEC",
+                        help=f"추론 자식의 준비 단계 워밍업 추론 한도(기본 {WARMUP_TIMEOUT_S} s, A 결정 2026-11-30, 추론 프로세스가 켜졌을 때만). "
+                             "준비 감시 기한은 --model-load-timeout + 이 값")
     parser.add_argument("--switch-interval-ms", dest="switch_interval_ms", type=_switch_interval_ms, default=None,
                         metavar="MS", help="측정용(#434): 이 인식 프로세스의 파이썬 스레드 전환 간격(ms, sys.setswitchinterval). "
                                            "기본: 바꾸지 않음(파이썬 기본 5 ms). 추론·그리기 자식에는 넘기지 않는다")
@@ -266,6 +270,10 @@ def _resolve_infer_process(args) -> None:
 
     if args.infer_torch_threads is not None and not on:
         build_parser().error("--infer-torch-threads requires the inference process (on by --infer-process or "
+                             "by default for --ros-link --detector ai)")
+
+    if args.warmup_timeout is not None and not on:
+        build_parser().error("--warmup-timeout requires the inference process (on by --infer-process or "
                              "by default for --ros-link --detector ai)")
 
     args.infer_process, args.infer_process_source = on, source
@@ -417,6 +425,11 @@ def build_runner_config(args) -> RunnerConfig:
     _check_detector_args(args)
     load = {} if args.model_load_timeout is None else {"model_load_timeout_s": args.model_load_timeout}
 
+    warmup = _warmup_timeout(args)
+
+    if warmup is not None:
+        load["warmup_timeout_s"] = warmup
+
     if args.no_detect_timeout:
         if args.first_detect_timeout is not None or args.detect_timeout is not None:
             build_parser().error("--no-detect-timeout cannot be combined with --first-detect-timeout/--detect-timeout")
@@ -432,6 +445,14 @@ def build_runner_config(args) -> RunnerConfig:
         over["detect_timeout_s"] = args.detect_timeout
 
     return RunnerConfig(max_frames=args.max_frames, **over, **load)
+
+
+def _warmup_timeout(args) -> float | None:
+    """추론 프로세스의 워밍업 한도(s). 추론 프로세스를 안 쓰면 None(워밍업 없음)."""
+    if not getattr(args, "infer_process", False):
+        return None
+
+    return args.warmup_timeout if args.warmup_timeout is not None else WARMUP_TIMEOUT_S
 
 
 def _live_factory(source_id: str, reliability: str | None, boundary_hook=None):
@@ -633,7 +654,7 @@ def _ai_detector(args, config):
     if args.infer_process:
         from eyetoarm.vision.ai_process import ProcessAiSegDetector
 
-        options = dict(getattr(args, "_infer_process_options", None) or {})
+        options = {"warmup_timeout_s": _warmup_timeout(args), **dict(getattr(args, "_infer_process_options", None) or {})}
         proxy = ProcessAiSegDetector(config, args.ai_config, torch_threads=args.infer_torch_threads, **options)
 
         return proxy, proxy
@@ -649,14 +670,34 @@ def _ai_detector(args, config):
     return AiSegDetector(config, **inject), None
 
 
-def _detector_run_kw(det, proxy) -> dict:
-    """실행기에 넘길 검출기 인자. 대리 객체는 취소 토큰을 받는다."""
+def _detector_run_kw(det, proxy, err=None) -> dict:
+    """실행기에 넘길 검출기 인자. 대리 객체는 취소 토큰을 받고, 준비가 끝나면 시작 시간·워밍업 시간을 한 줄 남긴다."""
     kw = {"detector": det, "prepare": det.prepare}
 
     if proxy is not None:
         kw["detector_takes_token"] = True
 
+        if err is not None:
+            kw["prepare"] = _logged_prepare(proxy, err)
+
     return kw
+
+
+def _logged_prepare(proxy, err):
+    """대리 객체 준비를 부르고 성공하면 준비 시간 줄을 쓴다(실패는 실행기가 분류·기록)."""
+    def prepare() -> dict:
+        """준비 + 시작 로그 한 줄."""
+        info = proxy.prepare()
+        ready = info.get("infer_process", {}) if isinstance(info, dict) else {}
+        warmup = info.get("warmup") if isinstance(info, dict) else None
+        shape = "x".join(str(v) for v in warmup["shape"]) if isinstance(warmup, dict) else "off"
+        err.write(f"run_pipeline: infer ready start_to_ready_ms={ready.get('start_to_ready_ms')} "
+                  f"warmup_ms={ready.get('warmup_ms')} warmup_shape={shape} "
+                  f"warmup_timeout={proxy.warmup_timeout_s}\n")
+
+        return info
+
+    return prepare
 
 
 def _stop_or_infer_failed(proxy, stop=None):
@@ -790,7 +831,7 @@ def main(argv=None, *, stderr=None, model_factory=None, import_module=None, ros_
 
     if args.detector == "ai":
         det, proxy = _ai_detector(args, config)
-        detector_kw.update(_detector_run_kw(det, proxy))
+        detector_kw.update(_detector_run_kw(det, proxy, err))
         mode_text = _infer_mode_text(args)
 
         if mode_text is not None:

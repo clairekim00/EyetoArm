@@ -73,6 +73,9 @@ class RunnerConfig:
     """실행기 설정(A 내부). 시간 값은 개발 초기값이며 운영 최종값이 아니다.
 
     검출 상한 둘 다 None이면 감시 끔(동기 호출)이고 한쪽만 None은 오류다. 첫 상한은 run의 첫 작업에만 쓴다.
+    `warmup_timeout_s`는 준비 안에 워밍업 추론이 있는 검출기(추론 프로세스, #466)의 워밍업 한도다. 준비 감시 기한은
+    `model_load_timeout_s + warmup_timeout_s`가 되고, 워밍업 자체 한도는 검출기가 센다(실행기 기한은 뒤를 받친다).
+    워밍업은 첫 검출 기회를 쓰지 않는다.
     """
 
     close_attempts: int = 3
@@ -82,6 +85,7 @@ class RunnerConfig:
     first_detect_timeout_s: float | None = 10.0
     detect_timeout_s: float | None = 1.0
     model_load_timeout_s: float = 10.0
+    warmup_timeout_s: float | None = None   # None: 준비에 워밍업 없음(감시 기한 = model_load_timeout_s)
     cancel_grace_s: float = 0.2
     worker_cleanup_limit_s: float = 0.3
     stop_check_interval_s: float = 0.02
@@ -93,6 +97,11 @@ class RunnerConfig:
     def watchdog(self) -> bool:
         """검출 감시를 켰는가(상한이 설정됨)."""
         return self.detect_timeout_s is not None
+
+    @property
+    def prepare_timeout_s(self) -> float:
+        """준비 감시 기한(s): 모델 준비 한도 + 워밍업 한도(있을 때)."""
+        return self.model_load_timeout_s + (self.warmup_timeout_s or 0.0)
 
     def __post_init__(self) -> None:
         """값 범위를 검사한다. 어긋나면 ValueError."""
@@ -112,6 +121,9 @@ class RunnerConfig:
                      "live_transition_window_s"):
             if not _positive_finite(getattr(self, name)):
                 raise ValueError(f"{name} must be a finite number > 0: {getattr(self, name)!r}")
+
+        if self.warmup_timeout_s is not None and not _positive_finite(self.warmup_timeout_s):
+            raise ValueError(f"warmup_timeout_s must be None or a finite number > 0: {self.warmup_timeout_s!r}")
 
         for name in ("close_attempts", "max_consecutive_input_errors", "live_transition_limit"):
             value = getattr(self, name)
@@ -988,7 +1000,7 @@ def run(source_factory: Callable[[FrameIdIssuer, Callable[[], int]], object], se
 
         try:
             what, item = _wait_for_detection(worker.take, should_stop, watch_clock,
-                                             started + config.model_load_timeout_s, config.stop_check_interval_s,
+                                             started + config.prepare_timeout_s, config.stop_check_interval_s,
                                              on_idle=check_handoff if handoff_sink is not None else None)
         except KeyboardInterrupt:
             token._cancel()
@@ -1002,7 +1014,7 @@ def run(source_factory: Callable[[FrameIdIssuer, Callable[[], int]], object], se
 
         if what == "timeout":
             prepare_failed(InvalidationKind.MODEL_LOAD_FAILED,
-                           f"prepare_timeout: model prepare did not finish within {config.model_load_timeout_s} s",
+                           f"prepare_timeout: model prepare did not finish within {config.prepare_timeout_s} s",
                            reason="model_load_timeout")
 
         late = _await_return(worker, config.cancel_grace_s, config.stop_check_interval_s)
