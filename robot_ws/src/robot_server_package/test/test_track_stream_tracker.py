@@ -422,12 +422,66 @@ class FakeArm:
         self.state[self.demo.GRIPPER_JOINT] = position
         if position == self.demo.GRIP_CLOSED:
             self.world.attach()
-        elif position == self.demo.GRIP_OPEN:
-            self.world.release()
+        elif position <= getattr(NEW, "RELEASE_OPEN_RAD", self.demo.GRIP_OPEN) + 1e-9:
+            self.world.release()        # #463 Q2: opening to the release angle lets the bolt go like a full open
         self.wait(settle)
 
     def wait(self, seconds):
         self.world.advance(seconds)
+
+
+class FakeFuture:
+    """A future that is already done."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def done(self):
+        return True
+
+    def result(self):
+        return self.value
+
+
+class FakeHandle:
+    """Accepted controller goal; its result is already there, a cancel is logged (#463 Q6)."""
+
+    def __init__(self, arm, kind):
+        self.arm, self.kind, self.accepted = arm, kind, True
+        self.finished = True
+
+    def get_result_async(self):
+        if not self.finished:
+            return SimpleNamespace(done=lambda: False)
+        return FakeFuture(SimpleNamespace(status=4, result=SimpleNamespace(stalled=False)))
+
+    def cancel_goal_async(self):
+        self.arm.log.append(("cancel", self.kind))
+        self.finished = True
+        return FakeFuture(None)
+
+
+class FakeClient:
+    """Trajectory / gripper action client stand-in for commands the executor sends without waiting
+    (#463 Q6). A trajectory is logged with its points and times and the arm ends at its last point;
+    `hold` keeps the next goals running (not finished) so a test can cancel them."""
+
+    def __init__(self, arm, kind):
+        self.arm, self.kind, self.hold = arm, kind, False
+
+    def send_goal_async(self, goal):
+        handle = FakeHandle(self.arm, self.kind)
+        handle.finished = not self.hold
+        if self.kind == "trajectory":
+            points = goal.trajectory.points
+            times = [pt.time_from_start.sec + pt.time_from_start.nanosec / 1e9 for pt in points]
+            self.arm.q = np.asarray(points[-1].positions, dtype=float)
+            self.arm.log.append(("send_trajectory", len(points), round(times[-1], 4), tuple(np.round(self.arm.q, 5))))
+        else:
+            position = goal.command.position[0]
+            self.arm.state[self.arm.demo.GRIPPER_JOINT] = position
+            self.arm.log.append(("send_grip", position))
+        return FakeFuture(handle)
 
 
 class FakeNode:
@@ -498,10 +552,13 @@ def make(module, *, moving=False, track=False, world_kw=None, truth_out=None, mo
             ex.arm.state[ex.demo.GRIPPER_JOINT] = target
             world.release()
             return None
-        world.attach()
+        if target >= ex.demo.GRIP_CLOSED - 1e-6:   # #463 Q1: only a real close grabs; narrowing to the pick width does not
+            world.attach()
         ex.arm.state[ex.demo.GRIPPER_JOINT] = target if world.attached is None else min(target, world.contact_rad)
         return None
     ex._start_grip = start_grip
+    ex.arm.trajectory = FakeClient(ex.arm, "trajectory")
+    ex.arm.gripper = FakeClient(ex.arm, "gripper")
     ex._confirm_stopped = lambda: None
     world.executor = ex
     if track:
@@ -515,7 +572,8 @@ def make(module, *, moving=False, track=False, world_kw=None, truth_out=None, mo
         time.sleep(.05)
         world.advance(.05)
 
-    fake_rclpy = SimpleNamespace(spin_once=spin_once)
+    fake_rclpy = SimpleNamespace(spin_once=spin_once,
+                                 spin_until_future_complete=lambda node, future, timeout_sec=0: None)
     monkeypatch.setattr(module, "rclpy", fake_rclpy)
     return ex, world
 
@@ -538,8 +596,11 @@ def run_pick(ex, world, g):
 
 
 def closes(log):
-    """Closing gripper commands in an arm log: a started close or a grip above open."""
-    return [e for e in log if e[0] == "start_grip" or (e[0] == "grip" and e[1] > 1e-6)]
+    """Closing gripper commands in an arm log: a started close or a grip above open (the #463 release to
+    RELEASE_OPEN_RAD opens, so it is not a close)."""
+    release = getattr(NEW, "RELEASE_OPEN_RAD", None)
+    return [e for e in log if e[0] == "start_grip"
+            or (e[0] == "grip" and e[1] > 1e-6 and (release is None or abs(e[1] - release) > 1e-9))]
 
 
 def arm_moves(log):
@@ -547,9 +608,22 @@ def arm_moves(log):
     return [e for e in log if e[0] == "follow"]
 
 
+def arm_s(nominal_s):
+    """Arm move time the executor sends for a nominal time: divided by the Gazebo speed multiplier
+    (e751c07), read at call time so a test that pins the multiplier gets the matching value."""
+    return nominal_s / NEW.ARM_SPEED_MULTIPLIER
+
+
 def home_entry(ex):
     """Arm log entry of the home return move."""
-    return ("follow", 1, 3., tuple(np.round(ex.home, 5)))
+    return ("follow", 1, arm_s(3.), tuple(np.round(ex.home, 5)))
+
+
+def same_path(new, old, atol=.01):
+    """Same arm moves (points, seconds) to joints within atol rad: #463 Q1 starts the moving grasp 0.1 s
+    earlier, so its belt-following targets differ by that much belt travel (about 1 mm)."""
+    return len(new) == len(old) and all(
+        a[:3] == b[:3] and np.allclose(a[3], b[3], atol=atol) for a, b in zip(new, old))
 
 
 def tool_z(ex, entry):
@@ -561,6 +635,9 @@ def tool_z(ex, entry):
 def test_sim_mode_same_as_baseline(monkeypatch, moving):
     """sim mode: same result and arm commands as the pinned 5099e65 executor in the same fake world,
     except the home return added after placing (one final move to the saved home joints)."""
+    # The 5099e65 baseline has nominal arm times; pin the multiplier to 1 so only the gripper and home
+    # differences are compared (the multiplier itself is checked in test_arm_speed_multiplier_divides_times).
+    monkeypatch.setattr(NEW, "ARM_SPEED_MULTIPLIER", 1.)
     world_kw = {"belt_y_mps": .01} if moving else {}
     results = []
     for module in (NEW, OLD):
@@ -570,16 +647,28 @@ def test_sim_mode_same_as_baseline(monkeypatch, moving):
             new_ex = ex
     (new_result, new_log), (old_result, old_log) = results
     assert new_result[0] == old_result[0] == "ok"
-    # #380: the stationary close waits 0.1 s of SIM time for the contact stall before re-commanding,
-    # so the arrival comes at most that much (plus one 0.1 s fake step) later.
-    assert 0 <= new_result[1] - old_result[1] <= (0 if moving else 200_000_000)
-    # #380 (A request a): only the gripper commands may differ; the arm path is exactly the baseline's.
-    assert arm_moves(new_log)[:-1] == arm_moves(old_log)
-    assert new_log[-1] == home_entry(new_ex)
+    # #463 Q2/Q3 (and Q1 on the moving belt): no 0.5 s wait after the release, no 0.25 s rest window in the
+    # bin and no 0.1 s wait after the pre-close, so the arrival comes earlier by at most those waits plus
+    # polling (the #380 stationary close still adds up to 0.2 s, which this bound covers).
+    assert 0 <= old_result[1] - new_result[1] <= 1_200_000_000
+    new_arm, old_arm = arm_moves(new_log), arm_moves(old_log)
+    if moving:
+        # #463 Q4/Q6: the baseline's rise over the bin is replaced by one rise+home trajectory sent without
+        # waiting; Q1 starts the moving grasp 0.1 s earlier, so its targets differ by that belt travel.
+        assert same_path(new_arm, old_arm[:-1])
+        assert new_log[-2][:3] == ("send_trajectory", 2, pytest.approx(NEW.HOME_LIFT_S + 3., abs=1e-3))
+        assert new_log[-2][3] == tuple(np.round(new_ex.home, 5)) and new_log[-1] == ("send_grip", 0.)
+    else:
+        # #380 (A request a): only the gripper commands may differ; the arm path is exactly the baseline's.
+        assert new_arm[:-1] == old_arm
+        assert new_log[-1] == home_entry(new_ex)
+    # #463 Q2: the release opens to RELEASE_OPEN_RAD instead of fully.
     opens = lambda log: [e for e in log if e[0] == "grip" and e[1] <= 1e-6]
-    assert opens(new_log) == opens(old_log)
-    if moving:      # same pre-close and asynchronous start; the fake arm never re-commands while moving
-        assert closes(new_log) == closes(old_log)
+    assert opens(old_log) == [("grip", 0.)] and opens(new_log) == []
+    assert [e for e in new_log if e == ("grip", NEW.RELEASE_OPEN_RAD)] == [("grip", NEW.RELEASE_OPEN_RAD)]
+    if moving:      # #463 Q1: the pick-width command is started before the approach instead of grip(0.55) after
+        assert closes(old_log)[0] == ("grip", NEW.PICK_WIDTH_RAD["BOLT_B"])
+        assert closes(new_log) == [("start_grip",)] + closes(old_log)[1:]
     else:           # baseline grip(0.8); new: start toward 0.8, then contact + 0.005 within the M6 cap
         assert closes(old_log) == [("grip", new_ex.demo.GRIP_CLOSED)]
         assert closes(new_log) == [("start_grip",), ("grip", pytest.approx(world.contact_rad + .005))]
@@ -686,6 +775,7 @@ def test_failure_after_motion_returns_home(monkeypatch, moving):
     """MISSED after the arm moved: same commands as the 5099e65 executor up to the failure, then home.
     Static MISSED happens at lift height (above the approach height, so no retreat); moving MISSED
     happens after the probe, so the arm first rises to the approach height."""
+    monkeypatch.setattr(NEW, "ARM_SPEED_MULTIPLIER", 1.)    # baseline times are nominal (see above)
     world_kw = {"belt_y_mps": .01} if moving else {}
     results = []
     for module in (NEW, OLD):
@@ -697,19 +787,37 @@ def test_failure_after_motion_returns_home(monkeypatch, moving):
     # #380: arm path the same as the baseline up to the failure; the stationary close commands differ
     # (start toward 0.8; nothing grabbed, so the fingers pass the M6 cap and are re-commanded to it).
     new_arm, old_arm = arm_moves(new_log), arm_moves(old_log)
-    assert new_arm[:len(old_arm)] == old_arm
     if not moving:
+        assert new_arm[:len(old_arm)] == old_arm
         assert closes(old_log) == [("grip", new_ex.demo.GRIP_CLOSED)]
         assert closes(new_log) == [("start_grip",), ("grip", pytest.approx(.849 - .031 * 6))]
-    else:
-        assert closes(new_log) == closes(old_log)
+    else:           # #463 Q1: pre-close started before the approach, so the grasp targets shift by 0.1 s of belt
+        assert same_path(new_arm[:len(old_arm)], old_arm)
+        assert closes(new_log) == [("start_grip",)] + closes(old_log)[1:]
     extra = new_arm[len(old_arm):]
     assert extra[-1] == home_entry(new_ex)
     if moving:
-        assert [e[:3] for e in extra] == [("follow", 20, 1.5), ("follow", 1, 3.)]
+        assert [e[:3] for e in extra] == [("follow", 20, arm_s(1.5)), ("follow", 1, arm_s(3.))]
         assert tool_z(new_ex, extra[0]) == pytest.approx(new_ex._retreat_z, abs=1e-3)
     else:
         assert extra == [home_entry(new_ex)]
+
+
+def test_arm_speed_multiplier_divides_times(monkeypatch):
+    """Stationary pick: every arm move goes to the same joints as with multiplier 1, in the nominal time
+    divided by ARM_SPEED_MULTIPLIER (e751c07), and the result is the same."""
+    runs = []
+    for multiplier in (1., NEW.ARM_SPEED_MULTIPLIER):
+        monkeypatch.setattr(NEW, "ARM_SPEED_MULTIPLIER", multiplier)
+        ex, world = make(NEW, monkeypatch=monkeypatch)
+        result, log = run_pick(ex, world, goal(world))
+        runs.append((result[0], arm_moves(log)))
+    (nominal_result, nominal), (fast_result, fast) = runs
+    assert nominal_result == fast_result == "ok"
+    assert len(fast) == len(nominal) and len(fast) > 3
+    for slow, quick in zip(nominal, fast):
+        assert quick[:2] == slow[:2] and quick[3] == slow[3]
+        assert quick[2] == pytest.approx(slow[2] / NEW.ARM_SPEED_MULTIPLIER)
 
 
 def test_track_failure_during_moving_returns_home(monkeypatch):
@@ -865,7 +973,7 @@ def test_static_track_still_part_unchanged(monkeypatch):
     ex, world = make(NEW, track=True, monkeypatch=monkeypatch)
     result, log = run_pick(ex, world, goal(world))
     assert result[0] == "ok"
-    assert [e[:3] for e in follows(log)[:2]] == [("follow", 1, 3.), ("follow", 20, 2.)]   # approach, descent
+    assert [e[:3] for e in follows(log)[:2]] == [("follow", 1, arm_s(3.)), ("follow", 20, arm_s(2.))]   # approach, descent
     assert "replanned=False" in logged(ex, "STILL_WAIT done")[0]
 
 

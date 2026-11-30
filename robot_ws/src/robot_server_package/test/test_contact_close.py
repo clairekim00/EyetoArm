@@ -145,7 +145,7 @@ def test_blocked_low_opens_rises_and_closes_once_more(monkeypatch, blocked_close
         return None
     ex._start_grip = start
     result, log = base.run_pick(ex, world, base.goal(world))
-    rises = [e for e in log if e[0] == "follow" and e[2] == .3]
+    rises = [e for e in log if e[0] == "follow" and e[2] == pytest.approx(base.arm_s(.3))]
     assert len(rises) == 1
     if expected == "ok":
         assert result[0] == "ok"
@@ -294,7 +294,7 @@ def test_grasp_height_override_moves_the_stationary_grasp(monkeypatch):
         ex, world = base.make(NEW, monkeypatch=monkeypatch)
         ex.grasp_height_offset["BOLT_B"] = value
         _, log = base.run_pick(ex, world, base.goal(world))
-        descent = next(e for e in log if e[0] == "follow" and e[1] == 20 and e[2] == 2.)
+        descent = next(e for e in log if e[0] == "follow" and e[1] == 20 and e[2] == pytest.approx(base.arm_s(2.)))
         tips.append(base.tool_z(ex, descent))
     assert tips[1] - tips[0] == pytest.approx(.001, abs=1e-5)
 
