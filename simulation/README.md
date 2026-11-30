@@ -1,6 +1,8 @@
 # simulation — 분류 셀 외형 자산과 Gazebo 데모
 
-EyetoArm D 파트의 외형 자산과 Gazebo 데모 구성이다. 대상은 UR5e, Robotiq 2F-85, 컨베이어, 상자 3개, M6 볼트 2종, M6 너트다.
+EyetoArm D 파트의 외형 자산과 Gazebo 데모 구성이다. 대상은 UR5e, Robotiq 2F-85, 컨베이어, 상자 3개, 볼트 2종(BOLT_A M3×20·BOLT_B M6×40), M6 너트다. 4~5주차 물류 연동용 저상형 이동 로봇 모델(`amr_lowdeck`)도 여기 있다.
+
+- **2026-11-30 갱신(A 결정):** 최종 볼트는 BOLT_A M3×20·BOLT_B M6×40, 둘 다 ISO 4017 육각 머리 볼트다(2026-11-20 팀 회의로 BOLT_A M6×12 → M3×20, 2026-11-23 ISO 4762 → ISO 4017, [계획서 §2.6.5](../docs/architecture/시스템_아키텍처_및_프로젝트_계획.md)). 아래 구조·외형 표를 지금 모델 폴더에 맞췄다.
 팀 실행 구성(월드·제어기·launch)은 C 소유다(계획서 §3). 여기 있는 월드와 launch는 그 대역이자 데모로만 쓴다. `robot_ws/`는 수정하지 않는다.
 
 - 환경: ROS 2 Jazzy, Gazebo Harmonic(gz-sim 8). 별도 빌드(colcon)는 필요 없다.
@@ -14,7 +16,11 @@ simulation/
 ├── README.md, THIRD_PARTY_NOTICES.md
 ├── worlds/sort_cell.sdf          # 분류 셀 배치(임시값)
 └── models/
-    ├── bolt_m6x12/, bolt_m6x40/, nut_m6/            # 부품
+    ├── bolt_m3x20/, bolt_m6x40/, nut_m6/            # 부품(BOLT_A·BOLT_B·너트, ISO 4017 볼트)
+    ├── bolt_m6x12/                                    # 옛 BOLT_A(ISO 4762, 2026-11-20 전)
+    ├── bolt_m5x35/, bolt_m9x60/                       # 시험용 크기 변형(비표준)
+    ├── overview_camera/                               # 고정 탑뷰 카메라
+    ├── amr_lowdeck/                                   # 저상형 이동 로봇(4~5주차, 계획서 §2.8 범위 2번)
     ├── conveyor_belt/                                 # 컨베이어 외형
     ├── sort_bin/, sort_bin_bolt_a|_bolt_b|_nut/       # 상자
     └── ur5e_2f85/                                     # 로봇 외형 조립
@@ -180,7 +186,7 @@ RViz에 Image 표시를 추가해 **`/overview_cam/image`**를 선택하거나 G
 |---|---|---|
 | UR5e | `ur_description` 공식 | 공식 재질 그대로 |
 | 2F-85 + UR–Robotiq 어댑터 | `robotiq_description` 공식 | 공식 재질 그대로 |
-| 볼트 M6x12(BOLT_A)·M6x40(BOLT_B) | FreeCAD-library ISO 4762 | 아연 도금 은색, 금속도 0.35, 거칠기 0.35 |
+| 볼트 M3×20(BOLT_A)·M6×40(BOLT_B) | ISO 4017 육각 머리(`scripts/generate_hex_bolt_models.py` 생성). 옛 BOLT_A M6×12는 FreeCAD-library ISO 4762 | 아연 도금 은색, 금속도 0.35, 거칠기 0.35 |
 | 너트 M6 | FreeCAD-library ISO 4032 | 아연 도금(약간 황색), 금속도 0.35 |
 | 컨베이어 | 자체 생성(프레임·롤러·벨트 고리) | 프레임 알루미늄, 롤러 강철, 벨트 검정 고무(거칠기 0.9) |
 | 상자 | 자체 생성(윗면 개방) | BOLT_A 파랑, BOLT_B 초록, NUT 주황 |

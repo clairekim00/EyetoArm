@@ -1,12 +1,12 @@
 # EyetoArm — TCP 패킷 정의서
 
-문서 버전 1.0 (초안) · 프로토콜 버전 `"1.1"` · 2026-11-07
+문서 버전 1.1 · 프로토콜 버전 `"1.1"`·`"1.2"` · 2026-11-30
 
 | 항목 | 내용 |
 |---|---|
 | 기준 문서 | [시스템 아키텍처와 5주 계획](../architecture/시스템_아키텍처_및_프로젝트_계획.md) §2.4 |
-| 작성·유지 | D (제안, 팀 확정 필요) |
-| 승인 | C — 서버 동작(§5 상태 전이, §6 코드, §7 서버 규칙) |
+| 작성·유지 | 공통 문서(A 결정 2026-11-30). 처음 작성은 D |
+| 승인 | C — 서버 동작(§5 상태 전이, §6 코드, §7 서버 규칙). 이 문서에 C 승인 기록은 없습니다. §14(1.2)는 지금 C 서버·D GUI 구현을 적은 것입니다 |
 | 검토 | A — 통신 100회 시험·장애 시험 관점 |
 | 함께 제공 | [요청 스키마](c2s.schema.json), [응답 스키마](s2c.schema.json)(JSON Schema 2020-12), [적합성 시험 벡터](test_vectors.json) |
 
@@ -21,13 +21,14 @@
 | 1.0 초안 설계 검토 | 위치·자세가 가리키는 점(§4.2), 쿼터니언 성분 범위와 시험 벡터 c2s-051(§4.2·§6.1), 재시작 직후·복구 중 응답(§7.8)과 통합 시험 항목(§13.1) 추가, 로그 경로 예시와 스키마 `$id`의 옛 프로젝트명 정리(§7.5.2·§9) |
 | 1.0 초안 설계 검토 2차 | 숫자 표현 범위(§2.3·§4.1·§6.1·§8.8)와 시험 벡터 c2s-052~058·s2c-038~039, 로그 유실·손상 복구 정책: 파일 없음도 `RECOVERY_FAILED`, 명시적 초기화 절차와 보장 범위(§7.5·§7.5.2·§7.8·§13.1) |
 | 1.0 초안 부록 B | 2026-11-12 부록 B 「영상 표시 경로」 추가(A 초안, 미승인 제안, 사용자 결정 2026-11-12 「1안으로 하고 A가 초안 작성」). §0에 부록 B 참고 한 줄. §0~§13·부록 A·스키마·시험 벡터와 프로토콜 버전 `"1.1"`은 변경 없음 |
+| 1.1 (공통 문서로 수정) | A 결정 2026-11-30, 공통 문서로 수정. 지금 GUI·서버 기준 점검(A 작업 기록 #492) 반영: 프로토콜 1.2를 본문 §14로(버전 고르기·섞기, `START`·`STOP`·`RECOVER`·`GET_STATUS`, `RUN_STATUS`, `E_STOP`·`E_STOP_STATUS`, 1.2 준비 응답의 `detail`·`e_stop_available`, 거부 코드 `A_B_DISCARD_REQUIRED`, `START` 거부 코드 대응, 미결 표시, 계획서 2.3 후보). 준비 보류 사유 `SORT_RUN_ACTIVE`·`RUN_LOCKED`와 모르는 사유 코드 규칙(§6.3·§8.8), 분류 실행 점유 때 1.1 `BUSY`(§6.1), 접속 주소(§2.1), 클라이언트 설정값(§9). 스키마·시험 벡터에 1.2 추가(§14.9). 부록 A.6에 본문으로 옮긴 것 표시, A.6.16의 낡은 문장 정리, 부록 B.4·B.5를 지금 구현(`ETV1`)으로. 남은 결정 두 가지 기록(A 결정 2026-11-30): 두 단계 켬일 때 알림의 `last_request`로 요청 결과·이유를 보임(§14.4), `E_STOP` 두 번째 응답은 예외로 유지(§14.6) |
 
 ## 0. 이 문서의 위치
 
 - 이 정의서는 GUI·시험 도구(클라이언트)와 TCP 서버 사이 명령·상태 메시지의 **단일 기준**입니다. 계획서 §2.4와 내용이 다르면 이 정의서를 따르고, 계획서는 요약으로 유지합니다.
-- 프로토콜 버전 `"1.1"`의 메시지 종류와 필드를 그대로 씁니다. **새 메시지나 필드는 추가하지 않았습니다.** 계획서 v1.1에서 정의가 모호했던 부분만 확정했습니다(§10 초안 검토 이력).
+- §1~§13은 프로토콜 `"1.1"`입니다. 계획서 v1.1에서 정의가 모호했던 부분을 확정했습니다(§10 초안 검토 이력). 프로토콜 `"1.2"`(분류 실행 `START`·`STOP`·`RECOVER`, 비상 정지 `E_STOP`)는 §14입니다. 서버는 같은 포트·연결에서 두 버전을 줄마다 나눠 받습니다(§14.1).
 - 영상은 이 TCP로 보내지 않습니다. ROS 2 토픽 또는 앱 내부 대기열을 사용합니다.
-- (참고) Windows GUI 영상 표시 경로는 [부록 B](#부록-b-영상-표시-경로-a-초안--미승인--프로토콜-11-아님)(미승인 제안)를 따릅니다.
+- (참고) Windows GUI 영상 표시 경로는 [부록 B](#부록-b-영상-표시-경로-a-초안--미승인--프로토콜-11-아님)입니다. B.4·B.5는 지금 구현(`ETV1`), 나머지는 A 제안입니다.
 
 ### 0.1 변경 규칙
 
@@ -37,7 +38,7 @@
 | 설정 초기값 변경 | 대기 시간, 재전송 횟수 | §9 표 수정, 문서 버전 올림 |
 | 메시지 형식·의미 변경 | 필드 추가·삭제, 코드 추가, 상태 전이 변경 | 프로토콜 버전 변경(`"1.1"` → `"1.2"`), C 승인과 C·D·A 확인 후 적용. 서버와 클라이언트를 함께 배포 |
 
-서버는 자신이 지원하는 버전 문자열과 정확히 같은 `version`만 받습니다. 하위 호환 모드는 두지 않습니다.
+서버는 자신이 지원하는 버전 문자열과 정확히 같은 `version`만 받습니다. 한 줄 안에서 두 버전을 섞는 하위 호환 모드는 두지 않습니다. 지금 서버는 `"1.1"`·`"1.2"`를 지원하며 줄마다 `version`으로 나눠 처리합니다(§14.1).
 
 이 규칙은 **C가 정의서를 승인한 뒤부터** 적용합니다. 승인 전 초안 개정(코드 값 추가 포함)은 아직 구현된 서버·클라이언트가 없으므로 프로토콜 버전 `"1.1"` 안에서 처리합니다.
 
@@ -57,7 +58,8 @@
 
 ### 2.1 연결
 
-- TCP, 서버는 설정 파일의 주소·포트에 바인딩합니다. 기본 주소 `127.0.0.1` (WSL2 단일 구성), 포트는 §9 설정값.
+- TCP, 서버는 설정 파일의 주소·포트에 바인딩합니다. 포트는 §9 설정값.
+- **접속 주소(A 결정 2026-11-30, 지금 구성).** Windows GUI는 WSL 서버의 **숫자 IP**로 접속합니다(`dashboard-client/README.md`). 서버는 `config/gui/client.json`의 `host`(`0.0.0.0`)에 바인딩합니다. `127.0.0.1`은 서버와 클라이언트가 같은 PC(같은 WSL)에 있는 시험용입니다.
 - 동시 연결은 허용합니다. 단, 실행 슬롯은 서버 전체에 1개이므로 두 클라이언트가 동시에 `MOVE`를 보내면 늦은 쪽은 `BUSY`를 받습니다. 운영 중에는 GUI 또는 시험 도구 중 하나만 접속하는 것을 원칙으로 합니다.
 - 연결 직후 인사 메시지(hello)나 별도 하트비트 메시지는 없습니다. 연결 확인과 준비 확인은 `command_id` 없는 `GET_STATUS`로 합니다(§8.1).
 
@@ -89,7 +91,7 @@
 | 클라이언트 → 서버 | `CANCEL` | 명령 취소 요청 |
 | 서버 → 클라이언트 | `STATUS` | 모든 응답과 상태 알림 |
 
-모든 메시지에 `version`(`"1.1"`)과 `type`이 있습니다.
+모든 메시지에 `version`(`"1.1"`)과 `type`이 있습니다. 프로토콜 1.2의 메시지 종류는 §14.2입니다.
 
 ## 4. 필드 정의
 
@@ -243,7 +245,7 @@ stateDiagram-v2
 | `BAD_VALUE` | 형식 위반 없이 값 위반만 있음(§7.2.1): `theta_deg` 범위 밖, 쿼터니언 비정규·`w < 0`·성분 범위 밖, `position_mm`·`orientation_xyzw` 길이 불일치, `valid = false`, 음수 `image_seq` |
 | `OUT_OF_WORKSPACE` | 위치가 `workspace_mm` 밖 |
 | `ID_CONFLICT` | 같은 `command_id`의 명령이 있는데 내용이 다름 |
-| `BUSY` | 실행 슬롯이 다른 명령으로 차 있음 |
+| `BUSY` | 실행 슬롯이 다른 명령으로 차 있음. 분류 실행이 로봇을 점유하거나 비상 정지·복구로 잠긴 동안의 `MOVE`도 `BUSY`이며, 이때는 `active_command_id = null`이고 `not_ready_reasons`에 `SORT_RUN_ACTIVE` 또는 `RUN_LOCKED`가 있습니다(§6.3) |
 | `NOT_READY` | 슬롯은 비었지만 다른 준비 조건 미충족. `not_ready_reasons`에 사유 |
 | `UNKNOWN_COMMAND` | `GET_STATUS`·`CANCEL` 대상 ID의 기록이 메모리와 로그 어디에도 없음. **실행되지 않았다는 뜻은 아님** |
 
@@ -277,8 +279,16 @@ stateDiagram-v2
 | `RECOVERING` | 재시작 복구 진행 중 |
 | `RECOVERY_FAILED` | 재시작 복구 실패, 수동 복구 필요 |
 | `LOG_UNAVAILABLE` | 기록하지 못한 명령 로그가 남아 있음(§7.5.1) |
+| `SORT_RUN_ACTIVE` | 분류 실행이 로봇 슬롯을 점유함(1.2 `slot_owner.kind = SORT_RUN`, A 결정 2026-11-30) |
+| `RUN_LOCKED` | 비상 정지 잠금, 또는 분류 실행이 복구 필요·복구 중(1.2 `run_state = RECOVERY_REQUIRED`·`RECOVERING`, A 결정 2026-11-30) |
 
 여러 사유가 동시에 있을 수 있으며 순서는 의미가 없습니다.
+
+**`SORT_RUN_ACTIVE`·`RUN_LOCKED`(A 결정 2026-11-30, #492 G-18).** 1.1 연결에서 분류 실행 중이거나 비상 정지 중이면 서버는 `MOVE`를 `BUSY`로 거부하지만, 지금 1.1 준비 응답에는 그 사유가 없어 `robot_ready = true`·`active_command_id = null`일 수 있습니다. 두 코드로 준비 응답과 거부를 맞춥니다. 1.1에서 `COMMAND_ACTIVE`는 그대로 `MOVE`가 슬롯을 점유할 때만이고(§4.6), 1.2에서는 부록 A.4대로 `slot_owner ≠ null`일 때입니다(§14.5). `RUN_LOCKED`는 1.2 서버가 이미 보내는 이름입니다.
+
+**모르는 사유 코드(A 결정 2026-11-30).** 클라이언트는 이 표에 없는 `not_ready_reasons` 코드(대문자·숫자·밑줄 1~64자)를 받으면 그 코드를 무시하고 `robot_ready = false`로만 봅니다. 응답 전체를 버리지 않습니다. 형식이 틀린 코드, 그리고 `robot_ready = true`와 함께 온 사유는 지금처럼 응답 전체를 버립니다(§8.8). 새 코드를 더할 때 프로토콜 버전을 바꾸지 않기 위한 규칙입니다.
+
+**서버가 새 코드를 보내기 시작하는 때 — 서버 설정 `tcp.new_reason_codes`(기본 끔, A 결정 2026-11-30).** 지금 GUI의 해석기는 모르는 사유 코드가 오면 준비 응답을 통째로 버립니다. 그래서 새 코드는 서버 설정으로 켜며, GUI가 위 두 코드와 모르는 코드 규칙을 반영한 뒤([A 협업 요청 C-26](../design/A담당_협업_요청_초안.md))에 켭니다. 켰을 때만 보내는 것: 1.1 준비 응답(과 1.1 `BUSY` 거부)의 `SORT_RUN_ACTIVE`·`RUN_LOCKED`, 1.2 준비 응답의 `SORT_RUN_ACTIVE`, 1.2 `RUN_STATUS`의 `A_B_DISCARD_REQUIRED`(§14.4). 1.2 준비 응답의 `RUN_LOCKED`는 지금 GUI가 아는 코드라 설정과 상관없이 보냅니다. 끔일 때는 1.1 `BUSY` 거부의 `detail`로만 알립니다.
 
 ## 7. 서버 규칙 (C)
 
@@ -580,6 +590,7 @@ OS로 넘어간 바이트는 `abort()`로도 회수할 수 없습니다. 일부�
 ### 8.8 수신 처리
 
 - 받은 `STATUS`를 §2.3 해석 규칙(§4.1 숫자 표현 범위 포함)과 스키마로 검사합니다. 통과하지 못하면 기록만 하고 상태에 반영하지 않습니다. 잘못된 응답을 `REACHED`나 `robot_ready = true`로 해석하지 않습니다.
+- `not_ready_reasons`에 §6.3 표에 없는 코드가 있으면 그 코드만 무시하고 `robot_ready = false`로 봅니다(§6.3 「모르는 사유 코드」).
 - 명령 상태는 `command_id`로 맞춰 적용합니다. **같은 ID에 대해 지금 표시 중인 상태보다 앞 단계의 상태가 오면 기록만 하고 화면에는 반영하지 않습니다.** 단계 순서는 `ACK` < `PLANNING` < `MOVING` < 종료(`REACHED`·`FAILED`)입니다. 같은 단계가 다시 오는 것은 정상입니다(중복 `MOVE` 응답, 조회 응답). 이미 종료 상태인 명령에 다른 종료 상태가 오면 처음 받은 종료 상태를 유지하고 불일치로 기록합니다.
 - 서버가 §7.1의 순서를 지키면 상태가 뒤로 가는 응답은 오지 않아야 합니다. 클라이언트 규칙은 서버 버그나 연결 경계에서 생길 수 있는 경우를 막는 안전장치이며, 이런 응답이 기록되면 C에게 알립니다.
 - 명령 진행 중에는 상태 알림을 기본으로 쓰고, `status_watchdog_ms`(§9) 동안 알림이 없으면 `GET_STATUS`(ID)로 확인합니다. 이 대기 시간이 지나도 실패로 간주하지 않습니다.
@@ -590,14 +601,21 @@ OS로 넘어간 바이트는 `abort()`로도 회수할 수 없습니다. 일부�
 
 | 이름 | 초기값 | 쓰는 쪽 | 비고 |
 |---|---|---|---|
-| `host` | `127.0.0.1` | 양쪽 | WSL2 단일 구성 |
+| `host` | 서버 `0.0.0.0`, 클라이언트는 WSL 서버 숫자 IP | 양쪽 | §2.1. `127.0.0.1`은 같은 PC 시험용 |
 | `port` | `47090` | 양쪽 | C가 1주차에 확정 |
 | `max_line_bytes` | 4096 | 양쪽 | `MOVE` 1건은 약 400바이트 |
+| `new_reason_codes` | `false` | 서버 | 새 사유 코드·`A_B_DISCARD_REQUIRED`를 보낼지(§6.3). bool이 아니면 서버가 시작을 거부. GUI 반영(A 협업 요청 C-26) 뒤 켬 |
+| `two_stage_results` | `false` | 서버 | 1.2 `START`·`RECOVER` 최종 결과를 알림으로만 보낼지(§14.4 「두 단계」). bool이 아니면 서버가 시작을 거부. GUI 반영(A 협업 요청 C-27) 뒤 켬 |
 | `ack_timeout_ms` | 1000 | 클라이언트 | `ACK`는 등록 직후 보내므로 계획 시간과 무관 |
 | `max_resend` | 2 | 클라이언트 | 첫 송신 제외 |
 | `readiness_poll_ms` | 1000 | 클라이언트 | 대기 중 무ID 조회 간격 |
 | `readiness_timeout_ms` | 1000 | 클라이언트 | 무ID 조회 응답 대기 |
 | `status_watchdog_ms` | 2000 | 클라이언트 | 진행 중 알림이 없을 때 조회 |
+| `connect_timeout_ms` | 2000 | 클라이언트 | 연결 시도 기한(`dashboard-client/src/eyetoarm/gui/client.py:25`, `config/gui/client.json`) |
+| `reconnect_ms` | 1500 | 클라이언트 | 끊긴 뒤 다시 연결하기까지(같은 곳) |
+| `target_validity_ms` | 5000 | 클라이언트 | 수동 `MOVE` 목표가 유효한 시간. 1.1에서도 씀(`gui/client.py:26·355`) |
+| 영상 연결 `CONNECT_TIMEOUT_MS`·`RECONNECT_MS` | 2000·1500 | 클라이언트 | 부록 B 영상 연결(`gui/relay_view.py:50·49`) |
+| 영상 패킷 상한 `MAX_PACKET` | 8 MiB | 양쪽 | 부록 B `ETV1` 패킷 한 개(서버 `display_relay.py:15`, 클라이언트 `relay_view.py:39`) |
 | `record_retention` | 1000 | 서버 | 메모리에 상세를 두는 명령 수. 넘긴 명령은 로그 색인으로 조회 |
 | `command_log_retention` | 프로젝트 기간 전체 | 서버 | 명령 로그는 지우지 않음. 중복 검사의 근거 |
 | `log_retry_ms` | 1000 | 서버 | 기록하지 못한 로그를 다시 쓰는 간격 |
@@ -733,7 +751,7 @@ sequenceDiagram
 
 ## 13. 적합성 시험
 
-`test_vectors.json`에는 두 묶음이 있습니다.
+`test_vectors.json`에는 두 묶음이 있습니다. 문서 1.1(2026-11-30)에서 더한 1.2·새 사유 코드 벡터는 세 번째 묶음 `vectors_doc_1_1`에 있습니다(§14.9).
 
 - `vectors`: 줄 단위 입력과 기대 결과 (아래 표)
 - `dedupe`: §7.3 같은 내용 판정용 `MOVE` 쌍. 필드는 `id`, `a`, `b`(각각 한 줄), `expect`(`same` → 저장된 상태 응답, `conflict` → `ID_CONFLICT`), `note`
@@ -809,8 +827,165 @@ sequenceDiagram
 
 ---
 
+## 14. 프로토콜 1.2 (A 결정 2026-11-30, 공통 문서로 수정)
+
+이 절은 지금 C TCP 서버(`robot_ws/src/robot_server_package/robot_server_package/tcp_server.py`)와 D GUI(`dashboard-client/`)가 실제로 주고받는 1.2 메시지를 본문으로 적은 것입니다. 부록 A.6(1.2 후보)에서 지금 구현과 맞는 부분을 여기로 옮겼고, 서버·GUI가 다르게 하는 부분은 §14.8에 「미결」로 적었습니다. 근거는 A 작업 기록 #492(지금 GUI 기준 명세 점검)이며, 코드 줄 번호는 2026-11-30 작업 폴더 기준입니다. 스키마·시험 벡터에도 1.2를 넣었습니다(§14.9).
+
+### 14.1 버전 고르기와 섞기
+
+- **클라이언트.** D GUI의 명령 TCP 기본 버전은 `"1.2"`이고, `--tcp-version 1.1`로 1.1을 고릅니다(`dashboard-client/README.md`, `gui/client.py:192-199`). 한 연결에서는 고른 버전 하나만 보냅니다.
+- **서버.** 같은 포트·같은 연결에서 줄마다 `version`을 보고 1.1과 1.2를 나눠 처리합니다(`tcp_server.py` `_handle_line`). 1.1 줄은 §1~§13 그대로, 1.2 줄은 이 절을 따릅니다. 두 버전이 아닌 `version`은 1.1 형식의 `BAD_FORMAT` 응답입니다(§6.1). §0.1의 「하위 호환 모드를 두지 않음」은 「한 줄 안에서 두 버전을 섞지 않음」으로 읽습니다.
+- **1.2를 모르는 서버.** 1.2를 고른 클라이언트가 1.2 요청에 1.1 `STATUS`(`version = "1.1"`)를 받으면 「1.2 미지원 서버」로 보고 1.2 요청을 더 보내지 않습니다(`gui/client.py:687-696`). 1.1로 다시 접속할지는 사용자가 정합니다.
+- **1.2에서 쓰는 1.1 규칙.** 프레이밍·JSON 해석·숫자 범위(§2), 같은 연결의 직접 응답 하나(§7.1)는 1.2에도 그대로 씁니다.
+
+### 14.2 메시지 종류
+
+| 방향 | `type` | 용도 |
+|---|---|---|
+| 클라이언트 → 서버 | `GET_STATUS` | 준비 조회(`command_id` 없음) 또는 명령 상태 조회(`command_id` 있음, 1.1과 같음) |
+| 클라이언트 → 서버 | `START`·`STOP`·`RECOVER` | 분류 실행 시작·정지·복구 |
+| 클라이언트 → 서버 | `E_STOP` | 비상 정지 요청 |
+| 서버 → 클라이언트 | `STATUS` | 1.2 준비 응답(§14.5), 그리고 `command_id` 있는 `GET_STATUS`의 응답(1.1 §4.7 명령 상태·거부와 같은 모양, `version = "1.2"`) |
+| 서버 → 클라이언트 | `RUN_STATUS` | 분류 실행 요청 결과와 상태 알림(§14.4) |
+| 서버 → 클라이언트 | `E_STOP_STATUS` | 비상 정지 요청 결과(§14.6) |
+
+1.2에는 `MOVE`·`CANCEL`이 없습니다. 수동 이동은 1.1로 접속해 씁니다. 1.2에서 수동 이동을 허용할지는 [A 협업 요청 C-22](../design/A담당_협업_요청_초안.md)에서 정합니다.
+
+### 14.3 요청
+
+```json
+{"version":"1.2","type":"START","request_id":"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b","expected_session":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","expected_revision":12}
+{"version":"1.2","type":"STOP","request_id":"7d8e9f0a-1b2c-4d3e-9f4a-5b6c7d8e9f0a"}
+{"version":"1.2","type":"RECOVER","request_id":"3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f","expected_session":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","expected_revision":16,"user_confirmed":true}
+{"version":"1.2","type":"E_STOP","request_id":"6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"}
+{"version":"1.2","type":"GET_STATUS"}
+{"version":"1.2","type":"GET_STATUS","command_id":"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23"}
+```
+
+| 필드 | 규칙 |
+|---|---|
+| `request_id` | `START`·`STOP`·`RECOVER`·`E_STOP` 필수. 사용자 조작 한 번마다 새 UUID v4(§4.1) |
+| `expected_session`·`expected_revision` | `START`·`RECOVER` 필수, `STOP`·`E_STOP`에는 없음. 클라이언트가 마지막으로 반영한 스냅샷의 `c_session_id`·`run_revision`. 다르면 `STALE_REVISION` |
+| `user_confirmed` | `RECOVER` 필수. JSON 리터럴 `true`만 허용. `false`·`"true"`·`1`·`null`·누락은 `BAD_FORMAT` |
+| `GET_STATUS` | 1.1과 같음: `command_id` 선택(UUID v4). 없으면 1.2 준비 응답(§14.5). 있으면 그 명령의 상태 또는 `UNKNOWN_COMMAND` 거부를 1.1 모양 그대로 `version = "1.2"`로 한 번 답하며, 그 명령의 상태 알림을 구독하지 않습니다(서버 수정 #494, 부록 A.6.5, #492 G-16) |
+
+- **정수 필드.** `expected_revision`(요청)과 `run_revision`·`run_epoch`·`server_time_ms`(응답)는 소수점·지수 없는 JSON 정수, 0 이상 9007199254740991(2^53−1) 이하입니다. `12.0`·`1e1`·`true`·`"12"`·`null`은 `BAD_FORMAT`, `-1`·`9007199254740992`·`max_line_bytes` 안에 들어가는 400자리 정수는 `BAD_VALUE`입니다(§4.1·§7.2.1).
+- **오류 분류.** 필수 필드 누락, 정의되지 않은 필드, UUID 형식 위반, `user_confirmed`가 리터럴 `true`가 아님, `STOP`에 `expected_*`가 있음은 `BAD_FORMAT`입니다. 응답 형식은 §14.7입니다.
+
+### 14.4 `RUN_STATUS` 응답과 알림
+
+필드는 `version`·`type`·`request_id`·`outcome`·`code`·`detail`·`snapshot`·`server_time_ms`이고, 알림에만 선택 필드 `last_request`가 붙을 수 있습니다(아래). 그 밖의 필드는 없습니다.
+
+- **요청 결과**(`request_id`·`outcome`·`code`·`detail`). `outcome`은 `ACCEPTED`·`REJECTED`·`PENDING`·`UNKNOWN`. `PENDING`이면 `code = null`. `detail`은 `null` 또는 JSON 해석 뒤 유니코드 코드 포인트 256개 이하 문자열이며, 넘으면 클라이언트는 응답 전체를 버립니다.
+- **알림.** `request_id = null`이면 상태 알림이며 `outcome`·`code`·`detail`은 모두 `null`입니다.
+- **마지막 요청 결과 `last_request`(A 결정 2026-11-30).** `tcp.two_stage_results`를 켰을 때, C 호출이 끝나 그 결과로 보내는 알림에만 붙는 선택 필드입니다. 그 요청 하나의 결과를 담아, 화면이 「시작 거부: 복구 필요」처럼 이유를 보일 수 있게 합니다.
+  - 모양: `{"request_id": UUID, "type": "START"|"STOP"|"RECOVER", "outcome": "ACCEPTED"|"REJECTED"|"UNKNOWN", "code": 아래 코드 표에서 그 outcome의 코드, "detail": null 또는 코드 포인트 256개 이하(C가 준 이유 원문)}`. 다섯 필드 모두 있어야 하며 다른 필드는 없습니다. `PENDING`은 넣지 않습니다.
+  - 넣지 않는 때: 요청 결과가 있는 응답(`request_id` 있음), C 호출 결과가 아닌 알림(주기 갱신·다른 요청 접수 등), `tcp.two_stage_results` 끔(그때는 같은 `request_id`의 최종 결과로 이유가 갑니다, 아래 「두 단계」 2).
+  - `last_request`는 이미 정해진 요청 결과를 알려 줄 뿐이며, 그 `request_id`의 결과 값(접수 `PENDING`)을 바꾸는 것이 아닙니다(아래 「두 단계」 3).
+  - 지금 GUI 해석기는 `RUN_STATUS` 필드 집합을 정확히 검사하므로 이 필드가 오면 응답을 버립니다. `tcp.two_stage_results`를 켜는 때(GUI가 [A 협업 요청 C-27](../design/A담당_협업_요청_초안.md)을 반영한 뒤)부터 보냅니다.
+- **두 단계(A 결정 2026-11-30, #492 G-07·G-14·G-15) — 서버 설정 `tcp.two_stage_results`.** C 서비스를 불러야 하는 요청의 최종 결과를 어떻게 보낼지 서버 설정으로 고릅니다. 기본은 끔이며, GUI가 「접수」 뒤 알림으로 요청을 끝내도록 바뀐 뒤([A 협업 요청 C-27](../design/A담당_협업_요청_초안.md))에 켭니다. 새 사유 코드 설정(`tcp.new_reason_codes`, §6.3)과 따로 켭니다.
+  1. **접수(설정과 상관없음).** 서버는 C를 부르기 전에 그 연결에 `request_id`가 있는 직접 응답을 바로 보냅니다. `START`·`RECOVER`는 `outcome = PENDING`, `code = null`. `STOP`은 `ACCEPTED`/`STOP_REQUESTED`(실행 중이 아니면 `ACCEPTED`/`NO_ACTIVE_RUN`, C를 부르지 않음). C를 부르지 않고 서버가 바로 판정하는 결과(형식 오류, `ID_CONFLICT`, `STALE_REVISION`, `BUSY`, `RECOVERY_REQUIRED`, `A_B_DISCARD_REQUIRED`, `RUN_SERVICE_UNAVAILABLE`, `ALREADY_RUNNING`·`STOP_ALREADY_REQUESTED`·`NO_ACTIVE_RUN`·`ALREADY_RECOVERING`)는 이 직접 응답이 곧 최종입니다.
+  2. **최종 결과 — 끔(기본, 지금 GUI가 받는 방식).** `START`·`RECOVER`는 C 서비스가 끝나면 같은 `request_id`로 최종 결과(`ACCEPTED`/`RUN_STARTED`, `REJECTED`/`HOLDING_OBJECT` 등, 아래 대응표)를 **요청한 연결에만** 보내고, 다른 연결에는 `request_id = null` 알림을 보냅니다. 같은 요청을 다시 보내면 최종 결과를 돌려줍니다(`PENDING`은 확정 전 값으로 봄). `STOP`은 접수의 `ACCEPTED` 하나뿐이며, C 결과는 모든 연결에 `request_id = null` 알림 스냅샷으로만 갑니다(C가 정지를 확인하지 못하면 스냅샷이 `RECOVERY_REQUIRED`).
+  3. **최종 결과 — 켬.** C 서비스가 끝나면(성공·실패·시간 초과 모두) 서버는 C에서 다시 읽은 스냅샷을 `request_id = null` 알림으로 **모든 연결**(요청한 연결 포함)에 보냅니다. 클라이언트는 실행 결과를 이 스냅샷(`run_state`·`allowed`·`stop_cause`)으로 판단합니다. 같은 `request_id`의 결과 값은 바꾸지 않으며, 같은 요청을 다시 보내면 처음 값(`PENDING`)을 그대로 돌려줍니다(#492 G-06도 이 규칙으로 정리).
+  4. **기다림(켬일 때).** 클라이언트의 `run_reply_timeout_ms`는 「접수」까지의 기다림입니다. 최종 결과는 기한 없이 알림으로 받으며, 그동안 화면은 「결과 기다리는 중」을 보입니다. 그래서 서버의 C 호출 기다림(`START` 8 s, 그 밖 40 s)이 클라이언트 기다림보다 길어도 어긋나지 않습니다(G-14·G-15 해소). 끔일 때는 지금처럼 클라이언트가 최종 결과를 기다립니다.
+  - 켬일 때 C를 부른 뒤의 실패 이유(아래 대응표의 `HOLDING_OBJECT`·`NOT_APPLIED` 등)는 직접 응답으로 가지 않고, 그 결과로 보내는 알림의 `last_request`(위)로 갑니다(A 결정 2026-11-30).
+  - **예외: `E_STOP`.** `E_STOP`은 `REQUESTED` 뒤 같은 `request_id`로 `CONFIRMED`·`UNCONFIRMED`를 한 번 더 보냅니다. 「같은 `request_id`의 결과 값은 바꾸지 않음」(3)의 예외입니다(§14.6, A 결정 2026-11-30).
+- **스냅샷**(`snapshot`, 받을 수 없으면 `null`). 필드는 정확히 `c_session_id`(UUID), `run_revision`·`run_epoch`(정수), `run_state`, `sort_job_id`(UUID 또는 `null`), `hold_state`(`DETACHED`·`HELD`·`HOLD_UNKNOWN`), `stop_cause`(`null` 또는 대문자·숫자·밑줄 1~64자. 지금 서버가 보내는 값은 `E_STOP`·`null`), `slot_owner`(§14.5), `allowed`입니다.
+- **`run_state`.** `IDLE`·`RUNNING`·`STOP_REQUESTED`·`STOPPED`·`RECOVERY_REQUIRED`·`RECOVERING`·`UNAVAILABLE`. 뜻은 부록 A.6.4 표와 같습니다.
+- **`allowed`.** 원소는 `START`·`STOP`·`RECOVER`만, 이 순서, 중복 없음. `run_state`별로 받을 수 있는 값: `IDLE`·`STOPPED` → `[]` 또는 `["START"]`, `RUNNING`·`STOP_REQUESTED` → `["STOP"]`, `RECOVERY_REQUIRED` → `["STOP"]`·`["STOP","RECOVER"]`, `RECOVERING`·`UNAVAILABLE` → `[]`. 비상 정지 뒤 복구 필요(`RECOVERY_REQUIRED`·`HOLD_UNKNOWN`)에서도 `START`는 허용하지 않고 `RECOVER`를 먼저 합니다(§14.8 G-03). 클라이언트는 `START`·`STOP`·`RECOVER` 버튼을 이것으로만 켭니다. `MOVE`는 넣지 않습니다.
+
+| `outcome` | `code` |
+|---|---|
+| `ACCEPTED` | `RUN_STARTED`·`ALREADY_RUNNING`·`STOP_REQUESTED`·`STOP_ALREADY_REQUESTED`·`NO_ACTIVE_RUN`·`RECOVER_STARTED`·`ALREADY_RECOVERING` |
+| `REJECTED` | `STALE_REVISION`·`BUSY`·`NOT_APPLIED`·`HOLDING_OBJECT`·`HOLD_UNKNOWN`·`RECOVERY_REQUIRED`·**`A_B_DISCARD_REQUIRED`**·`RECOVER_NOT_APPLICABLE`·`ID_CONFLICT`·`RUN_SERVICE_UNAVAILABLE`·`BAD_FORMAT`·`BAD_VALUE`·`NOT_READY` |
+| `UNKNOWN` | `RUN_SERVICE_TIMEOUT`(실행되지 않았다는 뜻이 아님)·`RUN_UNEXPECTED_REPLY` |
+| `PENDING` | `null` |
+
+**`A_B_DISCARD_REQUIRED`(A 결정 2026-11-30).** A·B 자료(대기·처리 중 관측과 추적 상태)를 아직 비우지 못해 `START`를 거부합니다. C 실행 관리자가 `STOP`·`RECOVER` 때 A/B 자료 비우기에 실패하면 이 상태가 남습니다(계획서 §2.1 「복구 승인 규칙」의 「A/B 자료 비우기 실패」). 서버는 `tcp.new_reason_codes`를 켰을 때만 이 코드를 보내고, 끔(기본)일 때는 `REJECTED`/`NOT_APPLIED`(`detail`에 C 원문 `A_B_DISCARD_REQUIRED`)로 보냅니다(서버 수정 #494, §6.3). GUI 허용 목록 반영은 A 협업 요청 C-21·C-26입니다.
+
+**`START` 거부 코드 대응(A 결정 2026-11-30, #492 G-09).** C 실행 관리자 `start_run`의 답을 아래처럼 코드로 옮깁니다. 글자 판정 대신 C 답을 그대로 대응합니다.
+
+| C `start_run` 답(`message`) | `outcome` / `code` |
+|---|---|
+| `RUN_STARTED`·`RUN_RESUMED` | `ACCEPTED` / `RUN_STARTED` |
+| `ALREADY_RUNNING` | `ACCEPTED` / `ALREADY_RUNNING` |
+| `BUSY` | `REJECTED` / `BUSY` |
+| `RECOVERY_REQUIRED` | `REJECTED` / `RECOVERY_REQUIRED` |
+| `A_B_DISCARD_REQUIRED` | `REJECTED` / `A_B_DISCARD_REQUIRED` |
+| `HOLDING_OBJECT_USE_RECOVER` | `REJECTED` / `HOLDING_OBJECT` |
+| 그 밖의 실패 | `REJECTED` / `NOT_APPLIED`, `detail`에 C 답 원문 |
+
+`RECOVER` 실패는 지금 대응을 유지합니다: C 답에 `E_STOP_REQUIRED`가 있으면 `RECOVER_NOT_APPLICABLE`, 그 밖은 `NOT_APPLIED`(`detail`에 원문). 지금 서버는 `START` 실패를 모두 `NOT_APPLIED`로 보내며(`tcp_server.py:347-352`), 위 대응은 서버 수정(A 작업 기록 #494)에서 반영합니다. 이 대응은 서버가 C를 부르기 전에 판정하는 거부(`BUSY`·`RECOVERY_REQUIRED`·`A_B_DISCARD_REQUIRED`)와, `tcp.two_stage_results` 끔일 때 C 호출 뒤의 최종 결과에 씁니다. 켬일 때 C를 부른 뒤의 실패는 알림 스냅샷으로만 알립니다.
+
+### 14.5 1.2 준비 응답(무ID `STATUS`)
+
+1.1 준비 응답 필드(`robot_ready`·`not_ready_reasons`·`active_command_id`·`server_time_ms`)에 아래를 더합니다.
+
+| 필드 | 포함 | 규칙 |
+|---|---|---|
+| `slot_owner` | 항상 | `null` 또는 `{"kind","id"}`. `kind`: `MOVE`·`SORT_RUN`·`RECOVER`·`LOCKED`(잠금, `id = null`). 그 밖의 `kind`는 `id`가 UUID |
+| `run` | 항상 | §14.4 스냅샷 또는 `null` |
+| `detail` | 선택 | 1.1 뜻 그대로(문자열 256자 이하, `null` 안 됨) |
+| `e_stop_available` | 선택 | bool. 생략은 `false`. 서버가 비상 정지 서비스를 쓸 수 있으면 `true` |
+| `code` | 형식 오류 때만 | `BAD_FORMAT`·`BAD_VALUE`. `request_id`를 읽을 수 없는 1.2 요청의 응답(§14.7) |
+
+- `slot_owner ≠ null` ⇔ `not_ready_reasons`에 `COMMAND_ACTIVE`(부록 A.4). `active_command_id`는 `slot_owner.kind = MOVE`일 때만 그 `id`, 그 밖에는 `null`.
+- `run = null` ⇔ `not_ready_reasons`에 `RUN_STATE_UNKNOWN`.
+- 1.2에서 더 쓰는 준비 보류 사유: `HOLDING_OBJECT`(`hold_state = HELD`), `HOLD_UNKNOWN`(`hold_state = HOLD_UNKNOWN`), `RUN_LOCKED`·`SORT_RUN_ACTIVE`(§6.3), `RUN_STATE_UNKNOWN`(유효한 스냅샷 없음). 모르는 코드 규칙은 §6.3과 같습니다.
+- 준비 응답은 C 서비스 호출을 기다리지 않고 서버가 가진 마지막 스냅샷으로 만듭니다(1.1 `readiness_timeout_ms`를 지키기 위함).
+
+### 14.6 `E_STOP`과 `E_STOP_STATUS`
+
+- `E_STOP` 요청 필드는 `version`·`type`·`request_id`뿐입니다. 클라이언트는 재전송하지 않고, 한 번에 하나만 기다립니다.
+- `E_STOP_STATUS` 필드는 정확히 `version`·`type`·`request_id`·`state`·`detail`·`server_time_ms`입니다. `state`: `REQUESTED`(C 접수만, 정지 확인 아님), `CONFIRMED`(C가 로봇·벨트 정지를 보고. 지금은 ROS 서비스 성공 응답이며 안전 정격 정지 확인이 아님), `REJECTED`(C 거부), `UNCONFIRMED`(C가 정지를 확인하지 못함). 마지막 셋이 최종입니다.
+- **`tcp.two_stage_results`와의 관계.** 이 설정은 `E_STOP`을 바꾸지 않습니다(서버 수정 #494). `E_STOP`은 아래 「보내는 순서」대로 동작합니다.
+- **보내는 순서.** 받자마자 보낸 연결에 `REQUESTED`(접수)를 보내고, 다른 연결에는 `RUN_STATUS` 알림(`request_id = null`)을 보냅니다. C 서비스가 끝나면 모든 연결에 `RUN_STATUS` 알림(스냅샷)을 보내고, **보낸 연결에만** 같은 `request_id`로 최종 `E_STOP_STATUS`(`CONFIRMED`·`UNCONFIRMED`)를 한 번 더 보냅니다(`tcp_server.py`, 서버는 이미 이렇게 함).
+- **두 번째 응답은 예외로 유지(A 결정 2026-11-30).** `E_STOP`은 `REQUESTED` 뒤 같은 `request_id`로 `CONFIRMED`·`UNCONFIRMED`를 한 번 더 보냅니다. 비상 정지를 누른 쪽에 정지 확인 결과를 바로 알리기 위해, §14.4의 「같은 `request_id`의 결과 값은 바꾸지 않음」의 예외로 둡니다. 클라이언트의 `e_stop_timeout_ms`는 최종 `E_STOP_STATUS`까지의 기다림이며, 기한이 지나면 「결과 미확인」입니다(실행되지 않았다는 뜻이 아님). 스키마는 네 상태를 모두 받습니다.
+- **거부.** 비상 정지 서비스가 없으면 `REJECTED`(`detail` 「E_STOP service unavailable」). 형식이 틀린 `E_STOP`이라도 `request_id`를 읽을 수 있으면 `E_STOP_STATUS` `REJECTED`(`detail`에 사유)로 답합니다(`tcp_server.py:552-554`).
+- **능력 알림.** 1.2 준비 응답의 `e_stop_available`(§14.5). `false`·생략·연결 끊김·오래된 준비 응답이면 GUI는 버튼을 끕니다.
+- 비상 정지 뒤 재개 규칙은 §14.8(G-03)입니다. 클라이언트 쪽 세부(기한·상관·끊김)는 부록 A.6.16 표를 따릅니다.
+
+### 14.7 1.2 형식 오류 응답
+
+- `request_id`를 읽을 수 있는 `START`·`STOP`·`RECOVER`: `RUN_STATUS` `REJECTED`, `code`는 `BAD_FORMAT` 또는 `BAD_VALUE`, `detail`에 사유.
+- `request_id`를 읽을 수 있는 `E_STOP`: `E_STOP_STATUS` `REJECTED`(§14.6).
+- `request_id`를 읽을 수 없음(예: `request_id`가 없거나 UUID가 아님, 알 수 없는 `type`): 서버는 1.2 준비 응답(§14.5)에 `code`(`BAD_FORMAT` 또는 `BAD_VALUE`)와 `detail`(사유)을 더해 답합니다(§4.7·§7.1과 같은 원칙, 서버 수정 #494, #492 G-05). `code`가 있는 1.2 준비 응답은 형식 오류 응답이며, 클라이언트는 준비 상태만 반영하고 그 `code`를 기록합니다.
+- `command_id`가 UUID가 아닌 1.2 `GET_STATUS`도 위와 같습니다.
+
+### 14.8 결정과 지금 서버 동작(A 결정 2026-11-30)
+
+#492에서 「미결」로 두려던 세 가지를 A가 정했습니다(권장안). 서버 수정 #494(작업 사본, 2026-11-30)는 G-03을 고쳤고, 두 단계는 서버 설정 `tcp.two_stage_results`(기본 끔)로 넣었습니다. 아래 「지금 동작」 칸은 #494 전 서버입니다. 서버는 4~5주차에 로봇 실행 기능을 맡은 담당자 A가 이 결정에 맞춥니다. 아래 「지금 동작」은 고치기 전 사실입니다.
+
+| 항목 | 결정 | 지금 동작(고치기 전) |
+|---|---|---|
+| 비상 정지 뒤 `START`(#492 G-03) | 비상 정지 뒤 복구 필요(`run_state = RECOVERY_REQUIRED`, `hold_state = HOLD_UNKNOWN`)에서는 `START`를 허용하지 않고 `RECOVER`를 먼저 합니다. `allowed`는 `["STOP"]` 또는 `["STOP","RECOVER"]`(부록 A.6.4, 계획서 2.3 §2.1 「복구 승인 규칙」과 같음) | 정지가 확인되면 `allowed = ["START","STOP","RECOVER"]`이고 `START`로 같은 실행을 다시 켬(`tcp_server.py:132-147`). GUI는 이 조합만 예외로 받음(`tcp/protocol.py:404-410`). 스키마는 이 조합을 거부함(벡터 `s2c-073`) |
+| 「대기 중」 응답 단계와 시간 한도(#492 G-07·G-06·G-14·G-15) | §14.4 「두 단계」: 바로 「접수」(`PENDING`), 최종은 모든 연결에 `request_id = null` 알림 스냅샷, 같은 `request_id`의 결과는 바꾸지 않음, 클라이언트 기다림은 「접수」까지. 부록 A.6.6·A.6.11을 이렇게 고침. G-14·G-15는 이것으로 해소. **서버 설정 `tcp.two_stage_results`로 바꾸며, GUI가 A 협업 요청 C-27을 반영하기 전까지 끔.** 끔일 때 `START`·`RECOVER` 최종 결과는 같은 `request_id`로 요청한 연결에 감(§14.4 2). 켬일 때 C 호출 결과의 이유는 알림의 `last_request`로 보임(§14.4). `E_STOP`의 두 번째 `E_STOP_STATUS`는 예외로 유지(§14.6) | `START`·`RECOVER`는 `PENDING` 뒤 같은 `request_id`로 최종 결과를 모든 연결에 보냄. `STOP`은 바로 `ACCEPTED`/`STOP_REQUESTED`를 보낸 뒤 C 결과로 다시 보냄. 서버 C 호출 기다림 `START` 8 s·그 밖 40 s(`tcp_server.py:330`), GUI `run_reply_timeout_ms` 3000·`e_stop_timeout_ms` 10000 |
+| 잠금 기억 담당(#492 G-12) | 분류 팔의 잠금·정지 상태는 C 실행 관리자만 가지고, TCP 서버는 C 조회로 읽습니다(부록 A.6.7·A.6.14, 계획서 2.3 §2.1 「분류 팔 상태의 주인」). 고치는 쪽은 로봇 실행 기능(담당자 A) | TCP 서버가 비상 정지 잠금·정지 확인·복구 필요를 자기가 보낸 명령 결과로 따로 기억함(`tcp_server.py:74-78`) |
+
+### 14.9 1.2 적합성 시험
+
+- 스키마는 방향마다 하나이며(`c2s.schema.json`·`s2c.schema.json`), 줄의 `version`으로 1.1과 1.2를 나눠 검사합니다. 1.1 부분은 §1~§13과 같고, 1.2 부분은 이 절입니다.
+- `test_vectors.json`에 묶음 `vectors_doc_1_1`을 더했습니다: `c2s-059`~`c2s-079`(1.2 요청), `s2c-040`~`s2c-084`(1.2 응답, `last_request` 포함, 그리고 1.1 줄로 쓴 §6.3 새 사유·모르는 사유 규칙·분류 점유 `BUSY`). 형식은 `vectors`와 같습니다. 기존 `vectors`(97개)는 1.1 구현 회귀 시험이 그대로 읽으므로 나눴습니다. 서버·GUI가 이 묶음을 반영하면 합칠지 정합니다. `dedupe`는 1.1 `MOVE`만 다룹니다.
+- 서버 상태에 따라 달라지는 1.2 동작(보내는 순서, 모든 연결 알림, 비상 정지 뒤 재개)은 벡터로 확인할 수 없어 통합 시험에서 봅니다(부록 A.6.13 시나리오).
+
+### 14.10 계획서 2.3 후보(미결, 설계하지 않음)
+
+계획서 2.3이 이 명세에 요구하는 것입니다. 필요와 근거만 적으며, 메시지·필드는 정하지 않았습니다.
+
+| 번호 | 필요한 것 | 지금 명세·코드 | 근거 |
+|---|---|---|---|
+| P-01 | 복구를 시작한 쪽(사용자/중앙 에이전트) 기록. 화면이 「에이전트 복구 중」·「사용자 승인 대기」·자동 복구 스위치 상태를 스냅샷에서 읽을 수 있어야 함 | 1.2 `RECOVER`에는 `user_confirmed`만 있음. 서버는 C `recover`(인자 없는 `Trigger`)를 부름 | 계획서 §2.1 「복구 승인 규칙」·「분류 팔 상태의 주인」, 계획서 §2.8 「계약 미결」 표 |
+| P-02 | 분류 팔 상태(실행·잠금·잠금 원인·복구 시도 횟수)는 C 조회로만 읽기. TCP 서버가 따로 기억하지 않음. 스냅샷 필드의 근거를 「C가 보고한 값」으로 하고 잠금 원인·시도 횟수를 담을 자리 필요 | TCP 서버가 세션·순번·`STOPPED`·비상 정지 잠금을 스스로 정함(§14.8 G-12, 잠금·정지 상태는 C 조회로 읽기로 A 결정 2026-11-30) | 계획서 §2.1 「분류 팔 상태의 주인」 |
+| P-03 | 물류 연동 시작·정지(끄기) 명령과 그 상태. 화면 → 중앙 에이전트 기능으로 가는 형식과, 그것을 명령 TCP에 둘지 다른 경로로 둘지 | 명세·GUI·서버 어디에도 없음 | 계획서 §2.1 작업별 실행 승인 「물류 연동」 줄, 계획서 §2.8 「계약 미결」 표 |
+| P-04 | 화면이 상자별 개수를 읽는 곳(C 발행 또는 E 파레트 등록부 중 한 곳) | 부록 A.5에서 상자별 수량은 1.2 후보에서 뺌 | 계획서 §2.8 「계약 미결」 표 「상자 개수 기록 자료형·토픽 이름」 |
+
+
+---
+
 ## 부록 A. 개정 제안 (미승인 · 프로토콜 1.1 아님)
 
+> **본문으로 옮긴 것(A 결정 2026-11-30).** 지금 서버·GUI가 쓰는 1.2 부분(A.4 `slot_owner`, A.6.4 상태·`allowed`, A.6.5 요청, A.6.6 응답·코드·1.2 준비 응답, A.6.16 `E_STOP`)은 §14로 옮겼습니다. 두 곳이 다르면 §14를 따릅니다. 이 부록의 나머지는 후보 기록으로 남깁니다.
+>
 > **이 부록은 규범이 아닙니다.** 위 §0~§13은 프로토콜 `"1.1"`의 원문이며 이 부록 때문에 바뀌지 않습니다. 서버·클라이언트는 C 승인 전까지 이 부록의 메시지를 구현 기준으로 쓰지 않습니다. 스키마(`c2s.schema.json`·`s2c.schema.json`)와 시험 벡터(`test_vectors.json`)도 1.1 그대로입니다. 2026-11-11 사용자 확정 요구에 따라 D가 작성 위치를 마련한 초안이며, 승인되면 §0.1의 "메시지 형식·의미 변경" 절차(프로토콜 버전 변경, C 승인과 C·D·A 확인, 서버·클라이언트 동시 배포)로 새 버전 명세를 만듭니다.
 
 ### A.1 확정된 요구 (사용자 확정 2026-11-11)
@@ -874,6 +1049,8 @@ A.5의 이전 미결 목록을 아래처럼 닫습니다. "권고"는 D 초안�
 
 ### A.6 TCP 1.2 후보: `START`·`STOP`·`RECOVER`·`GET_STATUS` (D 통합 초안 2026-11-24 · 미승인 · C 검토용)
 
+> **§14로 옮김(A 결정 2026-11-30).** 이 절에서 지금 구현과 맞는 부분은 §14(프로토콜 1.2 본문)로 옮겼습니다. 아래는 2026-11-24 후보 기록이며, 「스키마·시험 벡터는 바뀌지 않음」 같은 문장은 그때 기준입니다.
+>
 > **규범이 아닙니다.** 프로토콜 `"1.1"`(§0~§13), 스키마, 시험 벡터, 서버·클라이언트 코드는 이 절 때문에 바뀌지 않습니다. 이 문서는 1.0 초안이며, 1.1 원문과 이 절 모두 C 승인 기록이 이 문서에 없습니다. **승인과 실제 적용(스키마·벡터·구현·배포)은 모두 대기 중입니다.**
 >
 > **우선순위.** 이 1.2 후보에서는 A.4~A.6이 A.1~A.3과 다른 부분에 우선합니다(예: A.2의 `STOPPING` → `STOP_REQUESTED`, `STARTING`은 전송 상태 아님, `GET_STATUS` 확장은 A.6.6 범위로 축소, 부품별 결과 제외). A.1~A.3은 이전 제안 기록으로 그대로 둡니다. 이름·필드·코드·값은 모두 **제안**이며, A.6.2에 "확인"으로 적은 것만 소스·설계 문서에서 읽은 사실입니다.
@@ -988,6 +1165,8 @@ RECOVERING --실패--> RECOVERY_REQUIRED
 
 #### A.6.6 응답·스냅샷 (제안)
 
+> **바뀜(A 결정 2026-11-30).** C를 부르는 요청은 「접수」(`PENDING`) 뒤 최종 결과를 `request_id = null` 알림 스냅샷으로 받는 두 단계입니다(§14.4). 아래 표의 C 호출 결과 코드는 서버가 C를 부르기 전에 판정할 수 있을 때만 씁니다.
+
 새 응답 종류 `RUN_STATUS`. 1.1 `STATUS`의 `state`는 `MOVE` 상태라 섞지 않습니다.
 
 - **요청 결과**(`outcome`·`code`·`detail`): 그 `request_id`에 처음 확정한 값. 재전송에도 바뀌지 않습니다. `outcome`: `ACCEPTED`·`REJECTED`·`PENDING`·`UNKNOWN`. `detail`은 `null` 또는 JSON 해석 뒤 유니코드 코드 포인트 256개 이하 문자열입니다(D 결정). 257개 이상이면 응답 전체를 버리고 수신 오류로 기록하며, 잘라 쓰지 않고 `outcome`·스냅샷도 반영하지 않습니다.
@@ -1085,6 +1264,8 @@ C §16.4.3을 그대로 따르며 새 동작을 정의하지 않습니다.
 
 #### A.6.11 시간 초과 후보 (§9 추가 후보, C 결정)
 
+> **바뀜(A 결정 2026-11-30).** `run_reply_timeout_ms`는 「접수」까지의 기다림이고, 최종 결과는 기한 없이 알림으로 받습니다(§14.4 「두 단계」). 그래서 「서버 기다림 < 클라이언트 기다림」 조건은 필요 없습니다(#492 G-14·G-15 해소).
+
 | 이름 | 후보 | 쓰는 쪽 | 근거 |
 |---|---|---|---|
 | `run_service_timeout_ms` | 2000 | 서버 | 같은 WSL 안 ROS 서비스 왕복. 클라이언트 대기보다 짧아야 클라이언트가 자기 시간 초과 대신 `UNKNOWN` 응답을 받음 |
@@ -1172,7 +1353,7 @@ C §16.4.3을 그대로 따르며 새 동작을 정의하지 않습니다.
 
 #### A.6.16 `E_STOP` 응용 요청 확장 (D 후보 2026-11-24 · 미승인 · C 회신 대기)
 
-> **규범이 아닙니다.** D 클라이언트 후보 구현(`--tcp-version 1.2`, 루프백 시험만)의 송수신 형식을 C 검토용으로 적은 것입니다. 기준 원본은 D 코드(`dashboard-client/src/eyetoarm/tcp/protocol.py`의 `build_e_stop`·`parse_v12`, `dashboard-client/src/eyetoarm/gui/client.py`의 `e_stop_allowed`·`e_stop_request`)입니다. 아래 예시는 순서대로 능력 알림 → 요청 → 접수 → 최종 보고입니다. 1.1 본문·스키마·시험 벡터, A.6의 `allowed`·`RECOVER` 규칙은 바꾸지 않습니다. 현재 C(1.1)는 이 요청을 처리하지 않습니다.
+> **규범이 아닙니다.** D 클라이언트 후보 구현(`--tcp-version 1.2`, 루프백 시험만)의 송수신 형식을 C 검토용으로 적은 것입니다. 기준 원본은 D 코드(`dashboard-client/src/eyetoarm/tcp/protocol.py`의 `build_e_stop`·`parse_v12`, `dashboard-client/src/eyetoarm/gui/client.py`의 `e_stop_allowed`·`e_stop_request`)입니다. 아래 예시는 순서대로 능력 알림 → 요청 → 접수 → 최종 보고입니다. 1.1 본문·스키마·시험 벡터, A.6의 `allowed`·`RECOVER` 규칙은 바꾸지 않습니다. **지금은 C 서버가 이 요청을 처리하며, 실제 형식과 보내는 순서는 §14.6입니다(A 결정 2026-11-30).**
 
 **범위.** `START`·`STOP`·`E_STOP`은 모두 **로봇과 컨베이어 벨트**를 함께 다룹니다(사용자 지정 2026-11-24).
 
@@ -1254,22 +1435,27 @@ C §16.4.3을 그대로 따르며 새 동작을 정의하지 않습니다.
 
 결과와 무효화를 한 토픽에 두는 이유는 두 사건의 순서를 C가 받은 순서대로 보존하기 위해서입니다(무효화가 결과보다 늦게 도착해 옛 결과가 현재값으로 보이는 일을 막음).
 
-### B.4 표시 연결 전송 (A 제안)
+### B.4 표시 연결 전송 — 지금 구현 (A 결정 2026-11-30, #492 G-20)
 
-- **연결 1개, WebSocket(1안).** 텍스트 프레임 = JSON 메시지 1건, 바이너리 프레임 = 영상 1장(앞에 헤더 + JPEG 본문). 헤더는 고정 길이 이진 헤더 또는 길이 접두 JSON 헤더 중에서 고릅니다(미결).
-- **대안(2안):** MJPEG over HTTP(채널별 스트림) + 별도 JSON 연결. 브라우저·표준 위젯으로 보기 쉽지만 연결이 여러 개가 되고 영상과 JSON의 순서·단절 판정을 따로 맞춰야 합니다.
-- 주소·포트는 **설정 값**으로 둡니다(하드코딩 금지, 기본값 미결). Windows→WSL 접속 방식은 명령 TCP와 같은 미결([C 상세설계 §16.11](../design/C담당_로봇서버_상세설계.md))을 따릅니다.
+C `display_relay`(`robot_ws/src/robot_server_package/robot_server_package/display_relay.py`)와 D `relay_view`(`dashboard-client/src/eyetoarm/gui/relay_view.py`)가 지금 쓰는 형식입니다. 이전 A 제안(WebSocket 1안, MJPEG HTTP 2안)은 쓰지 않습니다. C `README_display_relay.md`에는 「pending agreement」로 적혀 있으며, 이 절이 그 합의 기준입니다.
 
-### B.5 메시지 (A 제안, 모든 이름·필드는 제안)
+- **연결.** 일반 TCP 하나. C가 포트 **47092**에서 받습니다(기본 주소 `0.0.0.0`, `--port`로 바꿈). D는 서버 숫자 IP로 접속합니다(§2.1). 명령 TCP(47090)와 다른 연결입니다.
+- **C → D 패킷(`ETV1`).** `b"ETV1"`(4바이트) + 본문 길이(4바이트, 빅엔디언 부호 없는 정수) + 본문. 본문 = 메타 길이(4바이트, 빅엔디언) + 메타 JSON(UTF-8, 16 KiB 이하) + JPEG. 패킷 전체 상한 8 MiB(§9). 영상 한 장 = 패킷 한 개입니다.
+- **D → C 요청.** UTF-8 JSON 한 줄 + LF, 4096바이트 이하. 지금 요청은 아래 하나뿐이며 응답·적용 알림이 없습니다. 틀린 요청은 C가 기록만 하고 무시합니다.
+- **연결 직후.** 「현재 상태」 메시지는 없습니다. C는 채널별 마지막 패킷(캐시)을 바로 보냅니다.
+- **D 임시 단일 영상(`EAV1`, 포트 47091).** `--view camera`일 때 D 쪽 임시 경로(`dashboard-client/src/eyetoarm/gui/gz_view_relay.py`)이며 **팀 계약이 아닙니다.** 둘지 없앨지는 [A 협업 요청 C-24](../design/A담당_협업_요청_초안.md)에서 정합니다.
 
-| 방향 | 종류 | 필드(제안) |
+### B.5 메시지 — 지금 구현 (A 결정 2026-11-30)
+
+| 방향 | 종류 | 필드 |
 |---|---|---|
-| C→D | 연결 직후 상태 | 프로토콜 식별자·버전 문자열(예 `display/0.1`), 사용 가능 채널(`link`·`gripper`·`fixed`), link 현재 종류(기본값 미결, 제안 `raw`), 현재 세대 |
-| C→D | 영상 프레임 헤더 | `channel`(`link`/`gripper`/`fixed`), `view`(**`channel = link`일 때만** `raw`/`detect`/`center`. gripper·fixed 프레임에는 이 필드를 두지 않음), `source_id`(제안 `gz_link`·`gz_gripper`·`gz_fixed`), `stamp_ns`(`SIM_TIME`), `width`·`height`, `encoding`(`jpeg`) |
-| C→D | 결과 | A·B 결과 JSON을 **내용 변경 없이** 중계. 필드는 [공통 자료형 초안](../design/공통_자료형_관리_초안.md), [B 상세설계 §5.5](../design/B담당_보정_좌표_상세설계.md)(단위 m), [A 상세설계 §5.2·§13.1](../design/A담당_비전_상세설계.md)을 따르며 이 부록에서 새로 정의하지 않음 |
-| C→D | 무효화 | [A 상세설계 §5.4](../design/A담당_비전_상세설계.md)의 후보 무효화 이벤트를 그대로 중계 |
-| C→D | 종류 전환 알림 | D 요청의 처리 결과(적용/거부와 사유), 또는 주석 영상 중단 시 `raw` 자동 전환(제안)·복귀 |
-| D→C | link 종류 선택 | `{"channel": "link", "view": "raw" \| "detect" \| "center"}`. `channel`이 `link`가 아니거나 `view`가 세 값 밖이면 거부(오류 알림), 현재 종류 유지 |
+| C→D | 영상 메타(모든 채널) | `channel`(`link`·`gripper`·`fixed`), `variant`(`raw`·`detect`·`center`. `gripper`·`fixed`는 `raw`만), `source_id`(`gz_link`·`gz_gripper`·`gz_fixed`), `image_seq`·`generation`·`capture_generation`·`job_seq`(정수), `run_id`(C 중계 실행 번호), `detector_config_id`, `calibration_id`(없으면 `null`). `raw`·`center`에는 촬영 시각 `stamp_sec`·`stamp_nanosec`. `detect` 메타는 A가 만든 것을 `run_id`만 C 중계 실행 번호로 바꿔 전달 |
+| C→D | 종류별로 더 있는 것 | `detect`: `source_run_id`(A 원래 실행 번호). `center`: `producer`(`B` 또는 대체 영상 `relay_fallback`), `producer_run_id`(B 원래 실행 번호, 대체 영상에는 없음), `capture_stamp_ns`, `timestamp_base`, `frame_id` |
+| C→D | 결과 | `center` 프레임 메타의 `result`에 B 결과(선택된 물체 하나)를 프레임 키와 함께 실음. 따로 오는 결과 메시지는 없음 |
+| C→D | 무효화 | **보내지 않음.** B.1의 「무효화 JSON 동봉」은 아직 구현되지 않았습니다 |
+| D→C | link 종류 선택 | `{"type":"SET_DISPLAY_VARIANT","channel":"link","variant":"raw"\|"detect"\|"center"}`. 필드는 정확히 이 셋 |
+
+B.6 규칙 가운데 지금 구현되지 않은 것: 4번(표시 연결이 끊기면 수동 `MOVE` 금지, [A 협업 요청 C-23](../design/A담당_협업_요청_초안.md)), 5번(재접속 때 현재 상태 다시 보내기). 영상 `ETV1`의 스키마·시험 벡터는 아직 없습니다.
 
 ### B.6 규칙 (A 제안)
 
@@ -1287,7 +1473,7 @@ C §16.4.3을 그대로 따르며 새 동작을 정의하지 않습니다.
 
 ### B.8 미결
 
-전송 방식 최종(WebSocket / MJPEG HTTP + JSON), 포트·기본 주소, 영상 프레임 헤더 형식, 해상도·압축·주기, 토픽 이름·QoS 깊이, link 기본 종류, 주석 영상 중단 시 자동 전환 기준 시간, 결과·무효화 JSON 필드 최종([공통 자료형 초안](../design/공통_자료형_관리_초안.md) §6 절차), B 결과의 JSON 토픽 참여 방식, gripper·fixed 카메라 설정 담당, 채널 코드·`source_id` 확정(C·D).
+(2026-11-30: 전송 방식·포트·패킷 형식·요청 이름은 B.4·B.5 지금 구현으로 정함.) 남은 것: 무효화 전달, 연결 직후 상태·전환 알림, 요청 응답, 영상 `ETV1` 스키마·벡터. 아래는 이전 미결 목록입니다: 전송 방식 최종(WebSocket / MJPEG HTTP + JSON), 포트·기본 주소, 영상 프레임 헤더 형식, 해상도·압축·주기, 토픽 이름·QoS 깊이, link 기본 종류, 주석 영상 중단 시 자동 전환 기준 시간, 결과·무효화 JSON 필드 최종([공통 자료형 초안](../design/공통_자료형_관리_초안.md) §6 절차), B 결과의 JSON 토픽 참여 방식, gripper·fixed 카메라 설정 담당, 채널 코드·`source_id` 확정(C·D).
 
 ### B.9 시험 아이디어 (A 제안, 적합성 벡터 아님)
 

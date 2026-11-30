@@ -1,6 +1,6 @@
 {
-  "protocol_version": "1.1",
-  "spec": "TCP_프로토콜_명세서.md §13",
+  "protocol_version": "1.1·1.2",
+  "spec": "TCP_프로토콜_명세서.md §13·§14.9",
   "vectors": [
     {
       "id": "c2s-001",
@@ -825,6 +825,550 @@
       "expect": "reject",
       "layer": "parse",
       "note": "응답 실수 필드에 401자리 정수 → 반영하지 않음 (§4.1 규칙 3·7)"
+    }
+  ],
+  "vectors_doc_1_1_note": "명세서 문서 1.1(2026-11-30)에서 더한 벡터: 1.2 요청·응답과 1.1 새 준비 보류 사유 규칙(§6.3). 서버·GUI 반영 전이라 기존 vectors(1.1 구현 회귀 시험)와 나눴다. 형식은 vectors와 같다.",
+  "vectors_doc_1_1": [
+    {
+      "id": "c2s-059",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":12}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 START 정상 (§14.3)"
+    },
+    {
+      "id": "c2s-060",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STOP\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 STOP 정상"
+    },
+    {
+      "id": "c2s-061",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RECOVER\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":16,\"user_confirmed\":true}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 RECOVER 정상, user_confirmed=true"
+    },
+    {
+      "id": "c2s-062",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"GET_STATUS\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 준비 조회"
+    },
+    {
+      "id": "c2s-063",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"E_STOP\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 E_STOP 정상 (§14.6)"
+    },
+    {
+      "id": "c2s-064",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":0}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "expected_revision 하한 0"
+    },
+    {
+      "id": "c2s-065",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":9007199254740991}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "expected_revision 상한 2^53−1"
+    },
+    {
+      "id": "c2s-066",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RECOVER\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":16,\"user_confirmed\":false}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "user_confirmed=false → BAD_FORMAT (§14.3)"
+    },
+    {
+      "id": "c2s-067",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RECOVER\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":16}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "RECOVER에 user_confirmed 없음"
+    },
+    {
+      "id": "c2s-068",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STOP\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_revision\":12}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "STOP에 expected_revision → 정의되지 않은 필드"
+    },
+    {
+      "id": "c2s-069",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":-1}",
+      "expect": "reject",
+      "expect_code": "BAD_VALUE",
+      "layer": "schema",
+      "note": "expected_revision 음수 → BAD_VALUE"
+    },
+    {
+      "id": "c2s-070",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":9007199254740992}",
+      "expect": "reject",
+      "expect_code": "BAD_VALUE",
+      "layer": "schema",
+      "note": "expected_revision 2^53 → BAD_VALUE"
+    },
+    {
+      "id": "c2s-071",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"GET_STATUS\",\"command_id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 GET_STATUS에 command_id → 받음(명령 상태 조회, §14.3, 서버 수정 #494)"
+    },
+    {
+      "id": "c2s-072",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"CANCEL\",\"command_id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\"}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "1.2에는 CANCEL 없음 (§14.2)"
+    },
+    {
+      "id": "c2s-073",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.1\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":12}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "1.1에는 START 없음 (§14.1)"
+    },
+    {
+      "id": "c2s-074",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.3\",\"type\":\"GET_STATUS\"}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "지원하지 않는 version"
+    },
+    {
+      "id": "c2s-075",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"E_STOP\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"reason\":\"user\"}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "E_STOP에 정의되지 않은 필드"
+    },
+    {
+      "id": "c2s-076",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STOP\",\"request_id\":\"not-a-uuid\"}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "request_id가 UUID v4 아님"
+    },
+    {
+      "id": "c2s-077",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":12.0}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "expected_revision 12.0 → 정수 표기 아님"
+    },
+    {
+      "id": "c2s-078",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"START\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"expected_session\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"expected_revision\":10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
+      "expect": "reject",
+      "expect_code": "BAD_VALUE",
+      "layer": "schema",
+      "note": "expected_revision 401자리 정수 → BAD_VALUE (§4.1, §14.3)"
+    },
+    {
+      "id": "c2s-079",
+      "direction": "c2s",
+      "raw": "{\"version\":\"1.2\",\"type\":\"GET_STATUS\",\"command_id\":\"not-a-uuid\"}",
+      "expect": "reject",
+      "expect_code": "BAD_FORMAT",
+      "layer": "schema",
+      "note": "1.2 GET_STATUS command_id가 UUID 아님"
+    },
+    {
+      "id": "s2c-040",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "RUN_STATUS START 수락 (§14.4)"
+    },
+    {
+      "id": "s2c-041",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":\"USER_STOP\",\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "RUN_STATUS 알림(request_id=null)"
+    },
+    {
+      "id": "s2c-042",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"REJECTED\",\"code\":\"A_B_DISCARD_REQUIRED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RECOVERY_REQUIRED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"HOLD_UNKNOWN\",\"stop_cause\":\"E_STOP\",\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":null},\"allowed\":[\"STOP\",\"RECOVER\"]},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "START 거부 A_B_DISCARD_REQUIRED (§14.4)"
+    },
+    {
+      "id": "s2c-043",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"UNKNOWN\",\"code\":\"RUN_SERVICE_TIMEOUT\",\"detail\":null,\"snapshot\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "C 호출 시간 초과, 스냅샷 없음"
+    },
+    {
+      "id": "s2c-044",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"PENDING\",\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "PENDING(코드 null)"
+    },
+    {
+      "id": "s2c-045",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"REJECTED\",\"code\":\"BAD_FORMAT\",\"detail\":\"RECOVER requires user_confirmed=true\",\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 형식 오류를 RUN_STATUS로 (§14.7)"
+    },
+    {
+      "id": "s2c-046",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"E_STOP_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"state\":\"REQUESTED\",\"detail\":null,\"server_time_ms\":5540100}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "E_STOP_STATUS 접수 (§14.6)"
+    },
+    {
+      "id": "s2c-047",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"E_STOP_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"state\":\"CONFIRMED\",\"detail\":null,\"server_time_ms\":5540100}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "E_STOP_STATUS 확인"
+    },
+    {
+      "id": "s2c-048",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":true,\"not_ready_reasons\":[],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":\"USER_STOP\",\"slot_owner\":null,\"allowed\":[\"START\"]},\"e_stop_available\":true}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 준비 응답, e_stop_available (§14.5)"
+    },
+    {
+      "id": "s2c-049",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"COMMAND_ACTIVE\",\"HOLD_UNKNOWN\",\"RUN_LOCKED\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":null},\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RECOVERY_REQUIRED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"HOLD_UNKNOWN\",\"stop_cause\":\"E_STOP\",\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":null},\"allowed\":[\"STOP\",\"RECOVER\"]},\"e_stop_available\":true,\"detail\":\"e-stop latched\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 비상 정지 잠금 (§14.8 G-03 결정: START 없음)"
+    },
+    {
+      "id": "s2c-050",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"RUN_STATE_UNKNOWN\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":null}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 스냅샷 없음 → RUN_STATE_UNKNOWN"
+    },
+    {
+      "id": "s2c-051",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"COMMAND_ACTIVE\"],\"active_command_id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\",\"server_time_ms\":5540000,\"slot_owner\":{\"kind\":\"MOVE\",\"id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\"},\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"IDLE\",\"sort_job_id\":null,\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"MOVE\",\"id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\"},\"allowed\":[]}}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 수동 MOVE가 슬롯 점유"
+    },
+    {
+      "id": "s2c-052",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"COMMAND_ACTIVE\",\"SORT_RUN_ACTIVE\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]}}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 분류 실행 점유 + SORT_RUN_ACTIVE (§6.3)"
+    },
+    {
+      "id": "s2c-053",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"SORT_RUN_ACTIVE\"],\"active_command_id\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.1 준비 응답 SORT_RUN_ACTIVE (§6.3)"
+    },
+    {
+      "id": "s2c-054",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"NEW_FUTURE_REASON\"],\"active_command_id\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.1 모르는 사유 코드 → 받고 robot_ready=false로만 봄 (§6.3)"
+    },
+    {
+      "id": "s2c-055",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"SORT_RUN_ACTIVE\"],\"active_command_id\":null,\"server_time_ms\":5527310,\"command_id\":\"7d8e9f0a-1b2c-4d3e-9f4a-5b6c7d8e9f0a\",\"code\":\"BUSY\",\"detail\":\"managed sort run owns robot controls\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.1 MOVE BUSY — 분류 실행 점유 (§6.1)"
+    },
+    {
+      "id": "s2c-056",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"SIM_PAUSED\"],\"active_command_id\":null,\"server_time_ms\":5527310,\"command_id\":\"7d8e9f0a-1b2c-4d3e-9f4a-5b6c7d8e9f0a\",\"code\":\"BUSY\"}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "1.1 BUSY인데 MOVE 점유도 분류 점유·잠금도 없음"
+    },
+    {
+      "id": "s2c-057",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"STATUS\",\"robot_ready\":true,\"not_ready_reasons\":[\"NEW_FUTURE_REASON\"],\"active_command_id\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "모르는 코드라도 robot_ready=true와 함께 오면 거부"
+    },
+    {
+      "id": "s2c-058",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"sort-run\"],\"active_command_id\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "사유 코드 형식 위반(대문자·숫자·밑줄)"
+    },
+    {
+      "id": "s2c-059",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "알림인데 outcome·code가 있음"
+    },
+    {
+      "id": "s2c-060",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"PENDING\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "PENDING에 코드"
+    },
+    {
+      "id": "s2c-061",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"BUSY\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "outcome·code 조합 오류"
+    },
+    {
+      "id": "s2c-062",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "detail 257자 (§14.4)"
+    },
+    {
+      "id": "s2c-063",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"START\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "RUNNING인데 allowed=[START]"
+    },
+    {
+      "id": "s2c-064",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RECOVERY_REQUIRED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":null},\"allowed\":[\"RECOVER\",\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "allowed 순서 위반"
+    },
+    {
+      "id": "s2c-065",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RECOVERY_REQUIRED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "LOCKED인데 id 있음"
+    },
+    {
+      "id": "s2c-066",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"E_STOP_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"state\":\"DONE\",\"detail\":null,\"server_time_ms\":5540100}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "E_STOP_STATUS 정의되지 않은 state"
+    },
+    {
+      "id": "s2c-067",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"E_STOP_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"state\":\"REQUESTED\",\"server_time_ms\":5540100}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "E_STOP_STATUS detail 없음"
+    },
+    {
+      "id": "s2c-068",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"SIM_PAUSED\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "1.2 slot_owner 있는데 COMMAND_ACTIVE 없음"
+    },
+    {
+      "id": "s2c-069",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"SIM_PAUSED\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":null}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "1.2 run=null인데 RUN_STATE_UNKNOWN 없음"
+    },
+    {
+      "id": "s2c-070",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":true,\"not_ready_reasons\":[],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":\"USER_STOP\",\"slot_owner\":null,\"allowed\":[\"START\"]},\"e_stop_available\":\"true\"}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "e_stop_available이 bool 아님"
+    },
+    {
+      "id": "s2c-071",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":true,\"not_ready_reasons\":[],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":\"USER_STOP\",\"slot_owner\":null,\"allowed\":[\"START\"]},\"command_id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\"}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "1.2 준비 응답 필드(slot_owner·run)와 command_id가 섞임 — 준비 응답도 명령 조회 응답도 아님"
+    },
+    {
+      "id": "s2c-072",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"ACCEPTED\",\"code\":\"RUN_STARTED\",\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13.0,\"run_state\":\"RUNNING\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":{\"kind\":\"SORT_RUN\",\"id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\"},\"allowed\":[\"STOP\"]},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "run_revision 13.0 → 정수 표기 아님"
+    },
+    {
+      "id": "s2c-073",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":false,\"not_ready_reasons\":[\"COMMAND_ACTIVE\",\"HOLD_UNKNOWN\",\"RUN_LOCKED\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":null},\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":13,\"run_state\":\"RECOVERY_REQUIRED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"HOLD_UNKNOWN\",\"stop_cause\":\"E_STOP\",\"slot_owner\":{\"kind\":\"LOCKED\",\"id\":null},\"allowed\":[\"START\",\"STOP\",\"RECOVER\"]},\"e_stop_available\":true,\"detail\":\"e-stop latched\"}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "비상 정지 뒤 RECOVERY_REQUIRED에서 START 허용 → 거부 (§14.8 G-03 결정, 지금 서버는 아직 보냄)"
+    },
+    {
+      "id": "s2c-074",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":true,\"not_ready_reasons\":[],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"code\":\"BAD_FORMAT\",\"detail\":\"request_id must be UUID v4\"}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "request_id를 못 읽는 1.2 형식 오류 → code 있는 1.2 준비 응답 (§14.7, G-05)"
+    },
+    {
+      "id": "s2c-075",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"command_id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\",\"code\":\"UNKNOWN_COMMAND\",\"robot_ready\":true,\"not_ready_reasons\":[],\"active_command_id\":null,\"server_time_ms\":5540000}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 GET_STATUS(command_id) → UNKNOWN_COMMAND, version 1.2 (§14.3, G-16)"
+    },
+    {
+      "id": "s2c-076",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"command_id\":\"3f2b8c1e-6a4d-4e0b-9a51-2c7d9e0f1a23\",\"state\":\"REACHED\",\"robot_ready\":false,\"not_ready_reasons\":[\"NOT_STOPPED\"],\"active_command_id\":null,\"server_time_ms\":5540000,\"reach_error\":{\"position_mm\":0.8,\"rotation_deg\":0.2}}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "1.2 GET_STATUS(command_id) → 명령 상태 REACHED"
+    },
+    {
+      "id": "s2c-077",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"STATUS\",\"robot_ready\":true,\"not_ready_reasons\":[],\"active_command_id\":null,\"server_time_ms\":5540000,\"slot_owner\":null,\"run\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"code\":\"UNKNOWN_COMMAND\"}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "1.2 준비 응답의 code는 BAD_FORMAT·BAD_VALUE만"
+    },
+    {
+      "id": "s2c-078",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"START\",\"outcome\":\"REJECTED\",\"code\":\"HOLDING_OBJECT\",\"detail\":\"HOLDING_OBJECT_USE_RECOVER\"}}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "두 단계 켬: C가 START 거부 → 알림의 last_request로 이유 (§14.4)"
+    },
+    {
+      "id": "s2c-079",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"STOP\",\"outcome\":\"UNKNOWN\",\"code\":\"RUN_SERVICE_TIMEOUT\",\"detail\":null}}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "last_request STOP 시간 초과"
+    },
+    {
+      "id": "s2c-080",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"outcome\":\"PENDING\",\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"START\",\"outcome\":\"REJECTED\",\"code\":\"HOLDING_OBJECT\",\"detail\":\"HOLDING_OBJECT_USE_RECOVER\"}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "last_request는 알림(request_id = null)에만"
+    },
+    {
+      "id": "s2c-081",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"START\",\"outcome\":\"PENDING\",\"code\":null,\"detail\":\"HOLDING_OBJECT_USE_RECOVER\"}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "last_request에 PENDING 없음"
+    },
+    {
+      "id": "s2c-082",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"START\",\"outcome\":\"ACCEPTED\",\"code\":\"HOLDING_OBJECT\",\"detail\":\"HOLDING_OBJECT_USE_RECOVER\"}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "last_request outcome·code 조합 오류"
+    },
+    {
+      "id": "s2c-083",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"START\",\"outcome\":\"REJECTED\",\"code\":\"HOLDING_OBJECT\"}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "last_request detail 없음(다섯 필드 필수)"
+    },
+    {
+      "id": "s2c-084",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"RUN_STATUS\",\"request_id\":null,\"outcome\":null,\"code\":null,\"detail\":null,\"snapshot\":{\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"run_revision\":15,\"run_state\":\"STOPPED\",\"sort_job_id\":\"5a1c9e2b-3d4f-4a6b-8c0d-1e2f3a4b5c6d\",\"run_epoch\":7,\"hold_state\":\"DETACHED\",\"stop_cause\":null,\"slot_owner\":null,\"allowed\":[\"START\"]},\"server_time_ms\":5541000,\"last_request\":{\"request_id\":\"0b6f2e4a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\",\"type\":\"E_STOP\",\"outcome\":\"REJECTED\",\"code\":\"HOLDING_OBJECT\",\"detail\":\"HOLDING_OBJECT_USE_RECOVER\"}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "last_request type에 E_STOP 없음"
     }
   ],
   "dedupe": [

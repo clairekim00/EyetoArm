@@ -53,3 +53,46 @@ Gazebo와 링크 카메라 브리지는 별도 터미널에서 먼저 실행합�
 ## 5. 검증 범위
 
 새 환경은 OpenCV 버전이 달라 기존 apt 환경의 학습·추론·ROS/GUI 시험 결과를 새 환경의 동작 확인으로 취급하지 않습니다. 위 import·CUDA 확인, 저장 입력 검출, ROS 수신·실제 창 표시 순서로 확인합니다. 실제 수행한 검사와 미실행 항목은 변경 보고에 구분해 기록합니다.
+
+## 6. 4~5주차 로봇 실행 기능(담당자 A) 설치·확인
+
+4~5주차에 담당자 A는 로봇 실행 기능(이동 로봇 모델·VDA 5050 로봇 쪽 연결부·배터리)을 맡습니다([계획서 §3 「4~5주차 담당 확정」·§2.8](../architecture/시스템_아키텍처_및_프로젝트_계획.md), A 결정 2026-11-30). 위 1~5절의 비전 환경과 따로, 아래를 설치·확인합니다.
+
+**MQTT(VDA 5050 메시지 중계).** 계획서 §2.5 「물류 연동 통신」과 같습니다.
+
+```bash
+sudo apt install -y mosquitto mosquitto-clients python3-paho-mqtt
+systemctl is-active mosquitto            # active
+mosquitto_sub -t eyetoarm/test -C 1 &    # 다른 창에서 받기
+mosquitto_pub -t eyetoarm/test -m hello  # 받는 쪽에 hello가 찍히면 됨
+python3 -c "import paho.mqtt; print(paho.mqtt.__version__)"
+```
+
+- 시스템 Python에 apt 판으로 설치합니다. 확인한 판: mosquitto 2.0.18, paho-mqtt 1.6.1. pip의 paho-mqtt 2.x 판과는 사용법이 다르므로 위 가상환경(`.venv`)에 pip로 따로 설치하지 않습니다.
+- 메시지 형식·토픽은 계획서 §2.8.1을 따릅니다.
+
+**이미 설치돼 있는지 확인만 하는 것(ROS 2 Jazzy·Gazebo).** 2026-11-30 이 PC에서 확인한 판입니다(A 작업 기록 #468).
+
+| 항목 | 확인한 판 | 확인 명령 |
+|---|---|---|
+| Nav2(도킹 서버 `opennav_docking` 포함) | 1.3.13~1.3.14 | `source /opt/ros/jazzy/setup.bash && ros2 pkg list \| grep -E '^(nav2_bringup\|opennav_docking)$'` |
+| `slam_toolbox` | 2.8.5 | `ros2 pkg list \| grep '^slam_toolbox$'` |
+| `nav2_bringup` | 1.3.14 | 위 Nav2 명령과 같음 |
+| Gazebo(gz sim) | 8.15.0 | `gz sim --versions` |
+
+없으면 ROS 2 Jazzy 패키지(`ros-jazzy-…`)로 설치합니다. 패키지 이름은 정할 것입니다.
+
+**이동 로봇 모델 확인.** 저상형 이동 로봇 모델(`simulation/models/amr_lowdeck`, 계획서 §2.8 범위 2번)의 SDF 검사와 시험입니다.
+
+```bash
+gz sdf -k simulation/models/amr_lowdeck/model.sdf
+python3 -m pytest tests/integration/test_amr_lowdeck_model.py -q
+```
+
+`gz sdf -k` 검사는 gz 명령이 있는 WSL에서만 돕니다. Gazebo는 띄우지 않습니다.
+
+## 이력
+
+| 날짜 | 내용 |
+|---|---|
+| 2026-11-30 | A 결정 2026-11-30: §6 「4~5주차 로봇 실행 기능(담당자 A) 설치·확인」 추가(MQTT 설치, Nav2·`slam_toolbox`·`nav2_bringup`·gz sim 확인, 이동 로봇 모델 확인) |
