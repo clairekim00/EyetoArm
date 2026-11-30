@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+<!--
+    이동 로봇(amr_lowdeck) 단독 확인용 빈 월드(4~5주차 C 기능). 물리 1 ms·실시간 상한 1.0은 sort_cell.sdf와 같다.
+    로봇은 scripts/amr_spawn.launch.py가 생성한다. 라이다 확인용으로 둘레에 낮은 벽 상자 하나를 둔다(앞 1.5 m).
+    IMU 센서는 gz-sim-imu-system이 있어야 발행되므로 이 월드에 넣었다(sort_cell.sdf 원본에는 없음).
+  -->
+  <world name="amr_empty">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.85 0.88 0.92 1</background>
+      <grid>false</grid>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 3 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.4 0.3 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>10 10</size></plane></geometry></collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>10 10</size></plane></geometry>
+          <material><ambient>0.45 0.46 0.48 1</ambient><diffuse>0.62 0.63 0.65 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="wall_front">
+      <static>true</static>
+      <pose>1.5 0 0.15 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.05 2.0 0.30</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.05 2.0 0.30</size></box></geometry>
+          <material><ambient>0.6 0.5 0.4 1</ambient><diffuse>0.7 0.6 0.5 1</diffuse></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>
