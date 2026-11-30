@@ -39,7 +39,7 @@ D 운영 GUI는 **Windows**, A·B·C와 ROS 2·MoveIt 2·Gazebo는 **WSL2**에�
 
 [대화형 구성도 보기](https://didgustmd23.github.io/EyetoArm/images/system_overview.html) (저장소 파일: [system_overview.html](docs/images/system_overview.html))
 
-그림 원본 정의는 [docs/images/system_overview.archify.json](docs/images/system_overview.archify.json)(Archify)입니다. 4~5주차 물류 연동(중앙 에이전트·저상형 이동 로봇)은 「예정」으로 표시하고, 사람 자세 제어는 설계 기록이라 그림에서 뺐습니다(A 결정 2026-11-30). 그림 원본 정의(json)는 2026-11-30에 고쳤고, svg·html 그림 파일은 아직 이전 그림입니다(다시 만들려면 브라우저가 필요합니다).
+그림 원본 정의는 [docs/images/system_overview.archify.json](docs/images/system_overview.archify.json)(Archify)입니다. 4~5주차 물류 연동(중앙 에이전트·저상형 이동 로봇)은 「예정」으로 표시하고, 사람 자세 제어는 설계 기록이라 그림에서 뺐습니다(A 결정 2026-11-30). C TCP 서버는 1.1·1.2를 같은 포트(47090)에서 받습니다.
 
 - **자동 분류:** 목표는 GUI를 거치지 않고 B→C ROS 액션으로 전달합니다. C가 목표를 검증·계획·실행·취소하고 결과를 책임집니다.
 - **GUI 명령:** C TCP 서버는 TCP 1.1 수동 이동과 TCP 1.2 분류 제어를 같은 포트에서 지원합니다. 대시보드에서 `--tcp-version 1.2`를 선택하면 START·STOP·E-STOP·RECOVER를 ROS 관리 실행 서비스에 전달합니다. `STOP` 접수 응답과 정지 완료 상태는 구분되며, E-STOP은 소프트웨어 요청이지 안전 정격 하드웨어 정지 장치가 아닙니다.
