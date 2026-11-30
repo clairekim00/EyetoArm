@@ -277,7 +277,17 @@ class SortGoalReceiver(Node):
         if not acquired:
             self._recovery_required = True
             return False, "STOP_UNCONFIRMED"
-        self._execution_lock.release()
+        try:
+            # #463 Q6: a home move sent after the last success may still be running; stop it in place too.
+            halt = getattr(self._backend, "halt_deferred", None)
+            if halt is not None:
+                halt()
+        except Exception as exc:
+            self._recovery_required = True
+            self.get_logger().error(f"Deferred home stop failed: {type(exc).__name__}: {exc}")
+            return False, "STOP_UNCONFIRMED"
+        finally:
+            self._execution_lock.release()
         if self._recovery_required:
             return False, "STOP_UNCONFIRMED"
         return True, "STOPPED_IN_PLACE"

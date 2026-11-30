@@ -37,6 +37,18 @@ EMPTY_NEAR_M = .030                    # #380 (a): no simulation part this close
 EMPTY_CLOSED_RAD = .1                  # gripper joint above this counts as closed (not DETACHED)
 OPEN_GRACE_MAX_NS = 2_500_000_000      # #380 (b): goal-start opening time added to the deadline, at most this
 START_OPEN_SETTLE_S = .1               # A decision 4: wait after the goal-start opening (placing keeps 0.5 s)
+# #463 (A decision 2026-11-30, toward 8 SIM s per bolt):
+PICK_WIDTH_RAD = {"BOLT_A": .62, "BOLT_B": .55}   # moving grasp: gripper narrowed to this before the descent
+RELEASE_OPEN_RAD = .40                # Q2: open only this far to release (about 42 mm, wider than any bolt head).
+                                       # Same controller speed as a full open, so the opening that could kick the
+                                       # bolt (pick_bolt_demo RELEASE_STEP note) is unchanged; it just stops earlier.
+RELEASE_DONE_MARGIN_RAD = .02          # Q2: joint within this of the release target = the fingers let go
+BIN_ARRIVAL_POLL_S = .02               # Q3: bin arrival = two consecutive samples inside the bin below its rim
+HOME_LIFT_M = .03                      # Q4: rise this much over the bin, then home, in one trajectory
+HOME_LIFT_S = .6                       # Q4: nominal seconds for the rise (HOME keeps its 3 s), both / ARM_SPEED_MULTIPLIER
+CLOCK_CATCHUP_NS = 50_000_000         # #463 (A decision): planning waits until the node clock >= capture - 0.05 s
+DEFER_HOME_AFTER_SUCCESS = True        # Q6: report success at bin arrival; the home move runs on and the next
+                                       # goal's first arm command replaces it (the trajectory controller preempts)
 BLOCKED_RISE_M = .001                  # #380 (A decision 2): rise this much and close once more after a belt block
 TRACK_TOPIC = "/a/track_states"
 PICK_X_M = (.46, .64)                  # pick region in base_link
@@ -128,6 +140,9 @@ class GazeboSortExecutor:
         self._home_logged = False
         self._arm_moved = False
         self._retreat_z = None
+        self._deferred_arm = None              # #463 Q6: home trajectory sent after a success, not awaited
+        self._deferred_grip = None             # #463 Q6: full-open gripper command sent with it, not awaited
+        self._released_empty = False           # #463 Q2: last release let the part go (bin arrival confirmed)
         self.event_log = None
         self.node.create_subscription(JointState, "/joint_states", self._observe_velocity, 10)
         self.pose_source = pose_source
@@ -334,6 +349,7 @@ class GazeboSortExecutor:
         handle = send.result()
         if not handle.accepted:
             raise SortFailure("CONTROLLER_REJECTED_GOAL")
+        self._forget_deferred(client)
         result = handle.get_result_async()
         end = time.monotonic() + limit
         while not result.done() and not self.cancel_requested() and time.monotonic() < end:
@@ -353,6 +369,62 @@ class GazeboSortExecutor:
         if response.status != GoalStatus.STATUS_SUCCEEDED and not getattr(response.result, "stalled", False):
             raise SortFailure("CONTROLLER_FAILED")
         return response.result
+
+    def _forget_deferred(self, client):
+        """#463 Q6: an accepted new command on a controller has replaced the deferred one there."""
+        if self.arm is not None and client is self.arm.trajectory:
+            self._deferred_arm = None
+        elif self.arm is not None and client is self.arm.gripper:
+            self._deferred_grip = None
+
+    def _send_async(self, client, goal):
+        """Send a controller goal and return its handle without waiting for the result (#463 Q6)."""
+        send = client.send_goal_async(goal)
+        rclpy.spin_until_future_complete(self.node, send, timeout_sec=5.)
+        if not send.done():
+            raise SortFailure("STOP_UNCONFIRMED")
+        handle = send.result()
+        if not handle.accepted:
+            raise SortFailure("CONTROLLER_REJECTED_GOAL")
+        self._forget_deferred(client)
+        return handle
+
+    def _trajectory_goal(self, points, times):
+        """FollowJointTrajectory goal through `points` reached at `times` (seconds from start, increasing)."""
+        from builtin_interfaces.msg import Duration
+        from control_msgs.action import FollowJointTrajectory
+        from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory = JointTrajectory(joint_names=list(self.demo.JOINTS))
+        for q, t in zip(points, times):
+            goal.trajectory.points.append(JointTrajectoryPoint(
+                positions=[float(v) for v in q], time_from_start=Duration(sec=int(t), nanosec=int((t % 1) * 1e9))))
+        return goal
+
+    def _gripper_goal(self, position):
+        """ParallelGripperCommand goal for the gripper joint."""
+        from control_msgs.action import ParallelGripperCommand
+        goal = ParallelGripperCommand.Goal()
+        goal.command = JointState(name=[self.demo.GRIPPER_JOINT], position=[float(position)])
+        return goal
+
+    def halt_deferred(self):
+        """#463 Q6: cancel a home trajectory / gripper opening still running after a success and confirm the
+        arm stopped (e-stop and run stop must not leave it moving). True when nothing was running."""
+        handles = [h for h in (self._deferred_arm, self._deferred_grip) if h is not None]
+        self._deferred_arm = self._deferred_grip = None
+        if not handles:
+            return True
+        for handle in handles:
+            result = handle.get_result_async()
+            if not result.done():
+                cancel = handle.cancel_goal_async()
+                rclpy.spin_until_future_complete(self.node, cancel, timeout_sec=5.)
+                if not cancel.done():
+                    raise SortFailure("STOP_UNCONFIRMED")
+        self.node.get_logger().info("SortPart deferred home halted")
+        self._confirm_stopped()
+        return False
 
     def _rotation(self, xyzw):
         q = np.asarray(xyzw)
@@ -599,16 +671,25 @@ class GazeboSortExecutor:
         # #380 (b): check the deadline before opening a gripper left closed; the opening time does not
         # count against the goal (at most OPEN_GRACE_MAX_NS), and the wait after it is 0.1 s.
         self._deadline(goal)
-        if abs(self.arm.state[self.demo.GRIPPER_JOINT] - self.demo.GRIP_OPEN) > .015:
+        # #463 Q1/Q2: after a confirmed release the gripper is empty and at most partly open (or still
+        # opening); the moving grasp narrows it to the pick width anyway, so it is not opened fully first.
+        empty_after_release = self.moving and self._released_empty and not self.holding_object
+        if (abs(self.arm.state[self.demo.GRIPPER_JOINT] - self.demo.GRIP_OPEN) > .015
+                and not (empty_after_release and self.arm.state[self.demo.GRIPPER_JOINT]
+                         <= RELEASE_OPEN_RAD + RELEASE_DONE_MARGIN_RAD)):
             opened_from = self._now_ns()
             self._grip(self.demo.GRIP_OPEN, settle=START_OPEN_SETTLE_S)
             spent = min(max(0, self._now_ns() - opened_from), OPEN_GRACE_MAX_NS)
             self._event(goal, "start_open", spent_ns=spent)
             self._deadline(goal, spent)
+        if self.moving:
+            # #463 Q1: narrow the gripper to the pick width while the arm approaches (was after it).
+            self._start_grip(PICK_WIDTH_RAD[goal.part_class])
         self._follow([approach], 3.)
         if self.moving:
+            self._await_grip()
             result, base_z = self._moving_grasp(tracker, initial, initial_orientation, at_pick, raised,
-                                                rotation, goal, offset, checkpoint)
+                                                rotation, goal, offset, checkpoint, prenarrowed=True)
             # The transport endpoints are derived from B's placement, with IK seeded
             # from the actual lift pose after the moving grasp.
             over_pose = self.demo.forward(self.chain, carry)
@@ -678,17 +759,75 @@ class GazeboSortExecutor:
             if np.any(np.abs(held[:2] - bin_xy) >= [.05, .07]) or held[2] <= .08:
                 raise SortFailure("PART_LOST_BEFORE_RELEASE")
             checkpoint["release_started"] = True
-            self._grip(self.demo.GRIP_OPEN)
+            self._release()
         if "arrival" not in checkpoint:
             arrival = self._wait_for_bin(result, bin_xy)
             checkpoint["arrival"] = arrival
             self._event(goal, "bin_arrival", arrived_stamp_ns=arrival, final_part_position_m=result.pose()[0].tolist())
+        self._released_empty = not self.holding_object
         if planned is None:
             self._move_vertical(max(clearance, self.demo.forward(self.chain, self.arm.joints())[2, 3]), 1.5)
-        else:
+            self._return_home(goal, "success")
+        elif not self.moving:
             self._follow([carry], 1.5)
-        self._return_home(goal, "success")
+            self._return_home(goal, "success")
+        else:
+            self._home_after_success(goal)      # #463 Q4/Q6: moving-belt runs only
         return checkpoint["arrival"]
+
+    def _release(self):
+        """#463 Q2: open only to RELEASE_OPEN_RAD (no settle; Q3 watches the part). Reaching the target means
+        nothing is between the fingers any more, as after a full open."""
+        joint = self.arm.state.get(self.demo.GRIPPER_JOINT, self.demo.GRIP_OPEN)
+        target = min(RELEASE_OPEN_RAD, joint)
+        self._grip(target, settle=0.)
+        reached = self.arm.state.get(self.demo.GRIPPER_JOINT, joint) <= target + RELEASE_DONE_MARGIN_RAD
+        if reached:
+            self.holding_object = False
+            self._contact_seen = False
+
+    def _home_after_success(self, goal):
+        """#463 Q4/Q6: rise HOME_LIFT_M over the bin and go home in one trajectory, opening the gripper on the
+        way. With DEFER_HOME_AFTER_SUCCESS the commands are only sent (the result goes out now and the next
+        goal's first arm command replaces the trajectory); otherwise they are awaited like _return_home.
+        The HOME_RETURN log lines are kept for the cycle tools."""
+        log = self.node.get_logger()
+        deferred = DEFER_HOME_AFTER_SUCCESS
+        log.info(f"SortPart HOME_RETURN start goal={goal.goal_id} after={'success_deferred' if deferred else 'success'}")
+        try:
+            self._finish_grip()
+            current = self.arm.joints()
+            pose = self.demo.forward(self.chain, current)
+            try:
+                up = [self._solve(pose[:3, 3] + [0., 0., HOME_LIFT_M], pose[:3, :3], current)]
+            except RuntimeError:
+                up = []
+                log.warning(f"SortPart HOME_RETURN no straight rise over the bin goal={goal.goal_id}")
+            lift_s, home_s = HOME_LIFT_S / ARM_SPEED_MULTIPLIER, 3. / ARM_SPEED_MULTIPLIER
+            times = ([lift_s] if up else []) + [(lift_s if up else 0.) + home_s]
+            trajectory = self._trajectory_goal(up + [self.home], times)
+            if deferred:
+                self._arm_moved = True
+                self._deferred_arm = self._send_async(self.arm.trajectory, trajectory)
+                if not self.holding_object:
+                    self._grip_command_revision += 1
+                    self._deferred_grip = self._send_async(self.arm.gripper, self._gripper_goal(self.demo.GRIP_OPEN))
+                self._event(goal, "home_deferred", lift_m=HOME_LIFT_M if up else 0., seconds=times[-1])
+                return
+            if not self.holding_object:
+                self._start_grip(self.demo.GRIP_OPEN)
+            self._arm_moved = True
+            self._dispatch(self.arm.trajectory, trajectory, times[-1] * 25 + 30)
+            end = time.monotonic() + 30.
+            while time.monotonic() < end and np.max(np.abs(self.arm.joints() - self.home)) > .003:
+                rclpy.spin_once(self.node, timeout_sec=.05)
+            self._finish_grip()
+        except SortCanceled:
+            raise
+        except RuntimeError as exc:
+            log.warning(f"SortPart HOME_RETURN failed goal={goal.goal_id} after=success: {type(exc).__name__}: {exc}")
+            return
+        log.info(f"SortPart HOME_RETURN done goal={goal.goal_id}")
 
     def _paths(self, pick_xy, z, lead, rotation, heights, offset, place, place_rotation, seed):
         """Joint paths for one grasp point: (approach, descent, lift, carry, lowering, at_pick, raised).
@@ -881,9 +1020,11 @@ class GazeboSortExecutor:
 
         The node is spun only while a goal runs, so its SIM clock and the cached track message are
         as old as the previous goal. Spin (at least once, at most 0.5 s) until a frame at or after
-        this goal's capture arrives; without one the cached sample is TRACK_STALE."""
+        this goal's capture arrives and (#463, A decision) the node clock has caught up to the capture
+        (CLOCK_CATCHUP_NS); without them the cached sample or the old clock gives TRACK_STALE."""
         started = time.monotonic()
-        self._spin_until(lambda: tracker.failed or (tracker.last_frame_ns or 0) >= goal.capture_stamp_ns, .5)
+        self._spin_until(lambda: tracker.failed or ((tracker.last_frame_ns or 0) >= goal.capture_stamp_ns
+                                                    and self._now_ns() >= goal.capture_stamp_ns - CLOCK_CATCHUP_NS), .5)
         self.node.get_logger().info(
             f"SortPart track planning goal={goal.goal_id} now={self._now_ns()} capture={goal.capture_stamp_ns} "
             f"frame={tracker.last_frame_ns} waited_ms={(time.monotonic() - started) * 1000.:.0f}")
@@ -918,13 +1059,27 @@ class GazeboSortExecutor:
         while not done() and time.monotonic() < stop:
             rclpy.spin_once(self.node, timeout_sec=.05)
 
-    def _moving_grasp(self, tracker, initial, initial_orientation, at_pick, raised, rotation, goal, offset, checkpoint):
+    def _await_grip(self, limit_s=5.):
+        """#463 Q1: wait (at most limit_s wall) for the running gripper command to end, then record it."""
+        handle = self.active_grip
+        if handle is not None:
+            result = handle.get_result_async()
+            end = time.monotonic() + limit_s
+            while not result.done() and time.monotonic() < end:
+                self._check_cancel()
+                rclpy.spin_once(self.node, timeout_sec=.02)
+        self._finish_grip()
+
+    def _moving_grasp(self, tracker, initial, initial_orientation, at_pick, raised, rotation, goal, offset, checkpoint,
+                      prenarrowed=False):
         # B's candidate sets the point and direction. Pose increments (Gazebo in sim
         # mode, the A track in track mode) supply relative XY corrections while a goal
         # is already executing.
         part = goal.part_class
         track = self.pose_source == "track"
-        self._grip(.62 if part == "BOLT_A" else .55, settle=.1)
+        if not prenarrowed:
+            self._grip(PICK_WIDTH_RAD[part], settle=.1)
+        self._released_empty = False
         grasp_goal = None
         reference = self.demo.quaternion_matrix(*initial_orientation)[:2, 2]
         base_rotation = rotation
@@ -1105,6 +1260,7 @@ class GazeboSortExecutor:
         handle = future.result()
         if not handle.accepted:
             raise SortFailure("CONTROLLER_REJECTED_GOAL")
+        self._forget_deferred(self.arm.gripper)
         self._grip_command_revision += 1
         self._active_grip_revision = self._grip_command_revision
         self._active_grip_target = goal.command.position[0]
@@ -1118,21 +1274,19 @@ class GazeboSortExecutor:
 
     def _wait_for_bin(self, tracker, bin_xy):
         deadline = self.node.get_clock().now().nanoseconds + 3_000_000_000
-        stable_since = None
-        previous = None
-        for _ in range(150):
-            self.arm.wait(.1)
+        wall_end = time.monotonic() + 15.      # the old 150 polls x 0.1 s: guard against a stopped SIM clock
+        previous = False
+        # #463 Q3: the part is in the bin as soon as two consecutive samples are inside it below the rim
+        # (it cannot leave over the 75 mm walls from there); no 250 ms rest window any more.
+        while True:
+            self.arm.wait(BIN_ARRIVAL_POLL_S)
             self._check_cancel()
             p = tracker.pose()[0]
             now = self.node.get_clock().now().nanoseconds
-            inside = np.all(np.abs(p[:2] - bin_xy) < [.05, .07]) and .002 < p[2] < .07
-            if inside and previous is not None and np.linalg.norm(previous - p) < .001:
-                stable_since = now if stable_since is None else stable_since
-                if now - stable_since >= 250_000_000:
-                    return now
-            else:
-                stable_since = None
-            previous = p
-            if now >= deadline:
+            inside = bool(np.all(np.abs(p[:2] - bin_xy) < [.05, .07]) and .002 < p[2] < .07)
+            if inside and previous:
+                return now
+            previous = inside
+            if now >= deadline or time.monotonic() >= wall_end:
                 break
         raise SortFailure("BIN_ARRIVAL_UNCONFIRMED")

@@ -46,6 +46,47 @@ class _CancelledBeforeDispatch(Exception): pass
 class _BadV12Value(ProtocolError):
     code = "BAD_VALUE"
 
+# C run-control reply message -> TCP 1.2 RUN_STATUS (outcome, code), spec appendix A.6.6.
+# The first ":"-separated word of the C message is the key (e.g. "RECOVERY_FAILED: ...").
+# A reason without a row becomes REJECTED/NOT_APPLIED with the C message in detail (#494 G-09).
+RUN_REPLY_CODES: dict[str, dict[str, tuple[str, str]]] = {
+    "START": {
+        "RUN_STARTED": ("ACCEPTED", "RUN_STARTED"),
+        "RUN_RESUMED": ("ACCEPTED", "RUN_STARTED"),
+        "ALREADY_RUNNING": ("ACCEPTED", "ALREADY_RUNNING"),
+        "BUSY": ("REJECTED", "BUSY"),
+        "RECOVERY_REQUIRED": ("REJECTED", "RECOVERY_REQUIRED"),
+        "HOLDING_OBJECT_USE_RECOVER": ("REJECTED", "HOLDING_OBJECT"),
+    },
+    "STOP": {},
+    "RECOVER": {
+        "OBJECT_RELEASED_HOME_REACHED_DATA_DISCARDED": ("ACCEPTED", "RECOVER_STARTED"),
+        "E_STOP_REQUIRED": ("REJECTED", "RECOVER_NOT_APPLICABLE"),
+        "EXECUTION_NOT_CONFIGURED": ("REJECTED", "RUN_SERVICE_UNAVAILABLE"),
+        "BUSY": ("REJECTED", "BUSY"),
+    },
+}
+RUN_SUCCESS_CODES = {"START": "RUN_STARTED", "STOP": "STOP_REQUESTED", "RECOVER": "RECOVER_STARTED"}
+# Codes the spec #496 added that the current GUI does not accept yet: sent only with new_reason_codes on.
+# With it off the reason falls back to REJECTED/NOT_APPLIED and the C message in detail (old behaviour).
+NEW_RUN_REPLY_CODES: dict[str, dict[str, tuple[str, str]]] = {
+    "START": {"A_B_DISCARD_REQUIRED": ("REJECTED", "A_B_DISCARD_REQUIRED")},
+}
+
+
+def run_reply_code(action: str, success: bool, message: str | None, new_codes: bool = False) -> tuple[str, str]:
+    """Map one C run-control reply to (outcome, code); unknown reasons keep the C success flag."""
+    key = (message or "").split(":", 1)[0].strip()
+    row = RUN_REPLY_CODES.get(action, {}).get(key)
+    if row is None and new_codes:
+        row = NEW_RUN_REPLY_CODES.get(action, {}).get(key)
+
+    if row is not None and (row[0] == "ACCEPTED") == bool(success):
+        return row
+    if success:
+        return "ACCEPTED", RUN_SUCCESS_CODES[action]
+    return "REJECTED", "NOT_APPLIED"
+
 class TcpServer:
     """TCP transport for legacy motion commands and managed sort-run controls."""
     def __init__(self, host: str = HOST, port: int = PORT, max_line_bytes: int = MAX_LINE_BYTES,
@@ -54,7 +95,7 @@ class TcpServer:
         workspace_mm: dict[str, tuple[float, float]] | None = None,
         move_executor: Callable[..., Any] | None = None,
         record_retention: int = RECORD_RETENTION, log_retry_ms: int = LOG_RETRY_MS,
-        run_control=None) -> None:
+        run_control=None, new_reason_codes: bool = False, two_stage_results: bool = False) -> None:
         if not isinstance(host, str) or not host or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("invalid TCP host/port")
         if type(max_line_bytes) is not int or max_line_bytes < 1: raise ValueError("invalid max_line_bytes")
@@ -64,6 +105,15 @@ class TcpServer:
         self.readiness_provider, self.workspace_mm, self.move_executor = readiness_provider, workspace_mm, move_executor
         self.record_retention, self.log_retry_ms = record_retention, log_retry_ms
         self.run_control = run_control
+        # One switch for codes the spec #496 added but the current GUI rejects (#494 G-18·G-09). Default off.
+        if type(new_reason_codes) is not bool: raise ValueError("invalid new_reason_codes")
+        self.new_reason_codes = new_reason_codes
+        # Spec §14.4 two-stage replies (#494 G-07, A decision (가)): on = START/RECOVER final state only as a
+        # request_id=null notice; off (default) = the final result also goes, with its request_id, to the
+        # connection that sent it (what the current GUI waits for). Separate from new_reason_codes because
+        # the GUI changes needed for the two are different.
+        if type(two_stage_results) is not bool: raise ValueError("invalid two_stage_results")
+        self.two_stage_results = two_stage_results
         self._c_session_id = str(uuid.uuid4())
         self._run_revision = 0
         self._run_signature = None
@@ -74,7 +124,6 @@ class TcpServer:
         self._run_override = None
         self._last_sort_job_id = None
         self._e_stop_latched = False
-        self._e_stop_confirmed = False
         self._run_action_pending = False
         self._run_requests: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         self._run_lock = asyncio.Lock()
@@ -86,7 +135,7 @@ class TcpServer:
         self._client_tasks: set[asyncio.Task] = set()
         self._log_retry_task: asyncio.Task[None] | None = None
 
-    def _readiness(self, include_active: bool = True) -> ReadinessFields:
+    def _readiness(self, include_active: bool = True, include_run: bool = True) -> ReadinessFields:
         m = self.command_manager
         if m.recovery_failed: return {"robot_ready": False, "not_ready_reasons": ["RECOVERY_FAILED"], "active_command_id": None}
         base = self.readiness_provider()
@@ -97,8 +146,21 @@ class TcpServer:
         if m.log_unavailable and "LOG_UNAVAILABLE" not in reasons: reasons.append("LOG_UNAVAILABLE")
         active = m.active_command_id if include_active and not m.recovering else None
         if active is not None: reasons.append("COMMAND_ACTIVE")
+        if include_run and self.new_reason_codes:
+            reasons.extend(r for r in self._run_reasons() if r not in reasons)
         ready = bool(base["robot_ready"]) and not reasons and active is None
         return {"robot_ready": ready, "not_ready_reasons": reasons if not ready else [], "active_command_id": active}
+
+    def _run_reasons(self) -> list[str]:
+        """Spec #496 run reasons from the cached run view: SORT_RUN_ACTIVE while the sort run owns the slot,
+        RUN_LOCKED while locked (E-STOP latch, RECOVERY_REQUIRED, RECOVERING)."""
+        state = self._run_snapshot["run_state"] if self._run_snapshot else None
+        reasons = []
+        if self._run_action_pending or state in {"RUNNING", "STOP_REQUESTED"}:
+            reasons.append("SORT_RUN_ACTIVE")
+        if self._latched() or state in {"RECOVERY_REQUIRED", "RECOVERING"}:
+            reasons.append("RUN_LOCKED")
+        return reasons
 
     @staticmethod
     def _now_ms() -> int:
@@ -122,6 +184,11 @@ class TcpServer:
             LOG.warning("GetSortRun unavailable: %s", exc)
             return
 
+        # #494 G-12: once C's get_run reports the latch itself (fields listed in the #494 report), use it;
+        # until then the TCP-side memory below stays the only source.
+        c_latch = getattr(source, "e_stop_latched", None)
+        if isinstance(c_latch, bool):
+            self._e_stop_latched = c_latch
         job_id = source.sort_job_id or self._last_sort_job_id
         self._purge_required = bool(getattr(source, "purge_required", False))
         if source.sort_job_id:
@@ -141,9 +208,8 @@ class TcpServer:
             allowed = ["STOP"]
         elif state in {"STOP_REQUESTED", "RECOVERY_REQUIRED"}:
             owner = {"kind": "LOCKED", "id": None} if state == "RECOVERY_REQUIRED" else {"kind": "SORT_RUN", "id": active_job}
-            allowed = ((["START", "STOP", "RECOVER"]
-                        if self._e_stop_latched and self._e_stop_confirmed and not self._purge_required else
-                        ["STOP", "RECOVER"] if self._e_stop_latched else ["STOP"])
+            # #494 G-03 (A decision): after E-STOP, RECOVER comes first; START is not offered
+            allowed = ((["STOP", "RECOVER"] if self._e_stop_latched else ["STOP"])
                        if state == "RECOVERY_REQUIRED" else ["STOP"])
         elif state == "UNAVAILABLE":
             owner, allowed = None, []
@@ -165,9 +231,13 @@ class TcpServer:
         self._run_snapshot = snapshot
         return snapshot
 
+    def _latched(self) -> bool:
+        """E-STOP latch as currently known (C value when get_run carries it, else TCP memory, #494 G-12)."""
+        return self._e_stop_latched
+
     async def _v12_ready(self) -> dict[str, Any]:
         snapshot = await self._managed_snapshot()
-        base = self._readiness()
+        base = self._readiness(include_run=False)
         reasons = [r for r in base["not_ready_reasons"] if r in {
             "COMMAND_ACTIVE", "ROS_DISCONNECTED", "SIM_PAUSED", "CONTROLLER_INACTIVE",
             "TRAJECTORY_ACTIVE", "ACTION_STATUS_UNKNOWN", "FEEDBACK_STALE", "NOT_STOPPED",
@@ -185,10 +255,13 @@ class TcpServer:
             reasons.append("COMMAND_ACTIVE")
         if snapshot is None:
             reasons.append("RUN_STATE_UNKNOWN")
-        if self._e_stop_latched:
-            for reason in ("HOLD_UNKNOWN", "RUN_LOCKED"):
-                if reason not in reasons:
-                    reasons.append(reason)
+        if self._e_stop_latched and "HOLD_UNKNOWN" not in reasons:
+            reasons.append("HOLD_UNKNOWN")
+        if (self._e_stop_latched or (snapshot is not None and snapshot["run_state"] in {"RECOVERY_REQUIRED", "RECOVERING"})) \
+                and "RUN_LOCKED" not in reasons:
+            reasons.append("RUN_LOCKED")
+        if self.new_reason_codes and slot is not None and slot["kind"] == "SORT_RUN" and "SORT_RUN_ACTIVE" not in reasons:
+            reasons.append("SORT_RUN_ACTIVE")
         reasons = list(dict.fromkeys(reasons))
         if not base["robot_ready"] and not reasons:
             reasons.append("ROS_DISCONNECTED")
@@ -263,16 +336,25 @@ class TcpServer:
             response = self._run_status(request_id, "REJECTED", "BUSY", None, snapshot)
             self._run_requests[request_id] = (copy.deepcopy(request), response)
             return response
-        if action == "START" and self._e_stop_latched and not self._e_stop_confirmed:
+        if action == "START" and self._e_stop_latched:
             response = self._run_status(request_id, "REJECTED", "RECOVERY_REQUIRED", None, snapshot)
             self._run_requests[request_id] = (copy.deepcopy(request), response)
             return response
         if action == "START" and self._purge_required:
-            response = self._run_status(request_id, "REJECTED", "A_B_DISCARD_REQUIRED", None, snapshot)
+            response = self._run_status(request_id, *run_reply_code("START", False, "A_B_DISCARD_REQUIRED", self.new_reason_codes),
+                                        "A_B_DISCARD_REQUIRED", snapshot)
             self._run_requests[request_id] = (copy.deepcopy(request), response)
             return response
         if action == "STOP" and self._run_override == "STOP_REQUESTED":
             response = self._run_status(request_id, "ACCEPTED", "STOP_ALREADY_REQUESTED", None, snapshot)
+            self._run_requests[request_id] = (copy.deepcopy(request), response)
+            return response
+
+        # A.6.6: STOP with no run to stop changes nothing and does not call C (#494 G-08).
+        # RECOVERY_REQUIRED (E-STOP latch) keeps calling C: that STOP is the current way home (G-03, pending).
+        if (action == "STOP" and snapshot is not None and not self._run_action_pending
+                and snapshot["run_state"] in {"IDLE", "STOPPED"}):
+            response = self._run_status(request_id, "ACCEPTED", "NO_ACTIVE_RUN", None, snapshot)
             self._run_requests[request_id] = (copy.deepcopy(request), response)
             return response
         if action in {"START", "RECOVER"}:
@@ -311,7 +393,6 @@ class TcpServer:
         status = {"version": "1.2", "type": "E_STOP_STATUS", "request_id": request["request_id"],
                   "state": "REQUESTED", "detail": None, "server_time_ms": self._now_ms()}
         self._e_stop_latched = True
-        self._e_stop_confirmed = False
         self._run_action_pending = True
         self._queue(session, status)
         session.direct_response_queued = True
@@ -334,7 +415,6 @@ class TcpServer:
                 if action == "E_STOP":
                     # C keeps the stop latched even when confirmation fails.
                     self._e_stop_latched = True
-                    self._e_stop_confirmed = success
                 elif action == "START" and success:
                     self._e_stop_latched = False
                     self._run_override = None
@@ -345,11 +425,14 @@ class TcpServer:
                     self._last_sort_job_id = None
                 if action in {"STOP", "RECOVER"}:
                     self._run_override = None
-                outcome = "ACCEPTED" if success else "REJECTED"
-                code = {"START": ("ALREADY_RUNNING" if detail == "ALREADY_RUNNING" else "RUN_STARTED"),
-                        "STOP": "STOP_REQUESTED", "RECOVER": "RECOVER_STARTED"}.get(action)
-                if not success:
-                    code = "RECOVER_NOT_APPLICABLE" if action == "RECOVER" and "E_STOP_REQUIRED" in (detail or "") else "NOT_APPLIED"
+
+                # A.6.8: a STOP whose stop C could not confirm locks the run (shown through the snapshot)
+                if action == "STOP" and not success:
+                    self._run_override = "RECOVERY_REQUIRED"
+                if action == "E_STOP":
+                    outcome, code = ("ACCEPTED" if success else "REJECTED"), None
+                else:
+                    outcome, code = run_reply_code(action, success, result.message, self.new_reason_codes)
             except TimeoutError as exc:
                 success, outcome, code, detail = False, "UNKNOWN", "RUN_SERVICE_TIMEOUT", str(exc)[:256]
                 if action == "E_STOP":
@@ -385,10 +468,31 @@ class TcpServer:
             if requester is not None:
                 self._queue(requester, estop)
             return
-        response = self._run_status(request_id, outcome, code, detail, snapshot)
-        self._run_requests[request_id] = (copy.deepcopy(request), response)
+        # A decision #494 G-06·G-07: a long request answers twice. The receipt (PENDING, or STOP's ACCEPTED)
+        # went to the sending connection with its request_id and is never changed afterwards; the final
+        # state goes to every connection as a request_id=null notice carrying the snapshot. The C outcome
+        # itself is kept in the server log only.
+        LOG.info("%s %s finished outcome=%s code=%s detail=%s", action, request_id, outcome, code, detail)
+        notice = self._run_status(None, None, None, None, snapshot)
+        requester = self._sessions.get(connection_id)
+
+        # two_stage_results off: START/RECOVER keep the older reply. The sender gets the final result under
+        # the same request_id (its PENDING receipt is superseded, and a resend returns the final result);
+        # other connections still get only the null notice (G-06). STOP keeps its single ACCEPTED either way.
+        if not self.two_stage_results and action in {"START", "RECOVER"}:
+            response = self._run_status(request_id, outcome, code, detail, snapshot)
+            self._run_requests[request_id] = (copy.deepcopy(request), response)
+            for client in tuple(self._sessions.values()):
+                self._queue(client, response if client is requester else notice)
+            return
+
+        # Spec #498 (#494 r3): with two-stage replies on, the notice that carries the C result also names
+        # that one request and its outcome, so the GUI can show why C refused it. Never on request_id replies.
+        if self.two_stage_results:
+            notice["last_request"] = {"request_id": request_id, "type": action, "outcome": outcome, "code": code,
+                                      "detail": detail}
         for client in tuple(self._sessions.values()):
-            self._queue(client, response)
+            self._queue(client, notice)
 
     def recovery_candidates(self) -> list[dict[str, Any]]:
         m = self.command_manager
@@ -522,15 +626,26 @@ class TcpServer:
             version = request.get("version")
             if version == "1.2":
                 if kind == "GET_STATUS":
-                    if set(request) != {"version", "type"}:
-                        raise ProtocolError("1.2 GET_STATUS accepts no command_id")
-                    response = await self._v12_ready()
+                    # A.6.5 (#494 G-16): same request form as 1.1; only the no-ID reply is extended
+                    if set(request) - {"version", "type", "command_id"}:
+                        raise ProtocolError("1.2 GET_STATUS has undefined fields")
+                    key = request.get("command_id")
+                    if key is not None and not self._valid_uuid(key):
+                        raise ProtocolError("command_id must be UUID v4")
+
+                    if key is None:
+                        response = await self._v12_ready()
+                    else:
+                        rec = self.command_manager.find_record(key)
+                        response = (self._now(rec) if rec
+                                    else build_rejection_status("UNKNOWN_COMMAND", self._readiness(), key))
+                        response["version"] = "1.2"
+                # The handlers queue their own reply when they start a C call; a reply they only return
+                # (rejection, duplicate, NO_ACTIVE_RUN) is queued below like every other direct reply (#494).
                 elif kind in {"START", "STOP", "RECOVER"}:
-                    await self._handle_v12_run(request, session)
-                    return
+                    response = await self._handle_v12_run(request, session)
                 elif kind == "E_STOP":
-                    await self._handle_v12_e_stop(request, session)
-                    return
+                    response = await self._handle_v12_e_stop(request, session)
                 else:
                     raise ProtocolError("Unsupported TCP 1.2 request type")
             elif kind == "GET_STATUS":
@@ -555,7 +670,9 @@ class TcpServer:
                 elif request_id:
                     response = self._run_status(request_id, "REJECTED", e.code, str(e)[:256], snapshot)
                 else:
+                    # §4.7/§7.1 (#494 G-05): an unreadable request still gets a reply carrying the code
                     response = await self._v12_ready()
+                    response["code"], response["detail"] = e.code, str(e)[:256]
             else:
                 response = build_rejection_status(e.code, self._readiness(), valid_command_id_from_request(request), detail=str(e)[:256])
         sig = json.dumps({k:v for k,v in response.items() if k != "server_time_ms"}, sort_keys=True)
@@ -710,13 +827,17 @@ def load_tcp_settings(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str
     if any(type(x) is not int or x<1 for x in (maximum,retention,retry)): raise ValueError("TCP integer settings must be positive")
     if tcp.get("command_log_retention","project_lifetime")!="project_lifetime": raise ValueError("command log must be retained for project lifetime")
     lp=Path(tcp.get("command_log_path","logs/command_log.jsonl")).expanduser(); lp=lp if lp.is_absolute() else PROJECT_ROOT/lp
+    new_codes=tcp.get("new_reason_codes",False)   # #494: spec #496 codes the GUI must accept first; default off
+    if type(new_codes) is not bool: raise ValueError("new_reason_codes must be true or false")
+    two_stage=tcp.get("two_stage_results",False)  # #494 G-07: spec §14.4 two-stage replies; default off
+    if type(two_stage) is not bool: raise ValueError("two_stage_results must be true or false")
     workspace=tcp.get("workspace_mm")
     if workspace is not None:
         if not isinstance(workspace,dict): raise ValueError("workspace_mm must be an object")
         for axis in ("x","y","z"):
             b=workspace.get(axis)
             if not isinstance(b,list) or len(b)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in b) or b[0]>b[1]: raise ValueError(f"invalid workspace_mm.{axis}")
-    return {"host":host,"port":port,"max_line_bytes":maximum,"record_retention":retention,"log_retry_ms":retry,"command_log_path":lp.resolve(),"workspace_mm":workspace}
+    return {"host":host,"port":port,"max_line_bytes":maximum,"record_retention":retention,"log_retry_ms":retry,"command_log_path":lp.resolve(),"workspace_mm":workspace,"new_reason_codes":new_codes,"two_stage_results":two_stage}
 
 async def serve(host=None,port=None,*,config_path=DEFAULT_CONFIG_PATH,readiness_provider=get_readiness_fields,workspace_mm=None,move_executor=None,execution_manager=None,run_control=None,shutdown_event=None):
     cfg=load_tcp_settings(config_path)
