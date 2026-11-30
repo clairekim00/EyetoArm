@@ -5,6 +5,7 @@
 """
 import dataclasses
 import importlib.util
+import contextlib
 import io
 import json
 import os
@@ -217,6 +218,29 @@ class PrepareStageTest(Base):
                   config=config, stderr=err, clock_ns=FakeClock(), should_stop=should_stop, **kw)
         self.last_err = err
         return res, stream, err, holder
+
+    def test_prepare_deadline_includes_warmup_limit(self):
+        """워밍업 한도(30 s)가 있으면 준비 감시 기한은 10 + 30 s: 25 s 걸린 준비는 성공, 워밍업 없으면 같은 준비가 시간 초과다."""
+        for warmup, want_status, timed_out in ((30.0, ["COMPLETED"], False), (None, [], True)):
+            with self.subTest(warmup=warmup):
+                clock = WatchClock()
+
+                def prepare():
+                    """시계를 25 s 돌리고 조금 뒤 반환."""
+                    clock.advance(25.0)
+                    time.sleep(0.15)
+                    return {"ok": True}
+
+                def detector(job):
+                    """정상 무효 관측."""
+                    return ai_observation(job), None
+
+                config = RunnerConfig(close_retry_interval_s=0.0, cancel_grace_s=1.0, warmup_timeout_s=warmup)
+                res, stream, _, _ = self._run_custom(prepare, detector, self.cfg(), config, clock, n=1)
+                status = [r["status"] for r in lines(stream) if r["kind"] == "process"]
+
+                self.assertEqual(status, want_status)
+                self.assertEqual(res.stop_reason == "model_load_timeout", timed_out)
 
     def test_stop_during_prepare_exit_0_no_event(self):
         """준비 중 정지 요청 → 사건 없음·read 0·준비 반환 확인 뒤 stop_requested·종료 0."""
@@ -601,6 +625,31 @@ class AiCliTest(Base):
         self.assertIn("import ultralytics failed", ev[0]["cause"])
         self.assertNotIn("process", [r["kind"] for r in recs])
 
+    def test_cli_warmup_timeout_follows_infer_process(self):
+        """추론 프로세스를 켜면 실행기 워밍업 한도 기본 30 s(--warmup-timeout으로 조절), 끄면 None이고 끈 채 주면 인자 오류."""
+        mod = self.load_cli()
+        base = ["--images", "a.png", "--detector", "ai", "--ai-config", "c.json", "--log", "o.jsonl"]
+
+        def cfg(*extra):
+            """인자를 해석해 추론 프로세스 여부를 정하고 실행 설정을 만든다."""
+            args = mod.build_parser().parse_args(base + list(extra))
+            args._model_factory, args._import_module = None, None
+            mod._resolve_infer_process(args)
+            return mod.build_runner_config(args)
+
+        self.assertEqual((cfg("--infer-process").warmup_timeout_s, cfg("--infer-process").prepare_timeout_s),
+                         (30.0, 40.0))
+        self.assertEqual(cfg("--infer-process", "--warmup-timeout", "12").warmup_timeout_s, 12.0)
+        self.assertIsNone(cfg().warmup_timeout_s)
+
+        for bad in (["--warmup-timeout", "5"], ["--infer-process", "--warmup-timeout", "0"],
+                    ["--infer-process", "--warmup-timeout", "inf"]):
+            with self.subTest(bad=bad):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                    cfg(*bad)
+
+                self.assertEqual(ctx.exception.code, 2)
+
     def test_cli_opencv_run_imports_no_torch(self):
         """OpenCV 방식 CLI를 실제로 끝까지 돌려도 torch·ultralytics가 로드되지 않는다."""
         img, _, planar = self.write_inputs()
@@ -629,6 +678,18 @@ class PrepareContractTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     RunnerConfig(model_load_timeout_s=bad)
+
+    def test_warmup_timeout_validation_and_prepare_deadline(self):
+        """warmup_timeout_s는 None(기본, 워밍업 없음) 또는 유한 양수이고, 준비 감시 기한은 model_load + warmup이다."""
+        self.assertIsNone(RunnerConfig().warmup_timeout_s)
+        self.assertEqual(RunnerConfig().prepare_timeout_s, 10.0)
+        self.assertEqual(RunnerConfig(warmup_timeout_s=30.0).prepare_timeout_s, 40.0)
+        self.assertEqual(RunnerConfig(model_load_timeout_s=3.5, warmup_timeout_s=2).prepare_timeout_s, 5.5)
+
+        for bad in (0, -1.0, float("inf"), float("nan"), True, "30"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    RunnerConfig(warmup_timeout_s=bad)
 
     def test_prepare_error_kind_mapping(self):
         """ModelPrepareError는 MODEL_LOAD_FAILED·MODEL_CONFIG_INVALID만 만든다(그 밖은 생성 거부)."""

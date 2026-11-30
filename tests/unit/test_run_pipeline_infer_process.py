@@ -268,6 +268,37 @@ class StoredPathTest(StoredCase):
         self.assertIn("fake model names mismatch", next(r for r in recs if r["kind"] == "infer_process")["failed"])
 
 
+    def test_warmup_start_line_and_model_ready(self):
+        """추론 프로세스를 켜면 준비 뒤 stderr에 워밍업 시간·크기·한도 줄이 남고 model_ready에 warmup이 기록된다(#466)."""
+        log = self.d / "warm.jsonl"
+        code, err = self.stored(self.images([0]), log, "--infer-process", infer_process_options=options())
+
+        self.assertEqual(code, 0, err)
+        self.assertRegex(err, r"run_pipeline: infer ready start_to_ready_ms=[0-9.]+ warmup_ms=[0-9.]+ "
+                              r"warmup_shape=720x1280x3 warmup_timeout=30\.0\n")
+        ready = next(r for r in records(log) if r["kind"] == "model_ready")
+        self.assertEqual(ready["warmup"]["passes"], 1)
+
+    def test_warmup_failures_exit_1_as_model_load_failed(self):
+        """워밍업 예외·한도 초과(--warmup-timeout)는 MODEL_LOAD_FAILED 사건(warmup_error·warmup_timeout) + 종료 1, 처리한 영상 없음."""
+        cases = (("raise", (), "warmup_error: RuntimeError: fake warmup failure"),
+                 ("hang", ("--warmup-timeout", "0.5"), "warmup_timeout"))
+
+        for mode, extra, cause in cases:
+            with self.subTest(mode=mode):
+                log = self.d / f"warm_{mode}.jsonl"
+                code, err = self.stored(self.images([0, 0]), log, "--infer-process", *extra,
+                                        infer_process_options=options(env=child_env(FAKE_WARMUP=mode)))
+
+                self.assertEqual(code, 1, err)
+                recs = records(log)
+                events = [r for r in recs if r["kind"] == "event"]
+                self.assertEqual([e["invalidation_kind"] for e in events], ["MODEL_LOAD_FAILED"], (err, recs))
+                self.assertTrue(events[0]["cause"].startswith(cause), events[0]["cause"])
+                self.assertEqual([r for r in recs if r["kind"] == "process"], [])
+                self.assertNotIn("run_pipeline: infer ready", err)
+
+
 class CapturePathTest(LeakCheck, CaptureBase):
     """저장 입력 실제 A→B 경로(--capture-meta): 켬·끔 B 결과 동일, 요약 키."""
 

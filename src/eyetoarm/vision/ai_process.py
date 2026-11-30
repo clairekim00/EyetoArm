@@ -8,10 +8,14 @@ crop·predict·변환(M2 끝점 포함)은 자식 프로세스(`ai_process_child
 - 요청 번호(`req_id`)가 진행 중 요청과 다른 응답(취소·시간 초과 뒤 늦은 응답)은 버린다.
 - 자식 죽음·멈춤·통신 오류는 `InferProcessError`로 알리고 이후 호출을 거부한다(`failed`). 자동 재시작은 없다.
 - 부모는 torch를 import하지 않는다. 호출은 실행기 detector worker 스레드 하나에서만 한다.
+- 준비(#466, A 결정 2026-11-30): 자식은 모델을 불러온 뒤 `loaded`를 보내고, 빈 영상으로 한 번 추론(워밍업)한 다음
+  `ready`를 보낸다. 부모는 `loaded`부터 `warmup_timeout_s`(기본 30 s) 안에 `ready`가 오지 않으면 자식을 끝내고
+  `MODEL_LOAD_FAILED`(원인 `warmup_timeout`)로 준비를 실패시킨다. 워밍업 결과는 어디에도 내보내지 않는다.
 """
 from __future__ import annotations
 
 import dataclasses
+import math
 import mmap
 import statistics
 from collections import deque
@@ -42,6 +46,13 @@ SHM_DIR = "/dev/shm"
 SHM_PREFIX = "eyetoarm_infer_"
 SLOT_COUNT = 2
 LOAD = InvalidationKind.MODEL_LOAD_FAILED
+
+# 워밍업 한도 기본값: #465 측정에서 GPU 커널 캐시가 빈 첫 추론 최대 17.65 s(Gazebo 함께)의 약 1.7배(A 결정 2026-11-30)
+WARMUP_TIMEOUT_S = 30.0
+
+# ROI가 없을 때 워밍업 영상 크기(높이, 너비): Gazebo 링크 카메라 1280×720. 크기는 워밍업 효과에 거의 영향이 없다
+# (#466 측정: 720×1280·640×640 워밍업 뒤 1280×720 첫 추론 모두 0.25~0.26 s)
+WARMUP_SHAPE_HW = (720, 1280)
 
 
 class _TimeStat:
@@ -254,10 +265,13 @@ class ProcessAiSegDetector:
                  torch_threads: int | None = None, child_log: str | None = None,
                  env: dict[str, str] | None = None, python: str | None = None, poll_interval_s: float = 0.005,
                  stall_after_s: float = 5.0, stop_grace_s: float = 2.0, kill_grace_s: float = 1.0,
-                 sweep=None) -> None:
+                 sweep=None, warmup_timeout_s: float | None = WARMUP_TIMEOUT_S,
+                 warmup_shape_hw: tuple[int, int] = WARMUP_SHAPE_HW) -> None:
         """설정·설정 파일 경로(자식이 다시 읽어 sha256을 맞춘다)와 수명 한도. I/O·프로세스 시작은 하지 않는다.
 
         `sweep`: 준비 때 부르는 남은 슬롯 정리 함수(기본 `sweep_orphan_slots`, 시험 주입용).
+        `warmup_timeout_s`: 준비 단계 워밍업 한도(None이면 워밍업 안 함). `warmup_shape_hw`: ROI가 없을 때 워밍업 영상
+        (높이, 너비). ROI가 있으면 ROI 크기를 쓴다(자식은 crop을 추론하므로).
         """
         if not isinstance(config, AiSegConfig):
             raise TypeError(f"config must be AiSegConfig: {type(config).__name__}")
@@ -271,12 +285,23 @@ class ProcessAiSegDetector:
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not value > 0:
                 raise ValueError(f"{name} must be > 0: {value!r}")
 
+        if warmup_timeout_s is not None and (not isinstance(warmup_timeout_s, (int, float))
+                                             or isinstance(warmup_timeout_s, bool)
+                                             or not math.isfinite(warmup_timeout_s) or not warmup_timeout_s > 0):
+            raise ValueError(f"warmup_timeout_s must be None or a finite number > 0: {warmup_timeout_s!r}")
+
+        if (not isinstance(warmup_shape_hw, tuple) or len(warmup_shape_hw) != 2
+                or any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in warmup_shape_hw)):
+            raise ValueError(f"warmup_shape_hw must be (height, width) positive ints: {warmup_shape_hw!r}")
+
         self._config, self._config_path, self._factory = config, os.fspath(config_path), factory
         self._torch_threads, self._child_log = torch_threads, child_log
         self._env = dict(os.environ if env is None else env)
         self._python = python or sys.executable
         self._poll_s, self._stall_after_s = float(poll_interval_s), float(stall_after_s)
         self._stop_grace_s, self._kill_grace_s = float(stop_grace_s), float(kill_grace_s)
+        self._warmup_timeout_s = None if warmup_timeout_s is None else float(warmup_timeout_s)
+        self._warmup_shape_hw = warmup_shape_hw
 
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
@@ -300,6 +325,23 @@ class ProcessAiSegDetector:
     def config(self) -> AiSegConfig:
         """어댑터 설정."""
         return self._config
+
+    @property
+    def warmup_timeout_s(self) -> float | None:
+        """준비 단계 워밍업 한도(s). None이면 워밍업하지 않는다. 실행기 준비 감시 한도를 맞출 때 쓴다."""
+        return self._warmup_timeout_s
+
+    def _warmup_shape(self) -> list[int] | None:
+        """자식에게 보낼 워밍업 영상 (높이, 너비, 3). 워밍업을 끄면 None. ROI가 있으면 crop(ROI) 크기."""
+        if self._warmup_timeout_s is None:
+            return None
+
+        roi = self._config.roi
+
+        if roi is not None:
+            return [int(roi[3]), int(roi[2]), 3]
+
+        return [self._warmup_shape_hw[0], self._warmup_shape_hw[1], 3]
 
     @property
     def failed(self) -> str | None:
@@ -378,26 +420,41 @@ class ProcessAiSegDetector:
 
         try:
             self._conn.send(("prepare", {"config_path": self._config_path, "config_sha256": self._config.config_sha256,
-                                         "torch_threads": self._torch_threads}))
+                                         "torch_threads": self._torch_threads, "warmup_shape": self._warmup_shape()}))
         except OSError as exc:
             raise self._prepare_lost(f"send failed: {type(exc).__name__}: {exc}") from exc
 
-        msg = self._recv_until(None, cancel=None)
+        # 1단계: 모델 불러오기(이 단계의 한도는 실행기 model_load_timeout_s가 감시한다)
+        kind, payload = self._prepare_reply(deadline=None)
 
-        if msg is None:
-            raise self._prepare_lost("no reply")
+        if kind != "loaded":
+            raise self._prepare_lost(f"unexpected reply {kind!r} (expected loaded)")
 
-        kind, payload = msg[0], msg[1]
+        t_loaded = time.monotonic_ns()
 
-        if kind == "prepare_error":
-            self._fail(f"prepare_error: {payload['cause']}")
-            raise ModelPrepareError(payload["kind"], payload["cause"])
+        # 2단계: 워밍업. 부모가 한도를 직접 센다(멈춘 predict는 자식 안에서 끊을 수 없다)
+        deadline = None if self._warmup_timeout_s is None else time.monotonic() + self._warmup_timeout_s
+        reply = self._prepare_reply(deadline=deadline)
+
+        if reply is None:
+            reason = (f"warmup_timeout: infer child did not finish warmup within {self._warmup_timeout_s} s "
+                      f"(shape={self._warmup_shape()})")
+            # 자식을 먼저 끝내고 실패 상태를 남긴다: 실패 표시와 예외 사이가 길면 실행기 정지 조건(failed)이 먼저 보여
+            # 준비 실패 대신 정지 요청으로 끝날 수 있다
+            self._terminate()
+            self._fail(reason)
+            raise ModelPrepareError(LOAD, reason)
+
+        kind, payload = reply
 
         if kind != "ready":
-            raise self._prepare_lost(f"unexpected reply {kind!r}")
+            raise self._prepare_lost(f"unexpected reply {kind!r} (expected ready)")
 
         info = dict(payload["info"])
+        warmup = info.get("warmup")
         ready = {"start_to_ready_ms": round((time.monotonic_ns() - t0) / 1e6, 3),
+                 "load_to_ready_ms": round((time.monotonic_ns() - t_loaded) / 1e6, 3),
+                 "warmup_ms": None if not isinstance(warmup, dict) else warmup.get("ms"),
                  "torch_threads": payload.get("torch_threads"), "device_name": info.get("device_name")}
 
         with self._lock:
@@ -407,6 +464,27 @@ class ProcessAiSegDetector:
                                  "torch_threads_requested": self._torch_threads, **ready}
 
         return info
+
+    def _prepare_reply(self, *, deadline: float | None):
+        """준비 응답 하나를 받는다. `prepare_error`면 그 분류·원인으로 ModelPrepareError, 기한 넘김이면 None.
+
+        반환: (종류, 내용). 연결을 잃으면 `_prepare_lost`(MODEL_LOAD_FAILED).
+        """
+        msg = self._recv_until(None, cancel=None, deadline=deadline)
+
+        if msg is None:
+            if deadline is None:
+                raise self._prepare_lost("no reply")
+
+            return None
+
+        kind, payload = msg[0], msg[1]
+
+        if kind == "prepare_error":
+            self._fail(f"prepare_error: {payload['cause']}")
+            raise ModelPrepareError(payload["kind"], payload["cause"])
+
+        return kind, payload
 
     def _returncode(self) -> int | None:
         """자식 종료 코드. 연결이 먼저 끊긴 경우를 위해 잠깐(kill_grace_s, 최대 0.5 s) 기다린다."""
@@ -521,12 +599,15 @@ class ProcessAiSegDetector:
 
         return self._slots
 
-    def _recv_until(self, req: int | None, *, cancel):
-        """응답을 기다린다. req가 None이면 첫 메시지, 아니면 그 req 응답. 취소면 None. 잃으면 예외.
+    def _recv_until(self, req: int | None, *, cancel, deadline: float | None = None):
+        """응답을 기다린다. req가 None이면 첫 메시지, 아니면 그 req 응답. 취소·기한(monotonic) 넘김이면 None. 잃으면 예외.
 
         poll 대기 중에는 GIL을 놓는다. 늦은 응답은 슬롯을 풀고 버린다.
         """
         while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                return None
+
             try:
                 ready = self._conn.poll(self._poll_s)
             except (OSError, EOFError) as exc:

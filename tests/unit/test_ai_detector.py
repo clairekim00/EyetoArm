@@ -524,5 +524,77 @@ class R2BoundaryTest(WeightsMixin, unittest.TestCase):
         self.assertEqual((info["versions"], info["model_source"]), ({}, "injected_factory"))
 
 
+class WarmupTest(WeightsMixin, unittest.TestCase):
+    """준비 단계 워밍업 추론(#466): 운영 인자로 빈 영상 한 번, 결과는 버리고 차례 계산은 그대로."""
+
+    def test_warmup_predicts_blank_image_with_operating_args(self):
+        """워밍업은 지정 크기의 검은 uint8 영상을 운영과 같은 predict 인자로 한 번 추론하고 1을 돌려준다."""
+        det, cfg = self.make()
+        det.prepare()
+
+        passes = det.warmup(48, 64)
+
+        self.assertEqual(passes, 1)
+        self.assertEqual(len(self.model.calls), 1)
+        image, _, kwargs, _ = self.model.calls[0]
+        self.assertEqual((image.shape, image.dtype, int(image.max())), ((48, 64, 3), np.uint8, 0))
+        self.assertEqual((kwargs["imgsz"], kwargs["conf"], kwargs["iou"], kwargs["max_det"], kwargs["device"],
+                          kwargs["retina_masks"]), (cfg.imgsz, cfg.conf_threshold, cfg.iou_threshold, cfg.max_det,
+                                                    cfg.device, True))
+
+    def test_warmup_with_rotate90_pass_runs_rotated_too_and_keeps_schedule(self):
+        """90° 추론을 켠 설정이면 돌린 영상도 추론해 2를 돌려주고, 첫 실제 작업의 차례(every_n)는 바뀌지 않는다."""
+        rot = {"direction": "cw", "every_n": 2, "nms_iou": 0.5, "nut_veto_iou": 0.1}
+        det, cfg = self.make(cfg_over={"rotate90_pass": rot})
+        det.prepare()
+
+        self.assertEqual(det.warmup(30, 50), 2)
+        self.assertEqual([c[0].shape for c in self.model.calls], [(30, 50, 3), (50, 30, 3)])
+
+        det.infer(big_frame(), cfg.config_sha256)
+
+        self.assertEqual(len(self.model.calls), 4)   # 첫 실제 작업은 호출 0번 차례라 90° 추론까지 2회
+
+    def test_warmup_contract_violation_raises(self):
+        """워밍업 결과가 출력 계약을 어기면(결과 2개) 예외를 그대로 올린다(정상 무검출로 바꾸지 않음)."""
+        det, _ = self.make(model=FakeModel(make=lambda source: [result_for(source, []), result_for(source, [])]))
+        det.prepare()
+
+        with self.assertRaises(ValueError):
+            det.warmup(20, 20)
+
+    def test_warmup_rejects_bad_use(self):
+        """준비 전·다른 스레드·잘못된 크기 인자는 거부한다."""
+        det, _ = self.make()
+
+        with self.assertRaises(RuntimeError):
+            det.warmup(10, 10)
+
+        det.prepare()
+        errors = []
+        t = threading.Thread(target=lambda: errors.append(self._raises(det)))
+        t.start()
+        t.join()
+
+        self.assertEqual(errors, [RuntimeError])
+
+        for bad in ((0, 10), (10, -1), (True, 10), (10.0, 10)):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    det.warmup(*bad)
+
+        self.assertEqual(self.model.calls, [])
+
+    @staticmethod
+    def _raises(det):
+        """다른 스레드에서 warmup을 불러 난 예외형을 돌려준다."""
+        try:
+            det.warmup(10, 10)
+        except Exception as exc:   # 시험: 예외형만 넘긴다
+            return type(exc)
+
+        return None
+
+
 if __name__ == "__main__":
     unittest.main()

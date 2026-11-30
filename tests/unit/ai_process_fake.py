@@ -3,6 +3,9 @@
 실제 `AiSegDetector`에 가짜 모델(`FakeModel`)을 주입한다. crop 왼쪽 위 픽셀 B 값이 동작을 정한다:
 0 정상, 1 멈춤(오래 잠), 2 자식 죽음(os._exit), 3 예외(ValueError), 4 지연(`FAKE_DELAY_S`) 뒤 정상.
 정상 결과는 G 값으로 위치를 정한 가로 볼트 마스크 1개다(같은 영상이면 같은 결과).
+
+워밍업(#466) 시험용: `FAKE_WARMUP`(hang·raise·die·delay)은 모델의 **첫** predict(준비 단계 워밍업)에만 적용하고
+(delay는 `FAKE_WARMUP_S`초), `FAKE_PREDICT_LOG` 파일이 있으면 predict마다 "높이 너비 최대픽셀" 한 줄을 덧붙인다.
 """
 import os
 import time
@@ -76,11 +79,37 @@ class FakeModel:
     names = {0: "bolt", 1: "nut"}
 
     def __init__(self, weights_path):
-        """가중치 경로(읽지 않음)."""
+        """가중치 경로(읽지 않음)와 predict 호출 수."""
         self.weights_path = weights_path
+        self.calls = 0
+
+    def _first_call_behavior(self):
+        """첫 predict(워밍업)에만 `FAKE_WARMUP` 동작을 한다."""
+        mode = os.environ.get("FAKE_WARMUP")
+
+        if mode == "hang":
+            time.sleep(600)
+        elif mode == "raise":
+            raise RuntimeError("fake warmup failure")
+        elif mode == "die":
+            os._exit(11)
+        elif mode == "delay":
+            time.sleep(float(os.environ.get("FAKE_WARMUP_S", "0.5")))
 
     def predict(self, crop, **kwargs):
         """가짜 추론."""
+        log = os.environ.get("FAKE_PREDICT_LOG")
+
+        if log:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"{crop.shape[0]} {crop.shape[1]} {int(crop.max())}\n")
+
+        first = self.calls == 0
+        self.calls += 1
+
+        if first:
+            self._first_call_behavior()
+
         code, pos = int(crop[0, 0, 0]), int(crop[0, 0, 1])
 
         if code == HANG:
