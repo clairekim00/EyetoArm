@@ -1,0 +1,62 @@
+"""설정 파일 읽기 시험 (ROS 없이 실행)."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from central_agent.config import PART_CLASSES, ConfigError, load_config
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
+
+
+def test_shipped_config_loads():
+    cfg = load_config(CONFIG_DIR)
+    assert set(cfg.thresholds) == set(PART_CLASSES)
+    for t in cfg.thresholds.values():
+        assert t.max_count == 10                      # 팀 회의 2026-12-01 기본값
+        assert t.near_full_count == 7 and not t.near_full_from_d   # D 값 전 임시: max - 3
+    cells = {s.part_class for s in cfg.slots.values() if s.kind == 'CELL'}
+    assert cells == set(PART_CLASSES)                 # 파레트 하나에 상자 하나 → 셀 자리 셋
+    active = [p for p in cfg.initial_pallets if cfg.slots[p.slot_id].kind == 'CELL']
+    assert sorted(p.part_class for p in active) == sorted(PART_CLASSES)
+    assert active[0].bin_id.startswith(active[0].pallet_id + '/sort_bin_')
+    assert 'tick 1.0 s' in cfg.summary()
+
+
+def _copy_config(tmp_path: Path, **overrides) -> Path:
+    for name in ('agent.yaml', 'thresholds.yaml', 'slots.yaml'):
+        data = yaml.safe_load((CONFIG_DIR / name).read_text(encoding='utf-8'))
+        if name in overrides:
+            overrides[name](data)
+        (tmp_path / name).write_text(yaml.safe_dump(data, allow_unicode=True), encoding='utf-8')
+    return tmp_path
+
+
+def test_near_full_from_d_is_used(tmp_path):
+    def set_d(d):
+        d['part_classes']['NUT']['near_full_count'] = 8
+    cfg = load_config(_copy_config(tmp_path, **{'thresholds.yaml': set_d}))
+    assert cfg.thresholds['NUT'].near_full_count == 8 and cfg.thresholds['NUT'].near_full_from_d
+
+
+def test_max_over_upper_limit_rejected(tmp_path):
+    def over(d):
+        d['part_classes']['BOLT_A']['upper_limit'] = 5
+    with pytest.raises(ConfigError, match='upper_limit'):
+        load_config(_copy_config(tmp_path, **{'thresholds.yaml': over}))
+
+
+def test_missing_cell_slot_rejected(tmp_path):
+    def drop_cell(d):
+        d['slots'] = [s for s in d['slots'] if s['slot_id'] != 'CELL_NUT']
+        d['initial_pallets'] = [p for p in d['initial_pallets'] if p['slot_id'] != 'CELL_NUT']
+    with pytest.raises(ConfigError, match='NUT의 CELL'):
+        load_config(_copy_config(tmp_path, **{'slots.yaml': drop_cell}))
+
+
+def test_pallet_in_wrong_class_slot_rejected(tmp_path):
+    def wrong(d):
+        d['initial_pallets'][0]['slot_id'] = 'STAGE_NUT'   # BOLT_A 파레트를 너트 예비 자리에
+    with pytest.raises(ConfigError, match='둘 수 없음'):
+        load_config(_copy_config(tmp_path, **{'slots.yaml': wrong}))
