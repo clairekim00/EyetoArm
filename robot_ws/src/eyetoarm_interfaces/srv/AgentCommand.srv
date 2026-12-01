@@ -1,0 +1,26 @@
+# Screen (C, communication/screen) -> E command, service /central_agent/command (proposed).
+# E design 3.1 and 4.1, collab request EC-01. DRAFT.
+# Whether the screen calls this directly over ROS 2 or through the TCP server is open (EC-01).
+# SET_MAX_COUNT: max count (= "full") set on the dashboard, per part class (plan v2.5, default 10).
+# The route itself is an E proposal to be agreed with owner C.
+
+string START=START
+string PAUSE=PAUSE
+string RESUME=RESUME
+string STOP=STOP
+string SET_AUTO_RECOVERY=SET_AUTO_RECOVERY
+string RETRY=RETRY
+string CANCEL=CANCEL
+string SET_MAX_COUNT=SET_MAX_COUNT
+
+string command                   # one of the constants above
+string task_id                   # RETRY | CANCEL only
+bool flag                        # SET_AUTO_RECOVERY only: true = on
+string part_class                # SET_MAX_COUNT only: BOLT_A | BOLT_B | NUT
+uint32 max_count                 # SET_MAX_COUNT only: applies to every bin of this class, incl. swapped-in ones
+string requester                 # who sent it (log / "who started recovery"), e.g. GUI
+---
+bool accepted
+string reason                    # empty when accepted, e.g. BAD_STATE | UNKNOWN_TASK | BAD_COMMAND | OVER_LIMIT
+string mode                      # mode after this command: OFF | RUNNING | PAUSED | STOPPING
+string run_id                    # current run id (new on each accepted START)
