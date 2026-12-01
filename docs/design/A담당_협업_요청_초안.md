@@ -1,13 +1,13 @@
-# A → B·C·D 협업 요청 초안 (1주차)
+# A → B·C·D·E 협업 요청 초안 (1주차)
 
 > 2026-11-16 A 요청으로 D 답신 초안을 해당 항목 아래에 문서로 추가했습니다. 원작성자의 버전 표시는 원문 이력이며, 이 추가는 외부 발송·상대 합의·검증 완료를 뜻하지 않습니다.
 
-문서 버전 0.34 · **A 제안 · B·D는 A 제안 수락(A 담당 전달 2026-11-12, 원문 미확인) · C 회신(C-01·C-03·C-04·C-05·C-07 2026-11-12, X-01~03 2026-11-15) · C 회신 초안(C-08~10, 2026-11-19)·A 동의(2026-11-20) · B 회신(B-09 A 동의, B-10 수정 완료, 2026-11-19) · D 답신(D-07, 2026-11-19) · 회신 대기 없음, 후속 확인은 §1.2** · 최초 2026-11-10 · 갱신 2026-11-30
+문서 버전 0.35 · **A 제안 · B·D는 A 제안 수락(A 담당 전달 2026-11-12, 원문 미확인) · C 회신(C-01·C-03·C-04·C-05·C-07 2026-11-12, X-01~03 2026-11-15) · C 회신 초안(C-08~10, 2026-11-19)·A 동의(2026-11-20) · B 회신(B-09 A 동의, B-10 수정 완료, 2026-11-19) · D 답신(D-07, 2026-11-19) · 회신 대기 없음, 후속 확인은 §1.2** · 최초 2026-11-10 · 갱신 2026-11-30
 
 | 항목 | 내용 |
 |---|---|
 | 작성 | A(builder 작성, reviewer 지시) |
-| 대상 | B(보정·좌표), C(로봇·서버·시뮬레이션), D(GUI·통신) |
+| 대상 | B(보정·좌표), C(로봇·서버·시뮬레이션), D(GUI·통신). 4~5주차에는 기능 담당자(계획서 §3)와 E(중앙 에이전트 기능, §9) |
 | 원본 | A 1주차 1일차 단계 1 결과 §4.1~§4.5(로컬 작업 기록, Git 제외). 0.1의 요청 ID 21개(B 6, C 5, D 6, 공통 4)를 그대로 유지하고 0.2에서 3개(B-07, C-06, C-07)를 추가해 **24개**(B 7, C 7, D 6, 공통 4). 0.3에서 C-02를 폐기·통합해 유효 요청은 23개. 0.5에서 A가 생산자·소비자가 아닌 5개(B-06, C-02, C-06, D-05, X-04)의 절을 지워 유효 요청은 **19개**(B 6, C 5, D 5, 공통 3). 0.7에서 B-08·C-08을 추가해 **21개**(B 7, C 6, D 5, 공통 3). 0.8에서 B-09·C-09를 추가해 **23개**(B 8, C 7, D 5, 공통 3). 0.9에서 B-10·C-10·D-07을 추가해 **26개**(B 9, C 8, D 6, 공통 3). 번호는 재사용하지 않음 |
 | 관련 문서 | [공통 자료형 관리 초안](공통_자료형_관리_초안.md), [A 상세설계](A담당_비전_상세설계.md) §5·§12·§12.1, [B 상세설계](B담당_보정_좌표_상세설계.md), [C 상세설계](C담당_로봇서버_상세설계.md), [D 상세설계](D담당_GUI_TCP_상세설계.md), [B 상세설계 §15.4](B담당_보정_좌표_상세설계.md), [C 상세설계 §16.5.2·§16.8.3·§16.8.5·§16.11](C담당_로봇서버_상세설계.md), [프로젝트 계획](../architecture/시스템_아키텍처_및_프로젝트_계획.md) §2.1·§2.5, [TCP 명세서](../protocol/TCP_프로토콜_명세서.md) 부록 A |
 
@@ -55,6 +55,7 @@
 | 0.32 (D-14 추가) | 2026-11-30 | A 결정 2026-11-30: TCP 명세서를 공통 문서로 고치면서(명세서 문서 1.1, §6.3·§14) GUI 해석기 반영이 필요한 것을 §5 D-14와 §1.2 상태 표에 더함 |
 | 0.33 (D-15 추가, 받는 쪽 표기) | 2026-11-30 | A 결정 2026-11-30: TCP 명세서 §14.4 「두 단계」(접수 뒤 최종 결과는 알림)에 맞춘 GUI 표시를 §5 D-15와 §1.2 상태 표에 더함. D-09~D-15의 고칠 쪽을 「D 기능(4~5주차 담당자 C)」으로 적음(§5 첫머리·각 항목·§1.2 표) |
 | 0.34 (4~5주차 받는 쪽 확정) | 2026-11-30 | A 결정 2026-11-30: 4~5주차 담당 확정(계획서 2.4 §3)에 따라 D-09~D-15와 §1.2 표의 받는 쪽을 「고칠 사람: 담당자 C(통신·화면) / 물을 사람: 담당자 D(GUI 원작성)」로, 서버 쪽은 담당자 A(로봇 실행)로 적음. 「A~E 기능」 글자 표기를 쓰지 않음. 4~5주차 GUI 요청은 받는 사람이 담당자 C이므로 §5에서 §4 끝 「4~5주차 — 통신·화면 기능(담당자 C)」으로 옮기고 번호를 C-21~C-27로 새로 붙임(임시 번호 D-09~D-15, 각 항목 끝에 적음). §1.2 표 행도 C 줄 뒤로. C-27 ③·④를 TCP 명세서 결정(§14.4 `last_request`, §14.6 `E_STOP` 두 번째 응답 예외)에 맞춤. C-22·C-23 근거에 TCP 명세서 §14.2·부록 B.4·B.5를 더함 |
+| 0.35 (E 요청 E-01~E-08) | 2026-12-01 | A 결정 2026-12-01: 중앙 에이전트 기능(담당자 E) 코드(`main` `bcfaa71`) 검토(A 작업 기록 #510)에서 나온 결함 7건을 문제 코드·재현·고칠 방향과 함께 §9 E-01~E-07로, 「C 실행이 다시 시작돼도 상자 개수는 이어서 셈」 알림·확인을 E-08로 더하고 §1.2 상태 표에 행. 제목·대상에 E |
 
 이 문서는 A가 B·C·D에게 보내는 협업 요청의 **초안**입니다. 아래 「A 제안」은 협의 출발점입니다. B·D는 2026-11-12 A 제안을 수락했습니다(A 담당 전달, 원문 미확인). 수락한 것은 「A 제안」 문장 그대로이며, A 제안이 미결·파일럿으로 남긴 부분은 각 절 「회신」 줄에 따로 적었고 확정값이 아닙니다. 회신이 없는 항목(C)을 합의로 보지 않습니다. 요청 기한은 모두 제안입니다. 이 문서는 팀원에게 메시지를 보내거나 회신을 대신 작성한 기록이 아닙니다.
 
@@ -117,6 +118,14 @@ C는 2026-11-12 C-01·C-03·C-04·C-05·C-07에 회신했습니다(A 담당 전�
 | C-25 | 2026-11-30 · **요청**(0.31 추가) | GUI 주석 「현재 C 서버(1.1)는 "1.2"를 거부」를 지금 서버에 맞게 고침(고칠 사람: 담당자 C(통신·화면). 물을 사람: 담당자 D(GUI 원작성)) | 없음(글) |
 | C-26 | 2026-11-30 · **요청**(0.32 추가) | GUI 해석기가 새 준비 보류 사유 `SORT_RUN_ACTIVE`·`RUN_LOCKED`, 모르는 사유 코드 규칙, `RUN_STATUS` 코드 `A_B_DISCARD_REQUIRED`를 받아들이게 하고, GUI 스키마 사본을 정본과 맞춤(고칠 사람: 담당자 C(통신·화면). 물을 사람: 담당자 D(GUI 원작성)) | 반영 전에는 서버가 1.1 준비 응답에 새 사유를 보낼 수 없어, 분류 실행 중에도 1.1 준비 응답이 `robot_ready = true`일 수 있음 |
 | C-27 | 2026-11-30 · **요청**(0.33 추가) | GUI가 「접수」(`PENDING`) 뒤 최종 결과를 `request_id = null` 알림 스냅샷으로 받아 「결과 기다리는 중」을 표시(고칠 사람: 담당자 C(통신·화면). 물을 사람: 담당자 D(GUI 원작성)) | 지금 GUI는 같은 요청의 첫 값만 표시해, 서버가 두 단계로 바뀌면 START·STOP·RECOVER·E_STOP의 결과가 화면에 「접수」로만 남음 |
+| E-01 | 2026-12-01 · **요청**(0.35 추가) | 옛 실행(작은 `run_epoch`)의 늦은 `BinCount`를 버리고, 실행 키가 바뀌어도 `seq`를 0으로 되돌리지 않기(고칠 사람: 담당자 E(중앙 에이전트 기능)) | E 파레트 등록부 개수가 옛 값으로 돌아가 상자 교체 판단이 틀림 |
+| E-02 | 2026-12-01 · **요청**(0.35 추가) | 내리기 실패를 되돌릴 때 자리 예약(`reserved_by`)도 되돌리기(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 다른 작업이 같은 자리를 잡을 수 있음 |
+| E-03 | 2026-12-01 · **요청**(0.35 추가) | `EMPTY_READY`·`STAGED`로 바꿀 때 개수 0 확인, 상태별 자리 종류 확인(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 찬 파레트가 빈 것으로 기록되어 개수가 틀어짐 |
+| E-04 | 2026-12-01 · **요청**(0.35 추가) | 최대 개수를 바꿔도 담당자 D의 「꽉 참에 가까움」 원래 값을 잃지 않기(고칠 사람: 담당자 E(중앙 에이전트 기능)) | D 값이 깎인 채 남음 |
+| E-05 | 2026-12-01 · **요청**(0.35 추가) | 최대 ≤ 여유(3)일 때 빈 상자가 `NEAR_FULL`이 되지 않게(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 빈 상자에도 이동 로봇 우선으로 바뀌어 분류 팔이 밀림 |
+| E-06 | 2026-12-01 · **요청**(0.35 추가) | 설정 `max_count: 0`을 오류로(기본값 10으로 바꾸지 않기)(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 설정 실수가 조용히 10이 됨 |
+| E-07 | 2026-12-01 · **요청**(0.35 추가) | 정의 주석의 거부 사유·예시 구역 이름을 코드·설정과 맞추고, 설정 오류를 `ConfigError`로(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 없음(글·오류 메시지) |
+| E-08 | 2026-12-01 · **요청**(0.35 추가) | C 재시작 뒤에도 `count`·`seq`가 이어진다는 A 결정이 `COUNT_WENT_DOWN` 처리와 맞는지 확인하고 E-01 고칠 방향을 맞추기(고칠 사람: 담당자 E(중앙 에이전트 기능)) | C 재시작 뒤 개수가 틀어질 수 있음(B2 구현과 연결) |
 | D-07 | D 답신 · **완료** | 없음. D `4a03bce` | A가 확인함: A 통신 시험 도구를 그 기준으로 돌려 통과(A 결과서 §9 S3, #281) |
 | C-03·C-05·C-07 | 동의(2026-11-12) · C-03 일부, C-05 미반영, C-07 일부 | C-03: C의 실제 연결 뒤 확인 기록 없음(A 쪽 규칙표는 A 상세 §5.4, Gazebo 일시정지 실측은 미확인). C-05: C 측정 공유 없음(A가 직접 측정, #256·#281). A 측정으로 대체할지 **A 결정 대기**(A 상세 §6.1 CA-01). C-07: C 재시작 사건 이름·시각 필드 미확정(A·C) | A는 `SIM_TIME`·되감기 감지·재설정 종료(종료 3, #281)를 구현함 |
 | C-04 | 조건부 · 판단 불가 | 통합 후 녹화 일정 재공유(C). C 재공유 기록 없음 | A는 직접 Gazebo 실행으로 대체 중 |
@@ -847,3 +856,216 @@ X-03 동의: SIM_TIME 등 ROS 원본 시각과 received_monotonic_ns를 구분�
 - 로봇 명령·실행 자료형 전체와 ROS 액션 상세 필드는 이 문서에서 정하지 않고 C 상세설계 §16.8.5를 기준으로 참조합니다.
 - TCP 1.1 스키마·명령 의미와 기존 담당 경계는 변경 요청 대상이 아닙니다. 영상 표시 경로는 TCP 1.1 명령 연결과 분리된 경로이며 TCP 명세서 §0을 바꾸지 않습니다. GUI의 START·STOP·RECOVER는 단일 TCP 서버·포트·연결·처리기의 개정 제안(TCP 명세서 부록 A, 미승인)이며, 별도 자동운전 모드나 별도 TCP 확장 서버를 만들지 않습니다.
 - 이 문서는 실제 발송·구현 승인을 포함하지 않습니다.
+
+## 9. E에게 요청 (8건)
+
+아래 E-01~E-08은 **중앙 에이전트 기능(담당자 E)**에게 보냅니다(계획서 §3 「4~5주차 담당 확정」). E-01~E-07은 E 코드(`main` `bcfaa71`, PR #220~#223: `robot_ws/src/central_agent`, `eyetoarm_interfaces` E 정의 9개)를 검토한 결과(A 작업 기록 #510)이고, 각 항목에 문제 코드(파일·행·원문), 재현 순서(입력 → 기대 → 실제), 고칠 방향(A 제안)을 적었습니다. 「재현함」은 #510에서 실제로 돌려 본 것, 「코드 읽기」는 코드만 읽고 판단한 것입니다. E-08은 A 결정 알림과 확인 요청입니다. E 시험 35개는 모두 통과했으며, 아래 경우는 그 시험이 다루지 않는 경로입니다. 절 번호는 기존 §5~§8을 바꾸지 않으려고 9로 붙였습니다.
+
+### E-01 옛 실행의 늦은 `BinCount`가 새 개수를 덮음 (0.35 추가)
+
+- **배경:** `apply_count`는 실행 키(`sort_job_id`, `run_epoch`)가 바뀌면 무조건 `last_count_seq`를 0으로 되돌립니다. 그래서 새 실행의 메시지를 받은 뒤 **옛 실행의 늦게 도착한 메시지**가 오면 실행 키가 다시 바뀐 것으로 보고 seq 검사를 통과해, 옛 개수로 덮어씁니다. 중요도 높음.
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 123~132행(`bcfaa71`):
+
+  ```python
+   123  def apply_count(world: World, u: CountUpdate) -> CountResult:
+   124      """BinCount 한 건을 반영한다 (§4.4 「개수 반영 규칙」)."""
+   125      run_key = (u.sort_job_id, u.run_epoch)
+   126      if world.count_run_key != run_key:
+   127          # C 실행이 바뀌면 seq를 다시 센다(C 재시작 등).
+   128          world.count_run_key = run_key
+   129          world.last_count_seq = 0
+   130      if u.seq <= world.last_count_seq:
+   131          return CountResult(False, CountReason.OLD_SEQ)
+   132      world.last_count_seq = u.seq
+  ```
+
+- **재현(코드 검토 #510, 재현함):** 입력 — 같은 상자에 `run_epoch` 2의 `seq` 1·2(개수가 오름) 뒤 `run_epoch` 1의 `seq` 10·`count` 9 → 기대 — 옛 실행 메시지라 버림 → 실제 — 반영되어 개수 9.
+- **고칠 방향(A 제안):** ① C의 `run_epoch`는 C 실행 관리자가 파일(SQLite)에 저장해 실행을 새로 시작할 때마다 1씩 늘리는 값입니다(`sort_manager.py` `next_epoch`). 받은 것 중 가장 큰 `run_epoch`보다 작은 메시지는 버려 주세요(이상 사건으로 기록). ② E-08대로 C가 `seq`도 저장·복원해 이어서 내므로, 실행 키가 바뀌어도 `last_count_seq`를 0으로 되돌리지 않아도 됩니다.
+- **확인할 내용:** 위 두 가지를 반영할지, 버린 옛 실행 메시지를 어떤 이상 사건 이름으로 남길지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/registry.py` 123~132행(`bcfaa71`), 코드 검토 보고 #510 1번, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §9.3(`seq`·`run_epoch`), E-08.
+
+### E-02 내리기 실패를 되돌릴 때 자리 예약이 사라짐 (0.35 추가)
+
+- **배경:** `drop_from_robot`은 `put_on_slot` 뒤 `set_state`가 실패하면 자리 점유와 파레트 위치만 되돌립니다. 그런데 `put_on_slot`이 이미 자리 예약(`reserved_by`)을 지웠으므로, 되돌린 뒤에는 **그 작업의 예약이 없어진 채** 남습니다. 다른 작업이 그 자리를 잡을 수 있습니다. 중요도 중간.
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 231~232행(`bcfaa71`):
+
+  ```python
+   231      slot.occupied_by = pallet_id
+   232      slot.reserved_by = None
+  ```
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 268~273행(`bcfaa71`):
+
+  ```python
+   268      try:
+   269          set_state(world, pallet_id, new_state)
+   270      except RegistryError:
+   271          world.slots[slot_id].occupied_by = None
+   272          p.slot_id, p.on_robot = None, serial
+   273          raise
+  ```
+
+- **재현(#510, 재현함):** 입력 — 작업 T1이 자리를 예약 → 그 자리에 `ACTIVE`로 내리기(자리에 놓은 뒤 `set_state` 단계에서 실패) → 기대 — 예약이 T1로 남음 → 실제 — 예약 `None`.
+- **고칠 방향(A 제안):** `put_on_slot` 전에 그 자리의 `reserved_by`를 기억해 두고, `set_state` 실패로 되돌릴 때 함께 되돌림. 또는 상태 검사(`ALLOWED`·`_check_can_activate`)를 자리에 놓기 전에 먼저 해서 실패하면 아무것도 바꾸지 않음.
+- **확인할 내용:** 어느 방법으로 고칠지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/registry.py` 216~234·253~273행(`bcfaa71`), #510 2번.
+
+### E-03 찬 파레트를 빈 상태로 내릴 수 있음, 내리는 자리 종류와 상태를 맞춰 보지 않음 (0.35 추가)
+
+- **배경:** `IN_TRANSIT`에서 `EMPTY_READY`·`STAGED`로 갈 수 있는데, 그 파레트의 개수가 0인지 보지 않습니다. 또 내리는 자리의 종류(`CELL`·`STAGE`·`STORE`·`DRAIN` 등)와 새 상태가 맞는지도 보지 않아, 예를 들어 비우는 곳에 있어야 할 `AT_DRAIN`을 대기 자리(`STORE`)에 둘 수 있습니다. 찬 파레트가 빈 것으로 기록되면 E 파레트 등록부의 개수가 틀어집니다. 중요도 중간.
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 162~162행(`bcfaa71`):
+
+  ```python
+   162      S.IN_TRANSIT: {S.AT_DRAIN, S.STAGED, S.ACTIVE, S.EMPTY_READY, S.FULL_WAITING},
+  ```
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 174~178행(`bcfaa71`):
+
+  ```python
+   174      p = _pallet(world, pallet_id)
+   175      if new not in ALLOWED.get(p.state, set()):
+   176          raise RegistryError(f'{pallet_id}: {p.state} → {new} 전이는 허용되지 않음')
+   177      if new == S.ACTIVE:
+   178          _check_can_activate(world, p)
+  ```
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 253~260행(`bcfaa71`):
+
+  ```python
+   253  def drop_from_robot(world: World, pallet_id: str, slot_id: str, new_state: str,
+   254                      task_id: str | None = None) -> None:
+   255      """내리기 성공: 자리에 두고 계획이 정한 상태로 (§5.2 표)."""
+   256      p = _pallet(world, pallet_id)
+   257      if p.on_robot is None:
+   258          raise RegistryError(f'{pallet_id}: 로봇 위가 아님')
+   259      if new_state not in ALLOWED[S.IN_TRANSIT]:
+   260          raise RegistryError(f'{pallet_id}: 내린 뒤 {new_state}은 허용되지 않음')
+  ```
+
+- **재현(#510, 재현함):** 입력 — 개수 10인 파레트를 들고 `CELL` 자리에 `EMPTY_READY`로 내리기 → 기대 — 거부(개수가 0이 아님, `CELL` 자리에 `EMPTY_READY`) → 실제 — 받아들임. 자리 종류·상태 불일치(`AT_DRAIN`을 `STORE`에)는 코드 읽기로 확인(#510 8번).
+- **고칠 방향(A 제안):** ① `EMPTY_READY`·`STAGED`로 바꿀 때 `bin.count == 0` 확인 ② 새 상태별로 놓을 수 있는 자리 종류를 표로 두고 `drop_from_robot`에서 확인(예: `AT_DRAIN`은 `DRAIN`, `STAGED`는 `STAGE`, `ACTIVE`는 `CELL`).
+- **확인할 내용:** 상태별 자리 종류 표, 개수 0 확인을 어느 전이에 넣을지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/registry.py` 155~165·168~178·253~273행(`bcfaa71`), #510 3·8번.
+
+### E-04 최대 개수를 낮추면 담당자 D의 「꽉 참에 가까움」 값이 덮여 돌아오지 않음 (0.35 추가)
+
+- **배경:** 대시보드에서 최대 개수를 낮추면, 담당자 D가 준 「꽉 참에 가까움」 값이 `min()`으로 깎인 뒤 그 값이 그대로 저장됩니다. 나중에 최대 개수를 다시 올려도 D의 원래 값으로 돌아오지 않습니다. 중요도 낮음(코드 읽기로 확인, 재현하지 않음).
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 87~91행(`bcfaa71`):
+
+  ```python
+    87      th.max_count = max_count
+    88      if th.near_full_from_d:
+    89          th.near_full_count = min(th.near_full_count, max_count)
+    90      else:
+    91          th.near_full_count = max(0, max_count - world.near_full_margin)
+  ```
+
+- **재현(#510, 코드 읽기):** 입력(예) — D 값 `near_full_count` 7·최대 10 → 최대를 5로 → 다시 10으로 → 기대 — 7 → 실제(코드상) — 5에 머묾.
+- **고칠 방향(A 제안):** D가 준 값을 따로 보관하고(예: `near_full_from_d_value`), 실제로 쓰는 값은 그때마다 `min(D 값, 최대 개수)`로 계산.
+- **확인할 내용:** 고칠지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/registry.py` 75~92행(`bcfaa71`), #510 4번, 계획서 2.5 §2.8 「값 미결」 표 「상자 교체 기준」.
+
+### E-05 최대 개수가 여유(3) 이하이면 빈 상자도 「꽉 참에 가까움」 (0.35 추가)
+
+- **배경:** 담당자 D 값이 없을 때 「꽉 참에 가까움」은 `최대 − 여유(near_full_margin, 기본 3)`이고 0 아래는 0으로 둡니다. 최대가 3 이하이면 0이 되어, 개수 0인 **빈 상자도** `count >= 0`으로 `NEAR_FULL`이 됩니다. 이동 로봇 우선으로 바뀌어 분류 팔이 불필요하게 밀립니다. 중요도 중간.
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 62~67행(`bcfaa71`):
+
+  ```python
+    62  def fill_of(count: int, th: Threshold) -> str:
+    63      if count >= th.max_count:
+    64          return Fill.FULL
+    65      if count >= th.near_full_count:
+    66          return Fill.NEAR_FULL
+    67      return Fill.NORMAL
+  ```
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 91~91행(`bcfaa71`):
+
+  ```python
+    91          th.near_full_count = max(0, max_count - world.near_full_margin)
+  ```
+
+  `robot_ws/src/central_agent/central_agent/config.py` 93~93행(`bcfaa71`):
+
+  ```python
+    93          near_count = int(near) if from_d else max(0, max_count - margin)
+  ```
+
+- **재현(#510, 재현함):** 입력 — 너트 최대 개수 3 → 기대 — 빈 파레트 P3는 `NORMAL` → 실제 — `NEAR_FULL`.
+- **고칠 방향(A 제안):** 「꽉 참에 가까움」 하한을 1로(`max(1, 최대 − 여유)`), 또는 최대가 여유 이하일 때는 「꽉 참에 가까움」을 쓰지 않음(최대와 같게). 이 임시 규칙은 담당자 D 값이 오기 전까지만 쓰입니다(계획서 2.5).
+- **확인할 내용:** 어느 규칙으로 할지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/registry.py` 62~67·91행, `robot_ws/src/central_agent/central_agent/config.py` 93행(`bcfaa71`), #510 5번.
+
+### E-06 설정 `max_count: 0`이 기본값 10으로 바뀜 (0.35 추가)
+
+- **배경:** 설정에서 부품 종류별 `max_count`를 0으로 적으면 `or default_max` 때문에 0이 거짓으로 취급되어 10이 됩니다. 바로 아래의 「1 이상이어야 함」 검사가 이 경우를 잡지 못합니다. 중요도 낮음.
+
+  `robot_ws/src/central_agent/central_agent/config.py` 89~89행(`bcfaa71`):
+
+  ```python
+    89          max_count = int(row.get('max_count') or default_max)
+  ```
+
+  `robot_ws/src/central_agent/central_agent/config.py` 94~95행(`bcfaa71`):
+
+  ```python
+    94          if max_count <= 0:
+    95              raise ConfigError(f'{pc}: max_count는 1 이상이어야 함 ({max_count})')
+  ```
+
+- **재현(#510, 재현함):** 입력 — `part_classes.NUT.max_count: 0` → 기대 — `ConfigError` → 실제 — 10으로 불러옴.
+- **고칠 방향(A 제안):** `row.get('max_count')`가 `None`일 때만 기본값을 쓰기(`default_max if v is None else int(v)`).
+- **확인할 내용:** 고칠지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/config.py` 82~105행(`bcfaa71`), #510 6번.
+
+### E-07 (사소) 정의 주석·예시 이름·설정 오류 예외가 코드와 다름 (0.35 추가)
+
+- **배경:** 세 가지 작은 불일치입니다. 중요도 낮음.
+  1. `AgentCommand.srv`의 거부 사유 주석에는 `BAD_STATE | UNKNOWN_TASK | BAD_COMMAND | OVER_LIMIT`만 있는데, 코드(`set_max_count`)는 `UNKNOWN_PART_CLASS`·`BAD_VALUE`도 돌려줍니다.
+  2. `ZoneLock.srv`의 예시 구역 이름은 `HANDOVER_BOLT`인데 설정(`agent.yaml`)은 `HANDOVER`입니다.
+  3. 설정 읽기에서 값이 숫자가 아니거나(`int(...)`) 자리 항목에 키가 없으면(`row['slot_id']`) `ConfigError`가 아니라 생 `ValueError`·`KeyError`가 납니다(`ConfigError`는 `ValueError`를 이어받지만 메시지에 어느 항목인지가 없음).
+
+  `robot_ws/src/eyetoarm_interfaces/srv/AgentCommand.srv` 24행, `robot_ws/src/eyetoarm_interfaces/srv/ZoneLock.srv` 11행, `robot_ws/src/central_agent/config/agent.yaml` 10행(`bcfaa71`):
+
+  ```text
+  AgentCommand.srv  24  string reason                    # empty when accepted, e.g. BAD_STATE | UNKNOWN_TASK | BAD_COMMAND | OVER_LIMIT
+  ZoneLock.srv      11  string zone_id                   # e.g. HANDOVER_BOLT (zone list from D)
+  agent.yaml        10    zones: [HANDOVER]                # 교대 구역 이름. 임시(ED-01 배치 뒤 바꿈)
+  ```
+
+  `robot_ws/src/central_agent/central_agent/config.py` 110~115행(`bcfaa71`):
+
+  ```python
+   110      for row in data.get('slots') or []:
+   111          slot = SlotConfig(
+   112              slot_id=str(row['slot_id']),
+   113              kind=str(row['kind']),
+   114              part_class=row.get('part_class'),
+   115              vda_node_id=str(row['vda_node_id']),
+  ```
+
+- **재현(#510, 코드 읽기):** 해당 없음(글과 예외 종류).
+- **고칠 방향(A 제안):** 주석에 `UNKNOWN_PART_CLASS`·`BAD_VALUE`를 더함, 예시 구역 이름을 설정과 맞춤, 설정 읽기에서 `ValueError`·`KeyError`를 항목 이름을 붙인 `ConfigError`로 바꿔 냄.
+- **확인할 내용:** 고칠지. 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** `robot_ws/src/central_agent/central_agent/registry.py` 75~92행, `robot_ws/src/central_agent/central_agent/config.py` 82~124행, 위 세 파일(`bcfaa71`), #510 9·10번.
+
+### E-08 알림·확인: C 실행이 다시 시작돼도 상자 개수는 이어서 셈 (0.35 추가)
+
+- **배경:** A 결정(2026-12-01): **C 실행 관리자가 다시 시작돼도 상자별 `count`는 이어서 셉니다.** C 실행 관리자가 상자별 개수와 `seq`를 저장해 두었다가 복원합니다(저장 방법은 구현 때 정함). 그래서 같은 상자·같은 세대에서 C가 다시 시작해도 `count`는 줄지 않고, `seq`도 이어서 늘어납니다. `run_epoch`는 C가 실행을 새로 시작할 때마다 1씩 늘어나므로(`sort_manager.py` `next_epoch`) 바뀌지만, `count`는 이어집니다. 지금 `BinCount` 정의 초안에는 이 규칙이 없었습니다(코드 검토 #510 7번).
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 141~144행(`bcfaa71`):
+
+  ```python
+   141      if u.place_table_generation != world.place_table[p.part_class].generation:
+   142          return CountResult(False, CountReason.OLD_GENERATION)
+   143      if u.count < p.bin.count:
+   144          return CountResult(False, CountReason.COUNT_WENT_DOWN)
+  ```
+
+- **확인할 내용:** ① E의 `COUNT_WENT_DOWN` 처리(같은 세대에서 개수가 줄면 버림)가 이 규칙과 맞는지 — A가 보기에는 맞습니다(C가 이어서 세므로 정상 동작에서는 줄지 않음). ② `run_epoch`가 바뀌어도 `count`·`seq`가 이어진다는 전제로 E-01의 고칠 방향을 맞춰 주세요(실행 키가 바뀌었다고 `seq`를 0으로 되돌리지 않음). 고칠 사람: 담당자 E(중앙 에이전트 기능).
+- **근거:** A 결정 2026-12-01, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §5.3·§9.3, `robot_ws/src/central_agent/central_agent/registry.py` 123~150행(`bcfaa71`), #510 7번.
