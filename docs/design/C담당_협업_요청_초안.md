@@ -129,6 +129,32 @@
 - **기존 분류 TCP:** C-22의 TCP 1.2 수동 `MOVE`·`CANCEL` 지원 여부를 함께 정하고 싶습니다. 1.2에서 지원하는 경우 수동 이동과 분류 실행의 슬롯 점유·상태 응답 규칙을 확인해 주세요. C-27 검증을 위해 `START`·`STOP`·`RECOVER`의 `PENDING`과 최종 알림, `E_STOP`의 최종 응답을 재현할 수 있는 서버 버전이나 시험 절차를 공유해 주세요.
 - **이동 로봇 VDA:** `state` 발행 주기와 주행·도킹·충전·실패를 화면에서 구분할 수 있는 필드 또는 메시지 예시를 알려 주세요. `pick`·`drop`에 필요한 매개변수와 `stopCharging` 처리 범위도 함께 확인해 주세요.
 
+**A 회신 (2026-12-02)**
+
+- **판정:** 회신합니다. TCP 1.2 수동 이동은 A 결정으로 정했고, 시험 절차와 `state` 예시 JSON은 12/2 회의 뒤 정리해 공유합니다.
+- **구체안:**
+  - **TCP 1.2 수동 `MOVE`·`CANCEL`(A 결정 2026-12-02):** 1.2에서는 지원하지 않습니다. 수동 이동은 1.1로 다시 접속해 쓰는 것을 운영 절차로 둡니다. 그래서 1.2의 슬롯 점유·명령 상태 응답 규칙은 새로 정하지 않습니다. 1.1 동작은 그대로이고, 1.2로 보낸 `MOVE`·`CANCEL`은 지금 서버가 `BAD_FORMAT`으로 답합니다([TCP 명세서 §14.2](../protocol/TCP_프로토콜_명세서.md), [A 협업 요청 C-22](A담당_협업_요청_초안.md)). C-23(영상이 끊기면 수동 `MOVE` 막기)은 1.1에만 해당합니다.
+  - **C-27 확인용 서버:** 지금 `main`의 C 서버 `robot_ws/src/robot_server_package/robot_server_package/tcp_server.py`(TCP 1.1·1.2)를 씁니다. `PENDING`·최종 알림·`E_STOP` 최종 응답을 재현하는 시험 절차는 12/2 회의 뒤 정리해 공유합니다.
+  - **VDA `state` 주기:** 1 s입니다(`robot_ws/src/eyetoarm_amr/config/amr_nodes.yaml`의 `state_period_s: 1.0`, E 제안 값). 주기와 별도로 order를 받거나 거부할 때, 주행을 시작하거나 끝낼 때, node에 도착할 때, action 상태가 바뀔 때, order가 끝날 때, 충전 여부가 바뀔 때, 붙은 파레트가 바뀔 때, MQTT에 연결된 직후에 한 번씩 더 보냅니다.
+  - **화면에서 구분할 필드**(`eyetoarm_amr/vda_messages.py` `build_state`):
+    - 주행: `driving`
+    - 동작: `actionStates`에서 `actionType`이 `pick`·`drop`·`startCharging`·`stopCharging`인 항목의 `actionStatus`
+    - 도킹: 따로 필드가 없습니다. 도킹은 `pick` 안에서 하므로(`dock_mode: nav2`일 때, 기본값은 `none`) `pick`의 상태로 보이고, 도킹이 실패하면 `pick`이 `FAILED`가 되고 `errors`의 설명에 「dock_robot … 실패」가 들어갑니다.
+    - 실패: `errors`의 `errorType`·`errorLevel`. 이름은 [E 협업 요청 EA-04 A 회신](E담당_협업_요청_초안.md)과 같습니다. 거부는 `WARNING`(`VALIDATION_FAILURE`·`INVALID_ORDER_ACTION`·`OUTDATED_ORDER_UPDATE`·`SAME_ORDER_UPDATE_ID`·`OTHER_ORDER_ACTIVE`·`NO_ROUTE_TO_TARGET`), 주행 실패는 `NODE_UNREACHABLE`(`CRITICAL`), 동작 실패는 `ACTION_FAILED`(`CRITICAL`)입니다.
+    - 충전: `powerSupply.charging`과 `powerSupply.stateOfCharge`(0~100 %)
+    - 붙은 파레트: `loads`(붙어 있으면 `loadId` = 파레트 이름 하나, 없으면 빈 목록)
+    - 예시 JSON은 12/2 회의 뒤 공유합니다.
+  - **`pick`·`drop` 매개변수:** `actionParameters`의 `loadId` = 파레트 모델 이름(예 `pallet_bolt_a`)입니다. 없거나 영문·숫자·`_` 밖의 글자가 있으면 그 `order`는 `INVALID_ORDER_ACTION`으로 거부됩니다.
+  - **`stopCharging`:** `instantActions`로 받습니다(A 결정, 12/2 안건 13). `instantActions`로 받는 것은 `stopCharging`과 `cancelOrder` 둘뿐입니다. 구현은 12/3~12/6입니다. 지금은 `order`의 action으로만 받고(`config/vda_connector.yaml` `stopCharging: battery/stop_charging`), `state.instantActionStates`는 빈 목록입니다.
+  - **MQTT 토픽 앞부분:** C·E 제안(`vda5050/v3/eyetoarm/amr_1`, `manufacturer` `eyetoarm`, `serialNumber` `amr_1`)에 동의합니다. 지금 설정은 `manufacturer: EyetoArm`·`serial_number: amr1`(`amr_nodes.yaml`)이라 12/2 확정 뒤 연결부 설정을 바꿉니다.
+  - **C 회신 정정 알림**(A 협업 요청서에 C가 단 회신 가운데 그 뒤 코드가 바뀐 것):
+    - **C-20 공급 실패:** C 회신(2026-12-01)은 「공급 예외가 발생하면 분류를 정지」라고 했습니다. #503(PR #235, 2026-12-01 병합)부터는 부품 만들기가 실패하면 1 s 뒤 다시 시도하고, 3번 실패하면 그 부품을 건너뛰고 공급을 이어 갑니다. 실행 정지·비상 정지 잠금은 없습니다(`gazebo_part_feeder.py` 37행 `SPAWN_ATTEMPTS = 3`, 203~220행 `_spawn_failed`, `sort_manager.py` 405~427행 `_feed`). 부품 만들기는 아직 `gz service` 명령으로 요청합니다(`gazebo_part_feeder.py` 173행).
+    - **C-17 놓은 뒤 손에 남은 부품:** C 회신(2026-12-01)은 「손끝에 남은 부품을 별도 사유로 보고하는 경로는 확인되지 않았다」고 했습니다. #503부터 있습니다. 놓은 뒤에도 부품이 손끝 가까이 있으면 `PART_STUCK_IN_GRIPPER`로 실패하고(`gazebo_sort_executor.py` 879~896행 `_raise_if_stuck`, 864행에서 부름), 그 실패는 잠금 원인 `GRIPPER_JAMMED`로 잠그고 벨트를 멈춥니다(`sort_manager.py` 305~319행 `_latch_after_failure`, 982행에서 부름). 같은 함수가 부품을 쥔 채 끝난 다른 실패도 잠급니다(원인 `HOLDING_AT_HOME`).
+- **근거:** TCP 명세서 §14.2·§14.7, A 협업 요청 C-17·C-20·C-22, E 협업 요청 EA-04 A 회신, `tcp_server.py` `_handle_line`, `eyetoarm_amr` 패키지(`vda_messages.py`, `vda_connector_node.py`, `config/amr_nodes.yaml`, `config/vda_connector.yaml`).
+- **영향 담당:** C(통신·화면), A(로봇 쪽 연결부·서버), E(MQTT 토픽·`instantActions`).
+- **결정 시점:** TCP 1.2 수동 이동은 확정(12/2). MQTT 토픽 앞부분은 12/2 회의 확정 뒤, `instantActions`는 12/3~12/6 구현.
+- **미결 영향:** 시험 절차와 예시 JSON을 받기 전에는 위 필드 목록으로 화면을 만들 수 있습니다. MQTT 설정을 바꾸기 전에는 지금 앞부분(`vda5050/v3/EyetoArm/amr1`)으로 붙어야 합니다.
+
 ## 3. B에게 요청 (C → B)
 
 ### CB-01 실제 카메라 프레임을 좌표 설정에 반영
