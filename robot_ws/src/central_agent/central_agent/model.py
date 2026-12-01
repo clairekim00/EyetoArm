@@ -105,6 +105,7 @@ class Threshold:
     near_full_count: int
     near_full_from_d: bool = False
     upper_limit: int | None = None
+    d_near_full: int | None = None   # 담당자 D가 준 원래 값(E-04). near_full_count는 여기서 계산
 
 
 @dataclass
@@ -291,8 +292,10 @@ class World:
         default_factory=lambda: {pc: SortPlan.PLACE for pc in PART_CLASSES})
     amr_low: dict[str, bool] = field(default_factory=dict)   # 배터리 낮음 히스테리시스 상태
     lease_seq: int = 0
-    # 개수 seq는 C 실행 관리자 하나가 이어서 센다. 실행(sort_job_id, run_epoch)이 바뀌면 다시 셈.
-    count_run_key: tuple[str, int] | None = None
+    # 개수 seq는 C 실행 관리자 하나가 이어서 센다. C가 다시 시작해도 count·seq를 복원해
+    # 이어서 내므로(A 결정 2026-12-01, E-08) 실행이 바뀌어도 seq를 되돌리지 않는다.
+    # run_epoch는 C가 실행마다 1씩 늘리는 값: 받은 것 중 가장 큰 값보다 작으면 옛 실행(E-01).
+    count_run_epoch: int = 0
     last_count_seq: int = 0
 
     def pallet_by_bin(self, bin_id: str) -> Pallet | None:

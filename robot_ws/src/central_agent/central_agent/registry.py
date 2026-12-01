@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from central_agent.config import AgentConfig
+from central_agent.config import AgentConfig, effective_near_full
 from central_agent.model import (
     AgentState, Bin, CountUpdate, Fill, Pallet, PalletState, PlaceEntry, Slot,
     SlotKind, Threshold, World, ZoneLock, PART_CLASSES,
@@ -35,7 +35,7 @@ def build_world(cfg: AgentConfig) -> World:
     }
     thresholds = {
         pc: Threshold(t.part_class, t.max_count, t.near_full_count, t.near_full_from_d,
-                      t.upper_limit)
+                      t.upper_limit, t.d_near_full)
         for pc, t in cfg.thresholds.items()
     }
     world = World(
@@ -76,7 +76,7 @@ def pallet_fill(world: World, pallet_id: str) -> str:
 def set_max_count(world: World, part_class: str, max_count: int) -> str | None:
     """대시보드 SET_MAX_COUNT (§3.1, EC-04). 거절이면 이유 문자열, 받으면 None.
 
-    담당자 D 값이 없으면 near_full도 max - margin으로 다시 계산한다.
+    「꽉 참에 가까움」은 담당자 D의 원래 값과 새 최대로 다시 계산한다(E-04·E-05).
     """
     th = world.thresholds.get(part_class)
     if th is None:
@@ -86,10 +86,7 @@ def set_max_count(world: World, part_class: str, max_count: int) -> str | None:
     if th.upper_limit is not None and max_count > th.upper_limit:
         return 'OVER_LIMIT'
     th.max_count = max_count
-    if th.near_full_from_d:
-        th.near_full_count = min(th.near_full_count, max_count)
-    else:
-        th.near_full_count = max(0, max_count - world.near_full_margin)
+    th.near_full_count = effective_near_full(max_count, th.d_near_full, world.near_full_margin)
     return None
 
 
@@ -97,12 +94,14 @@ def set_max_count(world: World, part_class: str, max_count: int) -> str | None:
 
 class CountReason:
     OLD_SEQ = 'OLD_SEQ'                    # 중복·순서 뒤바뀜: 조용히 버림
+    OLD_RUN = 'OLD_RUN'                    # 옛 실행(작은 run_epoch)의 늦은 메시지 (E-01)
     UNKNOWN_BIN = 'UNKNOWN_BIN'
     CLASS_MISMATCH = 'CLASS_MISMATCH'
     NOT_ACTIVE = 'NOT_ACTIVE'
     OLD_GENERATION = 'OLD_GENERATION'
     COUNT_WENT_DOWN = 'COUNT_WENT_DOWN'
-    ANOMALIES = (UNKNOWN_BIN, CLASS_MISMATCH, NOT_ACTIVE, OLD_GENERATION, COUNT_WENT_DOWN)
+    ANOMALIES = (OLD_RUN, UNKNOWN_BIN, CLASS_MISMATCH, NOT_ACTIVE, OLD_GENERATION,
+                 COUNT_WENT_DOWN)
 
 
 @dataclass(frozen=True)
@@ -123,11 +122,9 @@ class CountResult:
 
 def apply_count(world: World, u: CountUpdate) -> CountResult:
     """BinCount 한 건을 반영한다 (§4.4 「개수 반영 규칙」)."""
-    run_key = (u.sort_job_id, u.run_epoch)
-    if world.count_run_key != run_key:
-        # C 실행이 바뀌면 seq를 다시 센다(C 재시작 등).
-        world.count_run_key = run_key
-        world.last_count_seq = 0
+    if u.run_epoch < world.count_run_epoch:
+        return CountResult(False, CountReason.OLD_RUN)        # E-01: seq도 건드리지 않음
+    world.count_run_epoch = u.run_epoch                       # 새 실행이어도 seq는 이어서(E-08)
     if u.seq <= world.last_count_seq:
         return CountResult(False, CountReason.OLD_SEQ)
     world.last_count_seq = u.seq
@@ -166,22 +163,56 @@ ALLOWED = {
 }
 
 
+# 상태마다 파레트가 놓일 수 있는 자리 종류 (E-03). IN_TRANSIT은 로봇 위라 자리가 없음.
+SLOT_KINDS = {
+    S.ACTIVE: {SlotKind.CELL},
+    S.FULL_WAITING: {SlotKind.CELL},
+    S.STAGED: {SlotKind.STAGE},
+    S.AT_DRAIN: {SlotKind.DRAIN},
+    S.EMPTIED: {SlotKind.DRAIN},
+    S.EMPTY_READY: {SlotKind.STORE, SlotKind.DRAIN},   # DRAIN: 비운 직후, 대기 자리로 옮기기 전
+}
+# 빈 상자여야 하는 상태 (E-03). EMPTIED는 들어갈 때 0으로 만듦.
+EMPTY_STATES = {S.EMPTY_READY, S.STAGED, S.ACTIVE}
+
+
+def check_state(world: World, pallet_id: str, new: str, slot_id: str | None = None) -> None:
+    """set_state(·drop_from_robot)가 바꾸기 전에 하는 검사. 아무것도 바꾸지 않는다.
+
+    slot_id: 그 상태가 될 때 파레트가 있을 자리(주지 않으면 지금 자리).
+    """
+    p = _pallet(world, pallet_id)
+    if new not in ALLOWED.get(p.state, set()):
+        raise RegistryError(f'{pallet_id}: {p.state} → {new} 전이는 허용되지 않음')
+    if new == S.IN_TRANSIT:
+        return
+    slot = world.slots.get(slot_id if slot_id is not None else (p.slot_id or ''))
+    if slot is None:
+        raise RegistryError(f'{pallet_id}: {new}은 자리 위에서만')
+    if slot.kind not in SLOT_KINDS.get(new, set()):
+        raise RegistryError(f'{pallet_id}: {new} 파레트는 {slot.slot_id}({slot.kind}) 자리에 둘 수 없음')
+    if new in EMPTY_STATES and p.bin.count != 0:
+        raise RegistryError(f'{pallet_id}: {new}은 빈 상자만 (개수 {p.bin.count})')
+    if new == S.ACTIVE:
+        _check_can_activate(world, p, slot.slot_id)
+
+
 def set_state(world: World, pallet_id: str, new: str) -> None:
-    """파레트 상태를 바꾼다. 허용되지 않으면 RegistryError.
+    """파레트 상태를 바꾼다. 허용되지 않으면 RegistryError(아무것도 바꾸지 않음).
 
     ACTIVE로 들어가면 놓을 상자 표에 올리고, ACTIVE에서 나오면 내린다. 어느 쪽이든 그 종류 세대 +1.
     EMPTIED가 되면 개수를 0으로 되돌린다.
     """
     p = _pallet(world, pallet_id)
-    if new not in ALLOWED.get(p.state, set()):
-        raise RegistryError(f'{pallet_id}: {p.state} → {new} 전이는 허용되지 않음')
-    if new == S.ACTIVE:
-        _check_can_activate(world, p)
     if new == S.IN_TRANSIT and p.on_robot is None:
         raise RegistryError(f'{pallet_id}: IN_TRANSIT은 로봇 위에서만 (take_onto_robot 먼저)')
     if new != S.IN_TRANSIT and p.on_robot is not None:
-        raise RegistryError(f'{pallet_id}: 로봇 위에서는 {new}이 될 수 없음 (put_on_slot 먼저)')
+        raise RegistryError(f'{pallet_id}: 로봇 위에서는 {new}이 될 수 없음 (drop_from_robot 사용)')
+    check_state(world, pallet_id, new)
+    _apply_state(world, p, new)
 
+
+def _apply_state(world: World, p: Pallet, new: str) -> None:
     old = p.state
     p.state = new
     entry = world.place_table[p.part_class]
@@ -200,11 +231,11 @@ def set_state(world: World, pallet_id: str, new: str) -> None:
         p.bin.count_seq = 0
 
 
-def _check_can_activate(world: World, p: Pallet) -> None:
-    slot = world.slots.get(p.slot_id or '')
+def _check_can_activate(world: World, p: Pallet, slot_id: str) -> None:
+    slot = world.slots.get(slot_id)
     if slot is None or slot.kind != SlotKind.CELL or slot.part_class != p.part_class:
         raise RegistryError(f'{p.pallet_id}: ACTIVE는 {p.part_class} CELL 자리에서만 '
-                            f'(지금 {p.slot_id})')
+                            f'(지금 {slot_id})')
     other = world.active_pallet(p.part_class)
     if other is not None and other.pallet_id != p.pallet_id:
         raise RegistryError(f'{p.part_class}에 이미 ACTIVE 파레트 {other.pallet_id}가 있음')
@@ -214,25 +245,33 @@ def _check_can_activate(world: World, p: Pallet) -> None:
 
 # ---- 위치: 자리 ↔ 로봇 ----
 
-def put_on_slot(world: World, pallet_id: str, slot_id: str, task_id: str | None = None) -> None:
-    """파레트를 자리에 내려놓는다. 다른 파레트가 있거나 다른 작업이 예약한 자리면 RegistryError.
-
-    task_id가 그 자리 예약과 같으면 예약을 풀고 점유로 바꾼다.
-    """
-    p = _pallet(world, pallet_id)
+def _check_put(world: World, p: Pallet, slot_id: str, task_id: str | None) -> None:
     slot = _slot(world, slot_id)
     if p.slot_id is not None:
-        raise RegistryError(f'{pallet_id}: 이미 {p.slot_id}에 있음')
+        raise RegistryError(f'{p.pallet_id}: 이미 {p.slot_id}에 있음')
     if slot.occupied_by is not None:
         raise RegistryError(f'{slot_id}: 이미 {slot.occupied_by}가 있음')
     if slot.reserved_by is not None and slot.reserved_by != task_id:
         raise RegistryError(f'{slot_id}: 작업 {slot.reserved_by}가 예약함')
     if slot.part_class not in (None, p.part_class):
         raise RegistryError(f'{slot_id}: {slot.part_class} 자리에 {p.part_class} 파레트')
-    slot.occupied_by = pallet_id
+
+
+def _occupy(world: World, p: Pallet, slot_id: str) -> None:
+    slot = world.slots[slot_id]
+    slot.occupied_by = p.pallet_id
     slot.reserved_by = None
     p.slot_id = slot_id
     p.on_robot = None
+
+
+def put_on_slot(world: World, pallet_id: str, slot_id: str, task_id: str | None = None) -> None:
+    """파레트를 자리에 놓는다(상태는 그대로, 시작 배치용). 다른 파레트가 있거나 다른 작업이
+    예약한 자리면 RegistryError. task_id가 그 자리 예약과 같으면 예약을 풀고 점유로 바꾼다.
+    """
+    p = _pallet(world, pallet_id)
+    _check_put(world, p, slot_id, task_id)
+    _occupy(world, p, slot_id)
 
 
 def take_onto_robot(world: World, pallet_id: str, serial: str) -> None:
@@ -253,25 +292,18 @@ def take_onto_robot(world: World, pallet_id: str, serial: str) -> None:
 
 def drop_from_robot(world: World, pallet_id: str, slot_id: str, new_state: str,
                     task_id: str | None = None) -> None:
-    """내리기 성공: 자리에 두고 계획이 정한 상태로 (§5.2 표)."""
+    """내리기 성공: 자리에 두고 계획이 정한 상태로 (§5.2 표).
+
+    자리(점유·예약·종류)와 상태(전이·자리 종류·빈 상자·ACTIVE 조건)를 모두 먼저 검사하고,
+    통과하면 그때 바꾼다. 실패하면 아무것도 바뀌지 않는다(E-02).
+    """
     p = _pallet(world, pallet_id)
     if p.on_robot is None:
         raise RegistryError(f'{pallet_id}: 로봇 위가 아님')
-    if new_state not in ALLOWED[S.IN_TRANSIT]:
-        raise RegistryError(f'{pallet_id}: 내린 뒤 {new_state}은 허용되지 않음')
-    serial = p.on_robot
-    p.on_robot = None
-    try:
-        put_on_slot(world, pallet_id, slot_id, task_id)
-    except RegistryError:
-        p.on_robot = serial
-        raise
-    try:
-        set_state(world, pallet_id, new_state)
-    except RegistryError:
-        world.slots[slot_id].occupied_by = None
-        p.slot_id, p.on_robot = None, serial
-        raise
+    _check_put(world, p, slot_id, task_id)
+    check_state(world, pallet_id, new_state, slot_id)
+    _occupy(world, p, slot_id)
+    _apply_state(world, p, new_state)
 
 
 # ---- 자리 예약 ----

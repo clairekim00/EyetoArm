@@ -60,3 +60,36 @@ def test_pallet_in_wrong_class_slot_rejected(tmp_path):
         d['initial_pallets'][0]['slot_id'] = 'STAGE_NUT'   # BOLT_A 파레트를 너트 예비 자리에
     with pytest.raises(ConfigError, match='둘 수 없음'):
         load_config(_copy_config(tmp_path, **{'slots.yaml': wrong}))
+
+
+# ---- 담당자 A 코드 검토 요청 (A 협업 요청 §9 E-05~E-07) ----
+
+def test_zero_max_count_is_error(tmp_path):
+    # E-06 재현: max_count 0은 기본값 10이 아니라 오류
+    def zero(d):
+        d['part_classes']['NUT']['max_count'] = 0
+    with pytest.raises(ConfigError, match='1 이상'):
+        load_config(_copy_config(tmp_path, **{'thresholds.yaml': zero}))
+
+
+def test_small_max_without_d_has_near_full_at_least_1(tmp_path):
+    # E-05: D 값이 없을 때 하한 1
+    def small(d):
+        d['part_classes']['NUT']['max_count'] = 2
+    cfg = load_config(_copy_config(tmp_path, **{'thresholds.yaml': small}))
+    assert cfg.thresholds['NUT'].near_full_count == 1
+
+
+@pytest.mark.parametrize('name,change,match', [
+    ('thresholds.yaml', lambda d: d['part_classes']['NUT'].update(max_count='ten'),
+     r'part_classes\.NUT\.max_count'),
+    ('slots.yaml', lambda d: d['slots'][0].pop('slot_id'), r'slots\[0\]: slot_id 없음'),
+    ('slots.yaml', lambda d: d['slots'][1].update(xy='x'), r'slots\[1\]'),
+    ('slots.yaml', lambda d: d['initial_pallets'][0].pop('color'),
+     r'initial_pallets\[0\]: color 없음'),
+    ('agent.yaml', lambda d: d.update(tick_period_s='fast'), 'tick_period_s'),
+])
+def test_bad_values_give_config_error_with_item(tmp_path, name, change, match):
+    # E-07: 생 ValueError·KeyError 대신 어느 항목인지 붙인 ConfigError
+    with pytest.raises(ConfigError, match=match):
+        load_config(_copy_config(tmp_path, **{name: change}))

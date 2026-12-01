@@ -8,7 +8,7 @@
 string ACQUIRE=ACQUIRE
 string RELEASE=RELEASE
 
-string zone_id                   # e.g. HANDOVER_BOLT (zone list from D)
+string zone_id                   # e.g. HANDOVER (central_agent config agent.yaml zone_lock.zones; final list from D)
 string requester                 # ARM | AMR
 string serial                    # AMR serialNumber; empty for ARM
 string action                    # ACQUIRE | RELEASE

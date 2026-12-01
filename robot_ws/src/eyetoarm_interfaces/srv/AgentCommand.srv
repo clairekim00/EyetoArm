@@ -25,6 +25,7 @@ string requester                 # who sent it (log / "who started recovery"), e
 ---
 string request_id                # echoed
 bool accepted                    # accepted only; the real state change shows in AgentStatus.mode
-string reason                    # empty when accepted, e.g. BAD_STATE | UNKNOWN_TASK | BAD_COMMAND | OVER_LIMIT
+string reason                    # empty when accepted. BAD_STATE | UNKNOWN_TASK | BAD_COMMAND |
+                                 # SET_MAX_COUNT: OVER_LIMIT | BAD_VALUE | UNKNOWN_PART_CLASS
 string mode                      # mode after this command: OFF | RUNNING | PAUSED | STOPPING
 string run_id                    # current run id (new on each accepted START)
