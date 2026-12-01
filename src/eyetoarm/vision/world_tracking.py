@@ -545,13 +545,14 @@ class WorldTracker:
         self._gripper_late_ms = gripper_late_ms
         self.last_occluded: list = []          # 마지막 링크 프레임에서 가림으로 판정한 트랙 번호(기록용)
         self._hold_vy = 0.0
+        self._hold_vy_settled = False          # 공통 속도가 최소 트랙 수로 한 번이라도 정해졌는가(#488)
         self._occl_fn = None                   # 마지막 링크 프레임의 가림 판정 함수(공통 속도 제외 판정용)
         self.last_velocity: dict | None = None  # 마지막 공통 속도 계산 내역(기록용)                    # hold 예측용 벨트 공통 속도(mm/ms): 보이는 확정 트랙 중앙값, 없으면 직전 값
         self._gripper_gate = None if gripper_gate_mm is None else (float(gripper_gate_mm[0]), float(gripper_gate_mm[1]))
         self._cam_ts: dict[str, int] = {}     # 카메라별 직전 프레임 시각(공백 Δt 귀속)
         self._events: list[dict] = []          # 넘기기·만료 사건(가시성·그리퍼가 켜졌을 때만)
         self._handoff = {"gripper_updates": 0, "gripper_late": 0, "near_confirmed_skipped": 0, "tentative_dropped_for_confirmed": 0,
-                         "velocity_kept_previous": 0, "velocity_excluded_near_arm": 0,
+                         "velocity_kept_previous": 0, "velocity_excluded_near_arm": 0, "velocity_single_track": 0,
                          "gripper_not_updated": {}, "gripper_outcomes": {}, "retire_by_reason": {},
                          "camera_switches": 0}
         self._return_offsets: list[float] = []   # 링크 복귀 오프셋 거리(mm), 요약 분포용
@@ -599,6 +600,7 @@ class WorldTracker:
         return {"gripper_updates": h["gripper_updates"], "gripper_late": h["gripper_late"],
                 "near_confirmed_skipped": h["near_confirmed_skipped"], "tentative_dropped_for_confirmed": h["tentative_dropped_for_confirmed"],
                 "velocity_kept_previous": h["velocity_kept_previous"], "velocity_excluded_near_arm": h["velocity_excluded_near_arm"],
+                "velocity_single_track": h["velocity_single_track"],
                 "gripper_not_updated": dict(h["gripper_not_updated"]),
                 "gripper_outcomes": dict(h["gripper_outcomes"]), "retire_by_reason": dict(h["retire_by_reason"]),
                 "camera_switches": h["camera_switches"], "link_return_offset_mm": _dist_summary(self._return_offsets)}
@@ -838,6 +840,11 @@ class WorldTracker:
         """링크에 안 보이는 트랙 예측 속도: 보이는 확정 트랙의 긴 기준선 Y 속도 중앙값(없으면 직전 값 유지).
 
         링크 프레임 간격(25 ms) 차분 속도는 1 mm 잡음이 40 mm/s가 되어 긴 hold에서 수십 mm 어긋난다(r6 D10 실측).
+
+        초기(#488, A 결정 2026-11-30): `velocity_min_tracks`개로 한 번도 정해지지 않았으면 쓸 수 있는 트랙이 1개여도
+        그 값을 임시로 쓴다. 임시 값은 「정해짐」으로 치지 않아 프레임마다 다시 계산한다(벨트 출발 전 정지 볼트의 0에
+        묶이지 않게). 최소 트랙 수로 한 번 정해진 뒤에는 이전 규칙(모자라면 직전 값 유지) 그대로다. 실행 첫머리에 볼트가
+        하나뿐이면 공통 속도가 0으로 남아, 그리퍼 화면으로 넘긴 트랙의 예측 위치가 멈춰 첫 목표를 놓쳤다(#482).
         """
         vis = self._visibility
         used, near_arm = {}, []
@@ -858,15 +865,22 @@ class WorldTracker:
 
             used[t.part_track_id] = w
 
-        kept = len(used) < vis.velocity_min_tracks
+        # 정해진 뒤에는 최소 트랙 수, 정해지기 전(초기)에는 1개로도 임시 값을 쓴다
+        settled_now = len(used) >= vis.velocity_min_tracks
+        single = not self._hold_vy_settled and not settled_now and len(used) >= 1
+        kept = not settled_now and not single
 
         if not kept:
             self._hold_vy = float(statistics.median(used.values()))
 
+        if settled_now:
+            self._hold_vy_settled = True
+
         self.last_velocity = {"vy_mm_per_s": round(self._hold_vy * 1000.0, 3), "used_ids": sorted(used),
-                              "excluded_near_arm": near_arm, "kept_previous": kept}
+                              "excluded_near_arm": near_arm, "kept_previous": kept, "single_track": single}
         self._handoff["velocity_kept_previous"] += int(kept)
         self._handoff["velocity_excluded_near_arm"] += len(near_arm)
+        self._handoff["velocity_single_track"] += int(single)
 
     def _long_vy(self, t: _WTrack) -> float | None:
         """링크 끝점 hit 중 `velocity_window_ms` 이상 떨어진 가장 최근 쌍의 Y 속도(mm/ms). 기준선이 짧으면 None."""
