@@ -9,6 +9,7 @@
 | 0.1 | 2026-12-01 | 첫 초안. 4주차 「조사와 기반」(11/30~12/2) E 항목 중 **상태·작업 모델 설계**와 **규칙 기반 배정 설계** 초안(§4~§7). 계획 문서 v2.4 기준. 이 문서의 내용은 모두 **제안**이며, 계획 문서에서 이미 확정된 것은 「확정」과 근거 절을 함께 적음 |
 | 0.1 (코드 확인) | 2026-12-01 | main `9077f8a`의 C 실행 관리자 코드 확인 반영: §4.2에 `get_run` 지금 모습과 `e_stop_latched`·`recovery_required` 필드, §4.4에 개수 발행 코드가 없음과 **너트에는 C 상자 도착 확인이 없음**(근거 결정은 협업 요청 EA-03), 팀 회의 결정 너트 개수 기본값 10개, §11 담당자 A 줄 |
 | 0.1 (메시지 초안) | 2026-12-01 | §3.1 E가 내는 메시지·서비스 초안 추가(`eyetoarm_interfaces`에 9개 파일, 빌드 확인). 이름·필드는 §4·§5, 협업 요청 EX-01·EC-01·EC-03 그대로이고 `BinInfo.msg` 하나를 더함 |
+| 0.1 (A 회신 반영) | 2026-12-01 | 담당자 A 회신(협업 요청 EA-01~EA-06·EX-01·EX-02)과 계획 문서 v2.5 반영. **파레트 하나에 상자 하나**(§2·§4.4·§4.5·§5.3), **놓을 상자 표 종류별 세대**(§4.7), 최대 개수 = 대시보드 설정(기본 10)·「꽉 참에 가까움」 = 담당자 D(§2·§4.4), 너트 개수 = 공급기 감지(§4.4), `get_run` 필드 확정(§4.2), `~/recover_run`·`~/set_sort_plan`(§5.3·§8.1), `BinCount`(§4.4), 잠금 임대 갱신·넘김 요청(§4.6·§7), VDA 처리 확정(§5.4), 이동 로봇 실패 표 확정(§8.2), §3.1 메시지 수정, §11·§12 상태 갱신 |
 
 기준 문서: [시스템 계획](../architecture/시스템_아키텍처_및_프로젝트_계획.md) §2.1(분류 팔 상태의 주인·복구 승인 규칙), §2.8~§2.8.3, §3 「4~5주차 담당 확정」, §8·§9, §10.6.
 
@@ -23,14 +24,16 @@
 | 전제 | 근거 |
 |---|---|
 | 이동 로봇 1대로 시작. 2대는 1대 통합 뒤 정함 | §2.8 값 미결 표 |
-| 파레트 가안: 볼트 상자 A·B가 한 파레트, 너트 상자가 다른 파레트 | §2.8 값 미결 표 |
+| **파레트 하나에 상자 하나**(볼트 A·볼트 B·너트 상자가 각각 자기 파레트). 꽉 찬 상자의 파레트만 옮기고, 그동안 다른 부품 종류는 분류를 계속함 | §2.8 값 미결 표, §2.8.2 (v2.5, 11-30 가안 대체) |
 | E ↔ 분류 팔은 ROS 2(C 실행 관리자 서비스·조회)만. TCP·VDA는 안 씀 | §2.1 「분류 팔 상태의 주인」 |
 | E ↔ 이동 로봇은 VDA 5050 3.0.0 over MQTT(`mosquitto`, `paho-mqtt`). `order`·`state` 우선 | §2.8.1 |
 | 분류 팔 상태(실행·잠금·잠금 원인·시도 횟수)의 주인은 C 실행 관리자. E는 읽기만 하고 명령은 C 서비스로 | §2.1 |
-| 상자 개수의 근거는 C 「상자 도착 확인」. 파레트 단위로 들고 다니는 것은 E 파레트 등록부 | §2.8 범위 3번 |
-| 상자별 최대 개수·「꽉 참」·「꽉 참에 가까움」 기준값은 담당자 D가 정함. E는 그 값으로 판단 | §2.8 값 미결 표 |
+| 상자 개수의 근거는 C 「상자 도착 확인」. 예외: 너트는 공급기의 상자 안 감지(시뮬 한정). 파레트 단위로 들고 다니는 것은 E 파레트 등록부 | §2.8 범위 3번 (v2.5) |
+| 최대 개수(= 「꽉 참」)는 대시보드(담당자 C)에서 상자별로 설정, 기본 10(팀 회의 2026-12-01). 「꽉 참에 가까움」과 최대 개수 상한(대시보드 입력 상한)은 담당자 D. E는 그 값으로 판단. 대시보드 → E 전달 경로는 E·담당자 C가 정함 | §2.8 값 미결 표 (v2.5) |
 | 교대 구역 잠금의 주인은 E. 기본 분류 팔 우선, 「꽉 참에 가까움」이면 이동 로봇 우선 | §2.8.2 |
-| 복구 기본은 사용자 `RECOVER`. 자동 복구 스위치(기본 끔)를 켜면 자동 허용 종류만 잠금당 1회 | §2.1 「복구 승인 규칙」 |
+| 놓을 상자 표의 세대 번호는 **부품 종류별**. 한 종류를 바꾸면 그 종류만 +1 | §2.8.3 (v2.5) |
+| 복구 기본은 사용자 `RECOVER`. 자동 복구 스위치(기본 끔)를 켜면 자동 허용 종류만 잠금당 1회. 이동 로봇 실패도 같은 스위치·같은 기준(표는 §8.2) | §2.1 「복구 승인 규칙」 (v2.5) |
+| 새 메시지·서비스는 `eyetoarm_interfaces`, 이동 로봇 연결부는 `eyetoarm_amr` | §2.8 값 미결 표 (v2.5) |
 | 물류 연동은 사용자 「시작」 한 번 승인 아래 E가 지시를 스스로 냄. 사용자는 언제든 멈추거나 끔 | §2.1 작업별 실행 승인 |
 | 시간 기록은 로봇 동작은 시뮬 초 + 실제 초·배율, 처리량은 실제 초 | §10.6 |
 
@@ -53,21 +56,22 @@
 
 ### 3.1 E가 내는 메시지·서비스 (초안)
 
-파일은 `robot_ws/src/eyetoarm_interfaces/`에 두었습니다(빌드 확인 2026-12-01). 이 패키지는 분류 팔 쪽과 같이 쓰므로, 여기에 둘지 담당자 A에게 확인합니다(협업 요청 EA-06). 안 되면 `central_agent_interfaces` 패키지를 따로 만듭니다. 이름은 모두 제안입니다.
+파일은 `robot_ws/src/eyetoarm_interfaces/`에 둡니다(담당자 A 동의, 협업 요청 EA-06 회신). 기존 `SortPart`·`GetSortRun` 등 담당자 A가 관리하는 정의는 E가 고치지 않고, 바꿀 일은 담당자 A에게 요청합니다. 이름은 모두 제안이며, 토픽·서비스 이름은 12/2 계약에서 정합니다.
 
 | 이름(제안) | 형식 | 방향 | 내용 | 근거 |
 |---|---|---|---|---|
-| `/central_agent/place_table` | `msg/PlaceTable` (`PlaceTableEntry[]`) | E → 담당자 A·B·D | 세대 번호, 부품 종류별 상자(`active=false`면 교체 중). 1 s마다 다시 발행, 3 s 못 받으면 오래됨 | §4.7, EX-01 |
-| `/central_agent/zone_lock` | `srv/ZoneLock` | 분류 팔·이동 로봇 연결부 → E | `ACQUIRE`/`RELEASE`. 같은 `lease_id`로 `ACQUIRE`하면 임대 연장. 거절 사유 `QUEUED`·`HELD_BY_OTHER`·`UNKNOWN_ZONE`·`LEASE_MISMATCH`·`AGENT_OFF` | §4.6·§7, EX-01 |
-| `/central_agent/zone_lock_state` | `msg/ZoneLockState` | E → 모두 | 보유자·임대 끝·우선 쪽·대기 줄 | §4.6 |
-| `/central_agent/command` | `srv/AgentCommand` | 화면 → E | `START`·`PAUSE`·`RESUME`·`STOP`·`SET_AUTO_RECOVERY`·`RETRY`·`CANCEL`. 응답에 바뀐 `mode`·`run_id` | §4.1, EC-01 |
-| `/central_agent/status` | `msg/AgentStatus` (`AgentTask[]`·`PalletInfo[]`(`BinInfo[]`)·`ZoneLockState[]`) | E → 화면 | 운전 상태, 작업 목록, 파레트 등록부와 상자별 개수·채움 정도, 잠금, 사용자 결정 대기(`blocked_task_ids`·`arm_lock_waiting_user`·`arm_lock_cause`) | §4·§5·§10, EC-03 |
+| `/central_agent/place_table` | `msg/PlaceTable` (`PlaceTableEntry[]`) | E → 담당자 A·B·D | 부품 종류별 상자와 **종류별 세대**(`active=false`면 교체 중). 1 s마다 다시 발행, 3 s 못 받으면 오래됨(값은 12/2 계약) | §4.7, EX-01 |
+| `/central_agent/zone_lock` | `srv/ZoneLock` | 분류 팔·이동 로봇 연결부 → E | `ACQUIRE`/`RELEASE`. 같은 `lease_id`로 `ACQUIRE`하면 임대 연장(분류 팔은 실행 중 이렇게 쥠). 거절 사유 `QUEUED`·`HELD_BY_OTHER`·`UNKNOWN_ZONE`·`LEASE_MISMATCH`·`AGENT_OFF` | §4.6·§7, EX-01 |
+| `/central_agent/zone_lock_state` | `msg/ZoneLockState` | E → 모두 | 보유자·임대 끝·우선 쪽·대기 줄·**넘김 요청**(`handover_requested`) | §4.6, EX-01 회신 |
+| `/central_agent/command` | `srv/AgentCommand` | 화면 → E | `START`·`PAUSE`·`RESUME`·`STOP`·`SET_AUTO_RECOVERY`·`RETRY`·`CANCEL`·**`SET_MAX_COUNT`**(부품 종류별 최대 개수, E 제안). 응답에 바뀐 `mode`·`run_id` | §4.1, EC-01, 계획 v2.5 값 미결 표 |
+| `/central_agent/status` | `msg/AgentStatus` (`AgentTask[]`·`PalletInfo[]`(`BinInfo` 하나)·`ZoneLockState[]`) | E → 화면 | 운전 상태, 작업 목록, 파레트 등록부와 상자 개수·최대 개수·채움 정도, 잠금, 사용자 결정 대기 | §4·§5·§10, EC-03 |
 
 - **시각:** 모든 `*_stamp_ns`·`lease_until_ns`는 SIM_TIME ns입니다(기존 `SortPart`와 같음). 시뮬이 멈추면 임대도 멈춥니다. `AgentStatus`에만 평가용 `wall_ns`를 더 둡니다.
 - **문자열 상수:** 상태·종류 값은 기존 메시지처럼 문자열로 둡니다. 서비스 명령 이름은 상수(`AgentCommand.START` 등)로도 넣었습니다.
 - **QoS 제안:** 놓을 상자 표와 잠금 상태는 reliable·transient local·depth 1입니다. 늦게 켜진 쪽도 마지막 값을 바로 받습니다.
-- **`BinInfo.msg`를 더한 이유:** 상자별 개수·기준값·채움 정도를 파레트 안에 담기 위해서입니다. 너트 `full_count` 기본값 10(팀 회의 2026-12-01)도 여기로 나갑니다.
-- **아직 넣지 않은 것:** 이동 로봇 요약(위치·배터리·이용 가능 상태)입니다. 화면이 VDA `state`를 직접 읽을지 E가 요약해 줄지는 EC-03 회신을 보고 정합니다. E가 **받는** 것(개수 토픽, `get_run` 확장, 복구·계획 수정 서비스)은 담당자 A의 몫이라 만들지 않았습니다.
+- **최대 개수 전달(E 제안, 담당자 C와 정할 것, 협업 요청 EC-04):** 대시보드가 `AgentCommand`의 `SET_MAX_COUNT`로 부품 종류(`part_class`)와 값(`max_count`)을 보냅니다. **상자(`bin_id`)가 아니라 부품 종류로 받는 이유:** 파레트를 바꾸면 상자가 바뀌는데, 같은 종류의 상자는 크기가 같아 최대 개수도 같기 때문입니다. 받은 값은 그 종류의 모든 상자(교체로 새로 들어오는 상자 포함)에 씁니다. 상한(담당자 D)을 넘으면 거절(`OVER_LIMIT`)합니다. 받기 전에는 기본값 10을 씁니다. 지금 값은 `AgentStatus`의 `BinInfo.max_count`로 화면에 돌려줍니다.
+- **E가 받는 것(담당자 A가 정의):** `BinCount.msg`(상자 개수), `GetSortRun.srv` 확장 필드, `RecoverRun.srv`(`~/recover_run`), 분류 계획 수정안(`~/set_sort_plan`). 모두 `eyetoarm_interfaces`에 담당자 A가 넣습니다(협업 요청 EA-01~EA-03 회신).
+- **아직 넣지 않은 것:** 이동 로봇 요약(위치·배터리·이용 가능 상태)입니다. 화면이 VDA `state`를 직접 읽을지 E가 요약해 줄지는 EC-03 회신을 보고 정합니다.
 
 ## 4. 상태 모델 (세계 상태)
 
@@ -97,19 +101,25 @@ E가 들고 있는 모든 상태입니다. **E가 주인인 것**과 **남의 �
 
 ### 4.2 분류 팔 사본 (읽기 전용)
 
-C 실행 관리자 `get_run`을 넓힌 조회에서 읽습니다. 지금 `GetSortRun.srv` 응답은 `active`·`sort_job_id`·`run_epoch`·`purge_required`뿐이므로, 아래 「추가 요청」 필드는 담당자 A(로봇 실행)에게 요청할 항목입니다(§2.8 계약 미결 「`get_run`의 잠금·원인 필드」).
+C 실행 관리자 `get_run`(`/c_sort_goal_receiver/get_run`)을 넓힌 조회에서 읽습니다. 지금 `GetSortRun.srv` 응답(`active`·`sort_job_id`·`run_epoch`·`purge_required`) 뒤에 아래 필드를 담당자 A가 더합니다(**확정, 협업 요청 EA-01 회신 2026-12-01**). 기존 호출자는 깨지지 않습니다.
 
-| 필드 | 지금 있음? | 쓰는 곳 |
-|---|---|---|
-| `active`, `sort_job_id`, `run_epoch` | 있음 | 분류 중인지, 실행 바뀜 감지 |
-| `locked`, `lock_cause`, `lock_id` | 추가 요청 | 복구 판단(§8). `lock_id`는 「잠금당 1회」를 세는 열쇠 |
-| `auto_recovery_allowed` | 추가 요청 | C가 §2.1 표로 판정한 값. E는 다시 판정하지 않고 이 값을 따름 |
-| `recovery_attempts` | 추가 요청 | 이 잠금에서 시도한 수 |
-| `in_handover_zone` / `holding_part` | 추가 요청 | 잠금을 넘길 수 있는지(§7, 「든 채 넘기지 않음」) |
-| `e_stop_latched`, `recovery_required` | 추가 요청 | 잠금 종류 구분. `e_stop_latched`는 TCP 서버가 이미 기다리는 이름(`tcp_server.py:187`) |
-| `last_seen` | E가 붙임 | 오래됨 판정 |
+| 필드 | 타입 | 뜻 | E가 쓰는 곳 |
+|---|---|---|---|
+| `active`, `sort_job_id`, `run_epoch` | (기존) | 분류 중인지, 실행 바뀜 | 실행 바뀜 감지 |
+| `e_stop_latched` | bool | 비상 정지 잠금(TCP 서버가 이미 읽는 이름) | 잠금 종류 |
+| `recovery_required` | bool | 복구 필요 | 잠금 종류 |
+| `locked` | bool | 위 둘 또는 `purge_required` 중 하나라도 참 | 복구 판단(§8.1) |
+| `lock_id` | int64 | 잠금마다 새 번호, 잠금이 없으면 0. `run_epoch`와 짝으로 봄 | 「잠금당 1회」를 세는 열쇠, `~/recover_run` 요청 |
+| `lock_cause` | string | `USER_E_STOP`·`HOLDING_AT_HOME`·`PURGE_FAILED`·`STOP_UNCONFIRMED`·`HOME_FAILED`·`GRIPPER_JAMMED` | 기록·화면 표시 |
+| `auto_recovery_allowed` | bool | C가 계획 §2.1 표로 판정. 이 잠금의 시도 횟수가 0일 때만 참. `HOLDING_AT_HOME`은 「놓은 뒤 확인」이 들어간 뒤에만 참 | 자동 복구 여부(E는 다시 판정하지 않음) |
+| `recovery_attempts` | int32 | 이 잠금에서 시도한 횟수(사용자·에이전트 합) | 기록 |
+| `in_handover_zone` | bool | 팔이 교대 구역 안인지. 처음에는 「HOME이면 거짓, 그 밖은 참」, 구역 범위(ED-01)가 정해지면 끝단 위치로 | 잠금 넘김 확인(§4.6·§7) |
+| `holding_part` | bool | 부품을 쥐고 있는지(실행기 `holding_object`) | 「든 채 넘기지 않음」 확인 |
+| `last_seen` | (E가 붙임) | 마지막 응답 시각 | 오래됨 판정 |
 
-**지금 코드 확인 (main `9077f8a`, 2026-12-01).** 서비스는 `/c_sort_goal_receiver/get_run`(`sort_manager.py:139`·389행)입니다. 잠금 상태는 C 실행 관리자 안에 `_estop_latched`·`_recovery_required`·`_purge_required`·`_run_paused`로 이미 있지만 응답에는 `purge_required`만 나옵니다. `_estop_latched` 하나가 「사용자 비상 정지」와 「부품을 쥔 채 HOME」(`_latch_if_holding`) 두 원인을 함께 나타내므로, `lock_cause`로 원인을 나누지 않으면 §2.1의 자동 허용 판정을 할 수 없습니다. 원인 코드 후보는 협업 요청 EA-01 표입니다. 조회 클라이언트 예시는 `run_control_client.py:24`.
+- 복구 실패(`RECOVERY_FAILED`)는 새 원인 코드를 만들지 않고 원래 `lock_cause`를 유지한 채 `recovery_attempts`만 1 늘립니다. 따라서 자동 복구가 한 번 실패하면 `auto_recovery_allowed`가 거짓이 되어 E는 다시 시도하지 않습니다(§8.1).
+- 그리퍼 끼임(#503, 검토 중)은 `GRIPPER_JAMMED` 아래 사유 `PART_STUCK_IN_GRIPPER`·`PART_STILL_IN_GRIPPER`로 구분될 예정입니다.
+- **조회 주기:** 미결(12/2 계약). 지금 A 인식 프로세스와 TCP 서버가 0.5 s이므로 E도 0.5 s 설정값으로 구현합니다.
 
 ### 4.3 이동 로봇 사본 (읽기 전용, VDA `state`에서)
 
@@ -125,7 +135,7 @@ C 실행 관리자 `get_run`을 넓힌 조회에서 읽습니다. 지금 `GetSor
 | `errors` | `errors[]` `errorType`·`errorLevel` | `FATAL`이면 작업 실패 처리 |
 | `estop` | `safetyState.activeEmergencyStop` | 비상 정지면 새 작업 안 냄 |
 | `last_state_at` | E가 붙임(시뮬·실제 시각 둘 다) | 오래됨 판정 |
-| `carrying` | **E 기록** | 붙인 파레트 id. VDA `loads`에 실을지는 정할 것(§2.8 범위 3번) |
+| `carrying` | `loads[]` `loadId` | 붙은 파레트 id. 로봇 연결부가 Gazebo 붙이기 상태로 넣고 빼므로 「붙었는지」를 VDA에서 직접 압니다(EA-04 회신). 개수는 싣지 않음. E 등록부와 다르면 이상 사건 |
 
 E가 만드는 **이용 가능 상태**(파생값, 배정에 씀):
 
@@ -140,13 +150,16 @@ E가 만드는 **이용 가능 상태**(파생값, 배정에 씀):
 
 ### 4.4 파레트 등록부 (E 주인)
 
+**파레트 하나에 상자 하나**입니다(계획 v2.5). 볼트 A 상자·볼트 B 상자·너트 상자가 각각 자기 파레트에 놓이고, 꽉 찬 상자의 파레트만 옮깁니다.
+
 ```text
-Pallet { pallet_id, kind: BOLT | NUT, location: SlotRef | OnRobot(serial),
-         state, bins: [Bin] }
-Bin    { bin_id, part_class: BOLT_A | BOLT_B | NUT, color, count, count_seq }
+Pallet { pallet_id, part_class: BOLT_A | BOLT_B | NUT,
+         location: SlotRef | OnRobot(serial), state, bin: Bin }
+Bin    { bin_id, part_class, color, count, count_seq, place_table_generation,
+         max_count, near_full_count }
 ```
 
-`bin_id`는 Gazebo 모델 이름(`sort_bin_bolt_a` 등)과 파레트 번호를 묶은 것으로 제안합니다(예: `P1/sort_bin_bolt_a`). 파레트를 바꿔 넣으면 같은 색 상자가 둘이 되므로 색만으로는 구분이 안 됩니다(§2.8.3).
+`bin_id`는 파레트 번호와 Gazebo 상자 모델 이름을 묶은 것으로 제안합니다(예: `P1/sort_bin_bolt_a`). 파레트를 바꿔 넣으면 같은 색 상자가 둘이 되므로 색만으로는 구분이 안 됩니다(§2.8.3). 물류 연동이 꺼져 있으면(표 없음) C는 `bin_id`로 상자 모델 이름, 세대 0을 냅니다.
 
 **파레트 상태:**
 
@@ -160,27 +173,33 @@ Bin    { bin_id, part_class: BOLT_A | BOLT_B | NUT, color, count, count_seq }
 | `AT_DRAIN` | 비우는 곳에 있음 |
 | `EMPTIED` | 비운 뒤 개수 0으로 되돌림 → `EMPTY_READY`로 |
 
-**개수 반영 규칙:**
+**개수 반영 규칙 (`BinCount`, 협업 요청 EA-03 회신으로 확정):**
 
-1. C가 상자 도착 확인마다 `(bin_id 또는 part_class, count, seq)`를 발행합니다(형식은 §2.8 계약 미결 「상자 개수 기록 자료형·토픽 이름」).
-2. E는 `seq`가 마지막보다 클 때만 반영합니다(중복·순서 뒤바뀜 방지).
-3. 개수는 `ACTIVE` 파레트의 상자에만 더합니다. `ACTIVE`가 아닌 상자에 개수가 오면 **이상 사건**으로 기록하고 반영하지 않습니다(옛 세대 표로 놓은 경우 등).
-4. 파레트가 움직이면 개수는 등록부에서 파레트를 따라갑니다. 비운 뒤 0으로 되돌림은 제안(§2.8 값 미결 「비우는 곳과 비운 뒤 개수 기록 처리」).
+1. C 실행 관리자가 상자 도착 확인마다 `BinCount`를 발행합니다. 필드: `bin_id`, `part_class`, `count`(uint32), `seq`(uint64), `place_table_generation`(그 종류의 세대), `stamp_ns`(SIM_TIME, 볼트는 `arrived_stamp_ns`), `sort_job_id`, `run_epoch`. QoS는 reliable·transient local. 토픽 이름(예 `/c_sort_goal_receiver/bin_count`)과 깊이는 12/2 계약.
+2. `count`는 **그 `bin_id`가 표에서 그 종류의 상자로 지정된 뒤의 누적 수**입니다(= 그 종류·그 세대 안의 누적). 파레트를 바꾼 종류만 0부터 다시 셉니다. 파레트 하나 = 상자 하나이므로 E 등록부의 파레트 개수와 같습니다. E는 더하지 않고 **받은 값으로 덮어씁니다**.
+3. E는 `seq`가 마지막보다 클 때만 반영합니다(중복·순서 뒤바뀜 방지).
+4. `ACTIVE` 파레트의 상자이고 `place_table_generation`이 그 종류의 지금 세대와 같을 때만 반영합니다. 아니면 **이상 사건**으로 기록하고 반영하지 않습니다(옛 세대 표로 놓은 경우 등).
+5. 파레트가 움직이면 개수는 등록부에서 파레트를 따라갑니다. 비운 뒤 0으로 되돌림은 제안(§2.8 값 미결 「비우는 곳과 비운 뒤 개수 기록 처리」).
 
-**지금 코드 확인 (main `9077f8a`, 2026-12-01).**
+**개수의 근거:**
 
-- **볼트:** C의 도착 확인은 실행기 `gazebo_sort_executor.py:763~766`(`_wait_for_bin` → `bin_arrival` 사건)이고, 그 뒤 `sort_manager.py:557~565`가 결과 `SUCCEEDED`를 돌려줍니다. 개수 발행은 이 시점에 새로 넣어야 합니다.
-- **상자별 개수를 세거나 발행하는 코드는 아직 없습니다.** 사건은 jsonl 기록(`SortEventLog`)에만 남고, 대시보드 수량은 모의 집계입니다.
-- **너트에는 C 「상자 도착 확인」이 없습니다.** 실행기는 `PICK_PLACE`·볼트 목표만 받고(`gazebo_sort_executor.py:475`), B가 보내는 너트 `PASS_THROUGH` 목표는 `UNSUPPORTED_GOAL_KIND`로 실패합니다. 너트는 벨트 끝 주황 상자로 떨어지고 공급기(`gazebo_part_feeder.py` `BIN_REGIONS`)가 지울 뿐입니다. 따라서 위 규칙 1(C 도착 확인이 근거, 계획 §2.8 범위 3번)으로는 너트 파레트의 꽉 참을 알 수 없습니다. 근거를 무엇으로 할지는 협업 요청 EA-03 「새 질문」(① 공급기 감지 인정 / ② `PASS_THROUGH` 결과로 셈 / ③ 공급 수로 어림)에서 담당자 A가 정합니다. 정해질 때까지 너트 파레트 교체는 사용자 지시로만 합니다.
-- **팀 회의 결정(2026-12-01): 너트 개수 기본값 10개.** E는 너트 상자의 「꽉 참」 기준 기본값으로 10을 씁니다(담당자 D가 기준값을 정하면 그 값을 따름).
+- **볼트:** 실행기의 도착 확인(`gazebo_sort_executor.py` `_wait_for_bin` → `bin_arrival`) 때, 결과 `SUCCEEDED` 직전에 발행합니다.
+- **너트:** 분류 팔이 다루지 않으므로 C 「상자 도착 확인」이 없습니다. **공급기가 주황 상자 안에서 너트를 확인할 때**(지우기 직전 `BIN_REGIONS` 판정) C 실행 관리자가 너트 개수를 1 올려 발행합니다(담당자 A 결정 2026-12-01, 시뮬 한정, 계획 §2.8 범위 3번의 예외). 공급기는 C 실행 관리자 안에서 돌므로 같은 `seq`로 이어서 셉니다.
+- 지금 코드(main `9077f8a`)에는 개수를 세거나 발행하는 코드가 없습니다. 담당자 A가 구현하기 전까지 E는 가짜 개수 발행기(`tools/fake_bin_counts.py`)로 단독 시험합니다.
 
-**채움 정도(파생값):** `D 기준값`으로 `NORMAL` / `NEAR_FULL` / `FULL`. 파레트의 채움 정도는 그 파레트 상자 중 **가장 찬 것**으로 봅니다(볼트 A·B가 한 파레트이므로 한쪽만 차도 파레트 교체가 필요).
+**채움 정도(파생값):** 상자마다 `NORMAL` / `NEAR_FULL` / `FULL`. 파레트에는 상자가 하나뿐이므로 파레트의 채움 정도는 그 상자의 채움 정도와 같습니다.
+
+| 기준 | 값을 주는 곳 | 지금 쓰는 값 |
+|---|---|---|
+| `max_count` (= 「꽉 참」, `count ≥ max_count`이면 `FULL`) | 대시보드(담당자 C)에서 설정, 부품 종류별로 받음(§3.1 `SET_MAX_COUNT`) | 기본 10(팀 회의 2026-12-01) |
+| `near_full_count` (「꽉 참에 가까움」, `count ≥ near_full_count`이면 `NEAR_FULL`) | 담당자 D가 빈 파레트를 가져오는 이동 시간 동안 들어올 개수로 계산(ED-02·ED-03) | 값이 오기 전에는 설정값 `max_count − 3`(E 임시값) |
+| 최대 개수 상한 | 담당자 D(상자 크기 기준, 대시보드 입력 상한) | 없음(검사 안 함) |
 
 ### 4.5 자리 표
 
 | 필드 | 설명 |
 |---|---|
-| `slot_id` | 예: `CELL_BOLT`, `CELL_NUT`, `STAGE_BOLT`, `STAGE_NUT`, `STORE_1..n`, `DRAIN`, `CHARGER_1`, `PARK` |
+| `slot_id` | 예: `CELL_BOLT_A`, `CELL_BOLT_B`, `CELL_NUT`, `STAGE_BOLT_A`, `STAGE_BOLT_B`, `STAGE_NUT`, `STORE_1..n`, `DRAIN`, `CHARGER_1`, `PARK` (파레트 하나에 상자 하나라 셀 자리가 셋) |
 | `kind` | `CELL`(분류 셀 자리) / `STAGE`(예비) / `STORE`(대기) / `DRAIN`(비우는 곳) / `CHARGER` / `PARK` |
 | `vda_node_id` | VDA `order` node로 쓸 이름 |
 | `in_handover_zone` | 교대 구역 안인지 → 들어갈 때 잠금 필요 |
@@ -193,23 +212,27 @@ Bin    { bin_id, part_class: BOLT_A | BOLT_B | NUT, color, count, count_seq }
 
 ```text
 ZoneLock { zone_id, holder: NONE | ARM | AMR(serial), lease_id, granted_at,
-           lease_until, waiting: [ARM | AMR] }
+           lease_until, priority: ARM | AMR, handover_requested, waiting: [ARM | AMR] }
 ```
 
 - 들어가는 쪽이 요청 → E가 허가 → 다 쓰면 반납. 허가에는 `lease_id`를 줍니다.
-- **임대 시간**(`lease_until`)을 둬서, 잠금을 쥔 쪽이 끊기면 영원히 막히지 않게 합니다. 끝난 뒤에도 바로 남에게 주지 않고 **그쪽이 구역 밖임을 확인한 뒤** 넘깁니다(팔: `in_handover_zone = false`, 로봇: 자리·위치). 확인이 안 되면 사용자 복구로 넘깁니다.
-- 조회 형식(서비스 또는 latched 토픽)은 정할 것(§2.8 계약 미결 「교대 구역 잠금 조회」). 분류 팔 쪽 C 실행기와 이동 로봇 연결부가 **같은 조회**를 씀.
+- **분류 팔은 실행 중 잠금을 매 건 요청하지 않고 임대를 갱신하며 쥡니다**(기본이 분류 팔 우선이므로, 협업 요청 EX-01 회신으로 확정). 갱신은 같은 `lease_id`로 다시 `ACQUIRE`합니다.
+- **넘김 요청:** E가 이동 로봇에 구역을 주려면 `ZoneLockState.handover_requested = true`를 냅니다. 분류 팔은 들고 있는 한 건을 마치고 HOME(구역 밖)으로 간 뒤 반납하고, 그동안 새 목표를 받지 않습니다. 다시 잠금을 받으면 새 목표를 받습니다. 이것이 「든 채 넘기지 않음」을 지키는 방법입니다(§2.8.2).
+- **이동 로봇 연결부는 node 단위로** 요청·반납합니다.
+- **임대 시간**(`lease_until`)을 둬서, 잠금을 쥔 쪽이 끊기면 영원히 막히지 않게 합니다. 끝난 뒤에도 바로 남에게 주지 않고 **그쪽이 구역 밖임을 확인한 뒤** 넘깁니다(팔: `in_handover_zone = false`·`holding_part = false`, 로봇: 자리·위치). 확인이 안 되면 사용자 복구로 넘깁니다.
+- 분류 팔 쪽 C 실행기와 이동 로봇 연결부가 **같은 서비스**(§3.1 `ZoneLock`)를 씁니다. 서비스·토픽 이름, 넘김 요청 필드 이름, 임대 시간 값은 12/2 계약에서 정합니다.
 
 ### 4.7 현재 놓을 상자 표 (E 주인)
 
 ```text
-PlaceTable { generation, issued_at, entries: { BOLT_A: Entry, BOLT_B: Entry, NUT: Entry } }
-Entry      { bin_id, pallet_id, slot_id, color }
+PlaceTable { issued_at, entries: { BOLT_A: Entry, BOLT_B: Entry, NUT: Entry } }
+Entry      { part_class, active, bin_id, pallet_id, slot_id, color, generation }
 ```
 
-- `ACTIVE` 파레트가 바뀔 때만 `generation`을 1 올리고 새로 냅니다(§2.8.3).
-- 바뀌지 않아도 주기적으로(제안 1 s) 같은 세대를 다시 냅니다 → 받는 쪽이 「오래됨」을 판정할 수 있게(§2.8 「중앙 에이전트가 없을 때 분류 팔 기본 동작」).
-- 어떤 부품 종류의 활성 상자가 없으면(교체 중) 그 항목을 비워 냅니다. 그 부품을 어떻게 처리할지(멈춤/흘려보냄)는 분류 계획 수정안 계약(§2.8 계약 미결)에서 정합니다.
+- **세대 번호는 부품 종류별**입니다(계획 v2.5 §2.8.3, 협업 요청 EX-01 회신). 한 종류의 `ACTIVE` 파레트가 바뀔 때 **그 종류의 `generation`만** 1 올립니다. 파레트 하나에 상자 하나라 표 전체 세대 하나면 한 종류를 바꿀 때마다 다른 종류의 진행 중 목표도 버려지기 때문입니다.
+- 분류 팔 쪽은 `SortPart` 목표에 그 종류의 세대(`place_table_generation`)를 붙이고, C 실행기는 목표를 받을 때와 놓기 직전에 같은 종류의 세대와 비교해 다르면 놓지 않습니다(담당자 A 구현).
+- 바뀌지 않아도 주기적으로(제안 1 s) 같은 표를 다시 냅니다 → 받는 쪽이 「오래됨」을 판정할 수 있게(§2.8 「중앙 에이전트가 없을 때 분류 팔 기본 동작」). 1 s·3 s 값은 12/2 계약(받는 쪽 기준이 재발행 주기의 몇 배인지만 맞추면 됨).
+- 어떤 부품 종류의 활성 상자가 없으면(교체 중) 그 항목을 `active = false`로 냅니다. 분류 팔은 그 종류의 새 목표를 받지 않습니다(`~/set_sort_plan`의 `HOLD`와 같은 동작, §5.3).
 
 ## 5. 작업 모델
 
@@ -263,29 +286,37 @@ stateDiagram-v2
 
 ### 5.3 계획: 파레트 교체 (§2.8.2를 작업으로 풀기)
 
-볼트 파레트를 예로 듭니다(너트도 같음). 자리 이름은 §4.5 예시이며, 실제 셀 주변에 `STAGE` 자리를 둘 수 있는지는 담당자 D의 배치에 달려 있습니다.
+볼트 A 상자의 파레트를 예로 듭니다(볼트 B·너트도 같음). **바꾸는 것은 꽉 찬 상자의 파레트 하나뿐이고, 그동안 다른 부품 종류는 분류를 계속합니다**(계획 v2.5 §2.8.2). 자리 이름은 §4.5 예시이며, 실제 셀 주변에 `STAGE` 자리를 둘 수 있는지는 담당자 D의 배치에 달려 있습니다.
 
 | 순서 | 계기 | 작업 | 파레트 상태 변화 |
 |---|---|---|---|
-| 1 | 파레트가 `NEAR_FULL` | `MOVE_PALLET(STORE_k → STAGE_BOLT)` (빈 파레트 미리 가져다 둠) | 빈 파레트 `EMPTY_READY → STAGED` |
-| 2 | 파레트가 `FULL` | (작업 아님) 놓을 상자 표에서 내리고 세대 +1, 잠금 우선순위를 이동 로봇으로 | 찬 파레트 `ACTIVE → FULL_WAITING` |
-| 3 | 2 직후 | C에 분류 계획 수정안 전달(형식 정할 것) | — |
-| 4 | 교대 구역 잠금 허가 | `MOVE_PALLET(CELL_BOLT → DRAIN)` | `FULL_WAITING → IN_TRANSIT → AT_DRAIN` |
-| 5 | 4 성공 | `MOVE_PALLET(STAGE_BOLT → CELL_BOLT)` | 빈 파레트 `STAGED → ACTIVE`, 놓을 상자 표 세대 +1 |
-| 6 | 5 성공 | 비우기(시뮬은 개수 0으로) → `MOVE_PALLET(DRAIN → STORE_k)` | `AT_DRAIN → EMPTIED → EMPTY_READY` |
+| 1 | 볼트 A 파레트가 `NEAR_FULL` | `MOVE_PALLET(STORE_k → STAGE_BOLT_A)` (빈 파레트 미리 가져다 둠) | 빈 파레트 `EMPTY_READY → STAGED` |
+| 2 | 볼트 A 파레트가 `FULL` | (작업 아님) 표의 `BOLT_A` 항목을 `active = false`로, `BOLT_A` 세대 +1. 잠금 우선 쪽을 이동 로봇으로, 넘김 요청 | 찬 파레트 `ACTIVE → FULL_WAITING` |
+| 3 | 2 직후 | `~/set_sort_plan`: `BOLT_A = HOLD`, 볼트 B·너트는 `PLACE` 그대로 | — |
+| 4 | 교대 구역 잠금 허가 | `MOVE_PALLET(CELL_BOLT_A → DRAIN)` | `FULL_WAITING → IN_TRANSIT → AT_DRAIN` |
+| 5 | 4 성공 | `MOVE_PALLET(STAGE_BOLT_A → CELL_BOLT_A)` | 빈 파레트 `STAGED → ACTIVE` |
+| 6 | 5 성공 | 표의 `BOLT_A` 항목에 새 상자, `BOLT_A` 세대 +1. `~/set_sort_plan`: `BOLT_A = PLACE`. 잠금을 분류 팔 쪽으로 | — |
+| 7 | 6 뒤 | 비우기(시뮬은 개수 0으로) → `MOVE_PALLET(DRAIN → STORE_k)` | `AT_DRAIN → EMPTIED → EMPTY_READY` |
 
-- 계획 문서 §2.8.2 3단계의 「미리 옮겨 둔 빈 파레트로 바로 전환」을 고르면 순서 4·5 사이 분류가 멈추는 시간이 짧아집니다. 이 초안은 그 방식을 기본으로 둡니다.
-- 1을 `NEAR_FULL`에서 하는 이유: 꽉 찬 뒤 빈 파레트를 가지러 가면 그동안 분류가 멈춥니다.
-- `STAGE` 자리가 없으면 4와 5 사이에 로봇이 빈 파레트를 가지러 갔다 와야 하므로, 그만큼 분류가 멈춥니다(배치 결정을 D와 맞출 것).
+- **`~/set_sort_plan` (협업 요청 EA-02 회신으로 확정):** 요청은 부품 종류별 `PLACE`/`HOLD`, 그 종류의 표 세대, `initiator`. 진행 중인 한 건을 마친 뒤 적용되고, `HOLD`인 종류의 새 목표는 거부됩니다. 서비스 이름·거부 사유 이름은 12/2 계약.
+- **볼트는 흘려보내지 않습니다.** 벨트 끝은 너트 경사판으로 이어져 흘려보낸 볼트가 너트 상자로 들어가 개수가 틀어집니다. 그래서 교체 중인 볼트 종류는 `HOLD`(그 종류는 집지 않음)뿐입니다.
+- **너트 파레트 교체:** 너트는 집지 않고 벨트 끝에서 자연히 떨어지므로, 벨트를 멈추지 않으면 `HOLD`를 지킬 수 없습니다. 벨트를 멈출지는 미결(12/2 계약)이며, 정해지기 전까지 **너트 파레트 교체는 E가 화면에 「너트 교체 중, 너트 공급을 멈춰 주세요」를 알리고 사용자 확인 뒤** 진행합니다.
+- 계획 문서 §2.8.2 3단계의 「미리 옮겨 둔 빈 파레트로 바로 전환」은 표에서 그 종류의 세대가 바뀌는 것(순서 6)으로 처리되므로 따로 수정안이 필요 없습니다(EA-02 회신).
+- 1을 `NEAR_FULL`에서 하는 이유: 꽉 찬 뒤 빈 파레트를 가지러 가면 그동안 그 종류의 분류가 멈춥니다.
+- `STAGE` 자리가 없으면 4와 5 사이에 로봇이 빈 파레트를 가지러 갔다 와야 하므로, 그만큼 그 종류의 분류가 멈춥니다(배치 결정을 D와 맞출 것).
+- 두 종류가 거의 동시에 차면 먼저 `FULL`이 된 것부터 한 번에 하나씩 바꿉니다(이동 로봇 1대).
 
-### 5.4 VDA 매핑과 판정 (제안, 담당자 A·C와 맞출 것)
+### 5.4 VDA 매핑과 판정 (담당자 A 동의, 협업 요청 EA-04·EX-02 회신)
 
 - `orderId` = `task_id`, 재시도는 같은 `orderId`가 아닌 **새 `orderId`**(`task_id#attempt`)로 보냅니다. 갱신(`orderUpdateId`)은 이번 범위에서 쓰지 않습니다.
-- `actionType` 후보: 붙이기·들기 `pick`, 내리기·떼기 `drop`, 충전 `startCharging`/`stopCharging`. `pick`·`drop`은 VDA 2.x의 미리 정한 동작 이름이며 3.0에서 매개변수를 확인하지 못했습니다(§2.8.1 「확인 못 함」). 최종 이름은 §2.8 계약 미결 「VDA 5050 `actionType` 이름」.
+- `MOVE_PALLET` = 출발 node(`pick`) → edge → 도착 node(`drop`). `pick` = 붙이기 + 들기 판 올림, `drop` = 들기 판 내림 + 떼기, 충전은 `startCharging`/`stopCharging`. 로봇 연결부는 이름 → 동작 대응을 설정 파일로 두므로, 3.0.0에서 이름이 다르게 확인되어도(담당자 C의 VDA 범위 확인, 12/2) 설정만 바꿉니다.
 - 모든 action `blockingType = HARD`(움직이면서 붙이지 않음).
+- **붙었는지:** 로봇 연결부가 Gazebo `DetachableJoint` 상태로 `state.loads`(`loadId` = `pallet_id`)를 넣고 뺍니다. `pick` 도중 실패해도 붙었는지 알 수 있으므로 §8.2의 「들지 않음이 확인됨」을 이것으로 판정합니다.
+- **끊김:** 로봇 연결부가 MQTT last will로 `connection = CONNECTIONBROKEN`을 둡니다. E는 이것으로 `OFFLINE`을 압니다.
 - 성공: `lastNodeId == 마지막 node` 이고 이 order의 모든 `actionStatus == FINISHED`.
 - 실패: 이 order의 action 하나라도 `FAILED`, 또는 `errorLevel == FATAL`, 또는 `RUNNING` 중 로봇 `OFFLINE`이 기준 시간 넘게 지속.
 - 수락 시간 초과: `DISPATCHED` 뒤 기준 시간 안에 `state.orderId`가 바뀌지 않으면 실패(값은 정할 것).
+- `state` 주기는 12/6까지 정합니다(E 안 1 s). 그 전에는 사건마다 오는 `state`로 판정하고 주기는 설정값으로 둡니다.
 
 ## 6. 판단 규칙 (규칙 기반 배정 초안)
 
@@ -322,8 +353,8 @@ tick마다 아래를 위에서부터 차례로 봅니다. 한 tick에 로봇 1�
 ## 7. 교대 구역 잠금 규칙
 
 1. 기본은 분류 팔 우선. 어떤 파레트라도 `NEAR_FULL` 이상이면 이동 로봇 우선(§2.8.2).
-2. 우선 쪽이 바뀌어도 **쥔 쪽에게서 빼앗지 않습니다.** 분류 팔은 들고 있는 한 건을 마치고 구역을 나간 뒤 반납합니다(§2.8.2 지켜야 할 조건). E는 기다리는 줄에서 우선 쪽에 다음 허가를 줍니다.
-3. 이동 로봇 우선일 때 분류 팔이 계속 요청하면, 이동 로봇 작업이 `ASSIGNED` 상태인 동안에는 분류 팔에 새 허가를 주지 않습니다(굶음 방지).
+2. 우선 쪽이 바뀌어도 **쥔 쪽에게서 빼앗지 않습니다.** 이동 로봇에 구역이 필요하면 E는 넘김 요청(`handover_requested`)을 내고, 분류 팔이 들고 있는 한 건을 마치고 HOME으로 간 뒤 반납하기를 기다립니다(§4.6). 반납되면 기다리는 줄에서 우선 쪽에 다음 허가를 줍니다.
+3. 넘김 요청을 낸 동안에는 분류 팔의 갱신(같은 `lease_id`로 `ACQUIRE`)은 받아 주되 새 임대는 주지 않습니다. 이동 로봇 작업이 끝나 반납하면 넘김 요청을 내리고 분류 팔에 다시 허가합니다(굶음 방지).
 4. 잠금을 쥔 쪽의 사본이 오래되면 허가를 그대로 두고 사용자 복구로 넘깁니다(누가 구역 안에 있는지 모르므로 자동으로 넘기지 않음).
 
 ## 8. 복구 모델
@@ -333,28 +364,30 @@ tick마다 아래를 위에서부터 차례로 봅니다. 한 tick에 로봇 1�
 | 조건 | E 동작 |
 |---|---|
 | `auto_recovery = false` | 기록하고 화면에 「사용자 승인 대기」. 아무것도 보내지 않음 |
-| 켜짐, `auto_recovery_allowed = true`, 이 `lock_id`에서 E가 아직 시도 안 함, 전체 상한 미만 | 교대 구역 잠금을 먼저 잡은 뒤(§2.8 계약 미결 「동시 복구」) C 복구 서비스를 「시작한 쪽 = 에이전트」로 1회 호출 |
+| 켜짐, `auto_recovery_allowed = true`, 이 `lock_id`에서 E가 아직 시도 안 함, 전체 상한 미만 | 교대 구역 잠금을 먼저 잡은 뒤(§2.8 계약 미결 「동시 복구」) `~/recover_run`(`lock_id`, `initiator = AGENT`, `auto_recovery_switch = true`)을 1회 호출 |
 | 자동 복구 실패 | 스위치와 상관없이 사용자 승인으로 넘김 |
 | 그 밖의 원인 | 사용자 전용 |
 
 자동 허용 여부는 **C가 판정한 `auto_recovery_allowed`를 따릅니다.** E가 원인 표를 따로 들고 있으면 두 곳의 판정이 어긋날 수 있기 때문입니다.
 
-### 8.2 이동 로봇 작업 실패 (제안, 계획 문서에 아직 없음 → 담당자 A 결정 필요)
+**`~/recover_run` (협업 요청 EA-02 회신으로 확정, 이름은 12/2 계약):** 요청 `int64 lock_id`, `string initiator`(`USER`/`AGENT`), `bool auto_recovery_switch` → 응답 `accepted`·`reason`. `lock_id`가 지금 잠금과 다르면 거부(`LOCK_CHANGED`, 이름 미정), `AGENT`인데 `auto_recovery_allowed`가 거짓이면 거부(`AUTO_RECOVERY_NOT_ALLOWED`, 이름 미정). E는 `LOCK_CHANGED`를 받으면 새 잠금으로 보고 다시 조회부터 합니다. 기존 `~/recover`(Trigger)는 TCP 서버용으로 남고 `initiator = USER`로 같은 경로를 탑니다. 복구 기록(원인·시작한 쪽·시도 번호·스위치·결과·시각)은 C가 남기고, E도 같은 필드로 자기 기록에 남깁니다(§10).
 
-| 실패 | 자동 후보 | 이유·조건 |
+### 8.2 이동 로봇 작업 실패 (확정, 계획 v2.5 §2.1 「복구 승인 규칙」)
+
+E 제안 표가 계획 문서 §2.1에 그대로 들어갔습니다(협업 요청 EA-05 회신).
+
+| 실패 | 자동 허용? | 판정에 쓰는 값 |
 |---|---|---|
-| 붙이기 전 주행·도킹 실패 | 재시도 1회 | 파레트를 안 들었고 위치를 앎(`localized`). 두 번째 실패면 사용자 |
-| 붙이기(`pick`) 실패 | 재시도 1회 | 들지 않은 상태가 확인될 때만 |
-| 붙인 뒤 주행 실패 | 사용자 전용 | 파레트를 든 채라 어디에 내릴지 사람 판단 |
-| 내리기(`drop`) 실패 | 사용자 전용 | 파레트 위치를 모름 |
-| 로봇 `OFFLINE`/`FATAL`/비상 정지 | 사용자 전용 | 상태를 모름. 비상 정지는 사람이 건 것 |
-| 위치 잃음(`localized = false`) | 사용자 전용 | 다시 위치 잡기는 사람이 |
+| 붙이기 전 주행·도킹 실패 | 자동 재시도 1회. 두 번째 실패면 사용자 | `loads` 비어 있음, `localized = true` |
+| 붙이기(`pick`) 실패, 들지 않음이 확인됨 | 자동 재시도 1회 | `loads` 비어 있음(§5.4) |
+| 붙인 뒤 주행 실패, 내리기(`drop`) 실패 | 사용자 전용 | `loads`에 파레트 있음 |
+| 로봇 `OFFLINE`·`FATAL`·비상 정지·위치 잃음 | 사용자 전용 | `connection`, `errors`, `safetyState.activeEmergencyStop`, `localized = false` |
 
-모든 자동 시도는 §8.1과 같은 「자동 복구 스위치」와 「실행 전체 상한」을 함께 씁니다.
+모든 자동 시도는 §8.1과 같은 「자동 복구 스위치」와 「실행 전체 상한」(분류 팔·이동 로봇 함께)을 씁니다. 실행 전체 상한 값과 자동 복구 뒤 재시작을 사용자 「시작」으로 할지는 계획 §2.8 「값 미결」에 남아 있으므로, 상한은 설정값(기본 3)으로 둡니다. 잠금당 1회 규칙만으로도 무한 재시도는 없습니다.
 
 ## 9. 끊김·재시작
 
-- **E가 꺼졌다 켜지면:** 등록부·자리 표·작업 목록·잠금·놓을 상자 표 세대를 바뀔 때마다 파일로 저장(제안: `data/central_agent/state.json`, 원자적 쓰기)하고, 켜질 때 읽은 뒤 VDA `state`·C 조회와 맞춰 봅니다. 맞지 않으면(예: 저장은 `RUNNING`인데 로봇은 order 없음) 그 작업을 `BLOCKED`로 두고 사용자에게 묻습니다. 세대 번호는 재시작해도 줄이지 않습니다.
+- **E가 꺼졌다 켜지면:** 등록부·자리 표·작업 목록·잠금·놓을 상자 표 세대를 바뀔 때마다 파일로 저장(제안: `data/central_agent/state.json`, 원자적 쓰기)하고, 켜질 때 읽은 뒤 VDA `state`·C 조회와 맞춰 봅니다. 맞지 않으면(예: 저장은 `RUNNING`인데 로봇은 order 없음) 그 작업을 `BLOCKED`로 두고 사용자에게 묻습니다. 종류별 세대 번호는 재시작해도 줄이지 않습니다.
 - **E가 끊기면 다른 쪽은:** 놓을 상자 표·잠금 상태가 「오래됨」이 되어 분류 팔은 새 목표를 받지 않고 기다립니다(§2.8 확정 원칙). 기준 시간은 정할 것 — 제안: 발행 주기 1 s의 3배인 3 s.
 
 ## 10. 기록 (평가 §10.6용)
@@ -371,25 +404,28 @@ tick마다 아래를 위에서부터 차례로 봅니다. 한 tick에 로봇 1�
 
 ## 11. 다른 담당에게 필요한 것 (12/2까지 계약)
 
-| 받을 곳 | 필요한 것 | 계획 문서 줄 |
-|---|---|---|
-| 담당자 A(로봇 실행) | `get_run`에 §4.2 「추가 요청」 필드(원인 코드로 비상 정지와 쥔 채 HOME 구분), 복구 서비스의 「시작한 쪽」, 상자 개수 토픽 `(bin_id, count, seq)`(지금 발행 코드 없음), **너트 개수의 근거 결정**, §8.2 이동 로봇 실패 자동 복구 범위 결정 | 계약 미결 「분류 팔 상태 조회·명령 서비스 형식」, 「상자 개수 기록」 |
-| 담당자 A·C | `actionType` 이름, `order` 모양(§5.4), `state` 주기, 성공·실패 판정 | 계약 미결 「VDA 5050 `actionType` 이름」 |
-| 담당자 C(통신·화면) | 물류 연동 시작·일시정지·정지, 자동 복구 스위치, 사용자 재시도·취소 명령 형식. E가 내는 상태(§4.1, 작업 목록, 파레트 등록부) 중 화면이 읽을 것 | 계약 미결 「물류 연동 시작·정지 명령과 상태」 |
-| 담당자 D(지도·좌표) | 자리 목록(§4.5)과 VDA node 이름, `STAGE` 자리를 둘 수 있는지, 상자 교체 기준값, 지점 그래프(거리 어림) | 값 미결 「상자 교체 기준」, §8 D 칸 |
-| 담당자 A·B·D | 놓을 상자 표 형식(§4.7) 동의 | 계약 미결 「현재 놓을 상자 표」 |
-| 담당자 A(분류 팔)·A(로봇 연결부) | 교대 구역 잠금 요청·허가·반납 조회 형식(§4.6) | 계약 미결 「교대 구역 잠금 조회」 |
+| 받을 곳 | 필요한 것 | 상태(2026-12-01) | 계획 문서 줄 |
+|---|---|---|---|
+| 담당자 A(로봇 실행) | `get_run` 확장 필드(§4.2), `~/recover_run`, `~/set_sort_plan`, `BinCount`, 너트 개수의 근거, 이동 로봇 실패 자동 복구 범위, 메시지 패키지 위치 | **회신 받음**: 형식·뜻은 확정. 미결은 조회 주기, 서비스·토픽 이름, 거부 사유 이름, 너트 `HOLD` 때 벨트를 멈출지, `BinCount` 깊이(12/2 계약), 자동 복구 실행 전체 상한(값 미결) | 계약 미결 「분류 팔 상태 조회·명령 서비스 형식」, 「상자 개수 기록」 |
+| 담당자 A·C | `actionType` 이름, `order` 모양(§5.4), `state` 주기, 성공·실패 판정 | **A 동의**. `pick`·`drop` 3.0.0 이름 확인은 담당자 C(12/2), `state` 주기는 12/6 | 계약 미결 「VDA 5050 `actionType` 이름」 |
+| 담당자 C(통신·화면) | 물류 연동 시작·일시정지·정지, 자동 복구 스위치, 사용자 재시도·취소 명령 형식. **상자별 최대 개수를 E에 전하는 경로**(§3.1 `SET_MAX_COUNT` 제안). E가 내는 상태 중 화면이 읽을 것 | 회신 대기 | 계약 미결 「물류 연동 시작·정지 명령과 상태」, 값 미결 「상자 교체 기준」 |
+| 담당자 D(지도·좌표) | 자리 목록(§4.5)과 VDA node 이름, `STAGE` 자리를 둘 수 있는지(셀 자리가 셋이 됨), 「꽉 참에 가까움」 계산값과 최대 개수 상한, 지점 그래프(거리 어림), 파레트 크기·볼트 상자 새 자리 | 회신 대기 | 값 미결 「상자 교체 기준」·「상자를 파레트에 올리는 방식」, §8 D 칸 |
+| 담당자 A·B·D | 놓을 상자 표 형식(§4.7) | **A: 종류별 세대로 수정 제안 → 반영함**. B·D 회신 대기(B는 관측에, D는 `SortPart` 목표에 그 종류의 세대를 붙임) | 계약 미결 「현재 놓을 상자 표」 |
+| 담당자 A(분류 팔)·A(로봇 연결부) | 교대 구역 잠금 요청·허가·반납(§4.6) | **A 회신 받음**: 분류 팔은 임대 갱신으로 쥐고 넘김 요청 때 반납, 로봇은 node 단위. 이름·임대 시간 값은 12/2 계약 | 계약 미결 「교대 구역 잠금 조회」 |
 
 ## 12. 이 초안에서 정할 것
 
 | 항목 | 초안의 제안 | 결정할 사람 |
 |---|---|---|
 | 판단 tick 주기 | 1 s(시뮬 시계) | E |
-| 놓을 상자 표·잠금 「오래됨」 기준 | 3 s | E, 담당자 A 동의 |
+| 놓을 상자 표 재발행·「오래됨」 기준 | 1 s·3 s | 12/2 계약(담당자 A는 근거 값이 있으면 따름) |
+| `get_run` 조회 주기 | 0.5 s | 12/2 계약 |
+| 잠금 임대 시간 | 정할 것(분류 팔 한 건 시간을 잰 뒤) | 12/2 계약 |
 | 작업 수락 시간 초과, 로봇 끊김 허용 시간 | 정할 것(한 번 운반 시간을 잰 뒤) | E |
-| `STAGE` 자리 유무 | 있다고 가정 | 담당자 D |
-| 이동 로봇 실패 자동 복구 범위(§8.2) | 표대로 | 담당자 A 결정 |
-| 자동 복구 실행 전체 상한 | 정할 것(예: 3회) | 담당자 A 결정 |
-| 파레트 채움 정도를 가장 찬 상자로 볼지 | 그렇게 봄 | E |
+| `STAGE` 자리 유무 | 있다고 가정(종류마다 하나) | 담당자 D |
+| 「꽉 참에 가까움」 값이 오기 전 임시값 | `max_count − 3` | E(담당자 D 값이 오면 바꿈) |
+| 최대 개수 전달 경로 | `AgentCommand` `SET_MAX_COUNT`, 부품 종류별 | E·담당자 C(EC-04) |
+| 너트 파레트 교체 중 처리 | 벨트 정지가 정해지기 전에는 사용자 확인 뒤 진행 | 12/2 계약(담당자 A) |
+| 자동 복구 실행 전체 상한 | 설정값, 기본 3 | 계획 값 미결(담당자 A) |
 | 상태 저장 파일 위치 | `data/central_agent/state.json` | E |
-| 패키지 이름·위치 | `robot_ws/src/central_agent` | E |
+| 패키지 이름·위치 | 노드 `robot_ws/src/central_agent`, 메시지 `eyetoarm_interfaces`(확정) | E |
