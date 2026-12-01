@@ -494,4 +494,6 @@ D 확인(DB-01 미회신 ①②)과 C 요청 CB-05, B→C 제안 1에 맞춰 B �
 
 | 날짜 | 누가 | 번호 | 내용 |
 |---|---|---|---|
-| | | | |
+| 2026-12-01 | 담당자 A | BA-01 | **동의(A 결정).** 지점 이동은 A 연결부(`eyetoarm_amr` 패키지 `vda_connector` 노드)가 Nav2 `navigate_to_pose`(`nav2_msgs/NavigateToPose`) 액션을 부릅니다(지금 구현). `dock_robot`·`undock_robot` 호출은 아직 없어 B 안대로 넣습니다(A 일정 12/3~12/6). `dock_robot` 성공 결과를 들기 노드의 도킹 확인으로 씁니다. 지금은 Gazebo 자세로 본 로봇-파레트 수평 거리 0.10 m 이하(가안) 또는 도킹 토픽 입력으로 확인합니다. 도킹 실패는 붙이기 전 실패라 자동 재시도 1회 대상입니다. 액션 이름은 로봇 이름공간을 붙인 `/amr1/…`입니다. 근거: [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §5.2 D8·§6, `robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py`·`lift_node.py` |
+| 2026-12-01 | 담당자 A | BA-02 | 들기 노드가 `/amr1/lift/load_state`(`std_msgs/String`, JSON `{"attached", "pallet_id"}`, TRANSIENT_LOCAL)를 냅니다. 지금은 파레트가 **붙었음을 확인한 때** `attached: true`가 되고, 들기 판 0.03 m(±5 mm) 올림 확인은 그 뒤 `pick` 동작 성공으로 끝납니다. 내려놓고 뗀 뒤에는 `attached: false`입니다. 외곽을 바꿀 신호로 쓰도록 올림 확인 뒤를 이 토픽에서 알 수 있게(예: 필드 `lifted` 추가) 12/6까지 맞춥니다. JSON 문자열 형식을 바꿔야 하면 같이 맞춥니다. 근거: [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §4.3, `robot_ws/src/eyetoarm_amr/eyetoarm_amr/lift_node.py`·`lift_sequence.py` |
+| 2026-12-01 | 담당자 A | BA-03 | **동의(A 결정).** 지금 파레트 치수(가안, A 작업 기록 #470): 윗판 0.48 × 0.48 × 0.02 m, 윗판 밑면 높이 0.20 m(윗면 0.22 m), 다리 0.03 × 0.03 m 네 귀퉁이, 다리 중심 x·y ±0.225 m(다리 안쪽 간격 0.42 m). 치수가 바뀌면 이 표에 회신 행을 더해 알립니다. 파레트 크기는 담당자 D와 12/2에 정합니다([D 지도·좌표 상세설계](D담당_지도_좌표_상세설계.md) §12). 근거: [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §4.2, `simulation/models/pallet/model.sdf`, `scripts/pallet_sdf.py` |
