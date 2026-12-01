@@ -183,14 +183,16 @@ def test_moving_watch_recommands_without_waiting(monkeypatch):
     assert ex.grip_outcome["trigger"] == "stall"
 
 
-def test_moving_close_starts_toward_full_close(monkeypatch):
-    """The moving path starts the close toward 0.8 for both bolts (f18cd7d's fixed 0.75 replaced)."""
+def test_moving_close_starts_toward_the_bolt_cap(monkeypatch):
+    """#503 가: the moving path starts the close toward the bolt's cap (M3 0.756, M6 0.663), not 0.8; this
+    test pinned 0.8 for both bolts before (#380)."""
     ex, world = base.make(NEW, moving=True, monkeypatch=monkeypatch)
     sent = []
     ex._start_grip = lambda position=None: sent.append(position)
     for part in ("BOLT_A", "BOLT_B"):
         ex._start_watched_close(part)
-    assert sent == [CC.CLOSE_TARGET, CC.CLOSE_TARGET]
+    assert sent == [pytest.approx(CC.cap_for(3.)), pytest.approx(CC.cap_for(6.))]
+    assert sent == [pytest.approx(.756), pytest.approx(.663)]
     assert ex._grip_watch is not None
 
 

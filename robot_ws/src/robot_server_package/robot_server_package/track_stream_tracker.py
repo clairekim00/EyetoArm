@@ -15,6 +15,7 @@ import numpy as np
 
 STALE_NS = 500_000_000          # capture age above this is TRACK_STALE
 JUMP_M = .025                   # new position vs previous prediction above this is TRACK_JUMP
+JUMP_RESET_NS = 500_000_000     # #503 P3: frames further apart than this restart the jump reference
 OBSERVATION_M = .025            # goal observation vs track at capture time
 STILL_M = .003                  # stationary check threshold in track mode (measured position only)
 GRIPPER_STATE = "GRIPPER"
@@ -85,8 +86,13 @@ class TrackStreamTracker:
     the executing goal. Both go through one lock.
     """
 
-    def __init__(self, part_track_id, part_class, clock_ns, *, failure=TrackFailure, stale_ns=STALE_NS):
+    def __init__(self, part_track_id, part_class, clock_ns, *, failure=TrackFailure, stale_ns=STALE_NS,
+                 judge_from_ns=None):
+        """judge_from_ns (#503 P3): the goal's capture time. Frames captured before it give position only;
+        a different class or a jump in them is not a failure (the executor feeds the last message it cached
+        between goals, up to seconds old, #482 F3/F4/F8)."""
         self.failure = failure
+        self.judge_from_ns = None if judge_from_ns is None else int(judge_from_ns)
         if not part_track_id:
             raise failure("TRACK_ID_MISSING")
         self.part_track_id = str(part_track_id)
@@ -163,8 +169,11 @@ class TrackStreamTracker:
                     self._problem = "TRACK_LOST"
                 return
 
+            # #503 P3: frames before the goal capture are used for position only.
+            judged = self.judge_from_ns is None or int(message.capture_stamp_ns) >= self.judge_from_ns
+
             # An empty part_class means A does not know the kind; only a different known kind fails.
-            if str(track.part_class) and str(track.part_class) != self.part_class:
+            if judged and str(track.part_class) and str(track.part_class) != self.part_class:
                 self._problem = "TRACK_CLASS_MISMATCH"
                 return
 
@@ -173,7 +182,9 @@ class TrackStreamTracker:
                 self._problem = "TRACK_INVALID"
                 return
 
-            if self._sample is not None and np.linalg.norm(sample.position[:2] - self._sample.predict(sample.stamp_ns)[:2]) > JUMP_M:
+            # #503 P3: the jump check needs a recent reference; after a gap above JUMP_RESET_NS it restarts here.
+            if (judged and self._sample is not None and sample.stamp_ns - self._sample.stamp_ns <= JUMP_RESET_NS
+                    and np.linalg.norm(sample.position[:2] - self._sample.predict(sample.stamp_ns)[:2]) > JUMP_M):
                 self._problem = "TRACK_JUMP"
                 return
 

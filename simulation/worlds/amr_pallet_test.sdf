@@ -1,0 +1,73 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+<!--
+    파레트·충전소 시험 월드(4~5주차 로봇 실행 기능, #506). 물리 1 ms·실시간 상한 1.0은 sort_cell.sdf·amr_empty.sdf와 같다.
+    이동 로봇은 scripts/amr_spawn.launch.py가 원점(0, 0, yaw 0)에 생성한다:
+      ros2 launch scripts/amr_spawn.launch.py world:=simulation/worlds/amr_pallet_test.sdf world_name:=amr_pallet_test \
+          pallets:=pallet_bolt_a,pallet_bolt_b,pallet_nut
+    배치(시험용, 실제 자리는 미정 — 지도·좌표 기능과 정함):
+      pallet_bolt_a (1.0, 0): 로봇이 +x로 1.0 m 가면 바로 밑에 들어감(다리 안쪽 0.42 m > 몸체 0.40 x 0.30 m)
+      pallet_bolt_b (1.0, 0.8), pallet_nut (1.0, −0.8): 옆 파레트(들고 지나갈 때 닿지 않는지 볼 것)
+      charging_station (−1.0, 0): 로봇이 −x로 1.0 m 물러나면 패드 가운데. 기둥은 −x 쪽
+    파레트·충전소 모델은 scripts/pallet_sdf.py·simulation/models/charging_station. 렌더 부담을 줄이려고 카메라는 없다.
+  -->
+  <world name="amr_pallet_test">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.85 0.88 0.92 1</background>
+      <grid>false</grid>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 3 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.4 0.3 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>10 10</size></plane></geometry></collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>10 10</size></plane></geometry>
+          <material><ambient>0.45 0.46 0.48 1</ambient><diffuse>0.62 0.63 0.65 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <include>
+      <uri>model://pallet_bolt_a</uri>
+      <name>pallet_bolt_a</name>
+      <pose>1.0 0 0 0 0 0</pose>
+    </include>
+    <include>
+      <uri>model://pallet_bolt_b</uri>
+      <name>pallet_bolt_b</name>
+      <pose>1.0 0.8 0 0 0 0</pose>
+    </include>
+    <include>
+      <uri>model://pallet_nut</uri>
+      <name>pallet_nut</name>
+      <pose>1.0 -0.8 0 0 0 0</pose>
+    </include>
+    <include>
+      <uri>model://charging_station</uri>
+      <name>charging_station</name>
+      <pose>-1.0 0 0 0 0 0</pose>
+    </include>
+  </world>
+</sdf>

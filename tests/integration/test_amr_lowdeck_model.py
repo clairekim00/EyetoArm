@@ -79,6 +79,18 @@ class AmrLowdeckModel(unittest.TestCase):
         lift = self.plugin("gz-sim-joint-position-controller-system")
         self.assertEqual(lift.findtext("joint_name"), "lift_joint")
 
+    def test_lift_gain_holds_loaded_pallet_within_3mm(self):
+        """들기 이득 p만으로 들기 판 + 짐 실은 파레트 무게를 3 mm 오차 안에서 받친다(#509 이득 설계, 올림 확인 ±5 mm 안쪽 여유)."""
+        lift = self.plugin("gz-sim-joint-position-controller-system")
+        p_gain = float(lift.findtext("p_gain"))
+        cmd_max = float(lift.findtext("cmd_max"))
+        plate = float(self.model.find("link[@name='lift_link']").findtext("inertial/mass"))
+        pallet_sdf = ET.parse(ROOT / "simulation/models/pallet_bolt_a/model.sdf").getroot()
+        pallet = float(pallet_sdf.find("model/link").findtext("inertial/mass"))
+        weight = (plate + pallet) * 9.81
+        self.assertGreaterEqual(p_gain * 0.003, weight)
+        self.assertGreater(cmd_max, weight)
+
     def test_wheel_geometry_matches_drive_plugin(self):
         """바퀴 반지름·간격이 구동 플러그인 값과 같다."""
         drive = self.plugin("gz-sim-diff-drive-system")

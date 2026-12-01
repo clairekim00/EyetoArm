@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!-- scripts/pallet_sdf.py가 만든 파일. 직접 고치지 말고 스크립트 상수를 바꾼 뒤 다시 만든다.
+  파레트 치수는 가안(지도·좌표 기능 담당자 D와 함께 정함, A 결정 2026-12-01; 출처 A 작업 기록 #470 3.2절):
+  윗판 0.48 x 0.48 x 0.02 m, 밑면 0.2 m, 다리 0.03 x 0.03 m 네 귀퉁이,
+  다리 안쪽 0.42 x 0.42 m. 원점 = 다리 바닥면 가운데. 링크 이름 link(DetachableJoint child_link).
+  질량 2.664 kg은 가안: 나무 밀도 500 kg/m³로 셈.
+  관성은 상자 조각들의 평행축 정리 합(스크립트가 셈). 충돌 모양은 상자(box)만, 메시 없음.
+-->
+<sdf version="1.9">
+  <model name="pallet">
+    <link name="link">
+      <inertial>
+        <pose>0 0 0.195135 0 0 0</pose>
+        <mass>2.664000</mass>
+        <inertia><ixx>0.067533</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.067533</iyy><iyz>0</iyz><izz>0.124978</izz></inertia>
+      </inertial>
+      <collision name="top"><pose>0 0 0.21 0 0 0</pose><geometry><box><size>0.48 0.48 0.02</size></box></geometry></collision>
+      <visual name="top_visual"><pose>0 0 0.21 0 0 0</pose><geometry><box><size>0.48 0.48 0.02</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_pp"><pose>0.225 0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry></collision>
+      <visual name="leg_pp_visual"><pose>0.225 0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_pn"><pose>0.225 -0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry></collision>
+      <visual name="leg_pn_visual"><pose>0.225 -0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_np"><pose>-0.225 0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry></collision>
+      <visual name="leg_np_visual"><pose>-0.225 0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_nn"><pose>-0.225 -0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry></collision>
+      <visual name="leg_nn_visual"><pose>-0.225 -0.225 0.1 0 0 0</pose><geometry><box><size>0.03 0.03 0.2</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+    </link>
+  </model>
+</sdf>
