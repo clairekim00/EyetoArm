@@ -1,0 +1,129 @@
+"""작업 상태 기계 (E 상세설계 §5.1·§5.2). ROS 의존 없음.
+
+상태는 이 모듈의 함수로만 바꾼다. 작업이 끝날 때 등록부·자리를 §5.2 표대로 함께 바꾼다.
+교대 구역 잠금 반납은 planner가 로봇이 구역 밖인지 보고 정한다(§5.2 표 「잠금」 열).
+"""
+
+from __future__ import annotations
+
+from central_agent import registry
+from central_agent.model import Task, TaskKind, TaskState as T, World
+
+ALLOWED = {
+    T.PENDING: {T.ASSIGNED, T.CANCELED},
+    T.ASSIGNED: {T.WAIT_LOCK, T.DISPATCHED, T.PENDING, T.CANCELED},  # PENDING: 로봇이 못 쓰게 됨
+    T.WAIT_LOCK: {T.DISPATCHED, T.PENDING, T.CANCELED},
+    T.DISPATCHED: {T.RUNNING, T.FAILED},
+    T.RUNNING: {T.SUCCEEDED, T.FAILED},
+    T.FAILED: {T.PENDING, T.BLOCKED},
+    T.BLOCKED: {T.PENDING, T.CANCELED},
+}
+
+
+class TaskError(ValueError):
+    """허용되지 않는 작업 상태 변경."""
+
+
+def new_task(world: World, kind: str, priority: int, now_ns: int, **fields) -> Task:
+    """번호를 붙여 작업을 만들고 world.tasks에 넣는다. state를 주면 그 상태로 시작(예: BLOCKED)."""
+    world.task_seq += 1
+    task = Task(task_id=f'T{world.task_seq}', kind=kind, priority=priority, created_ns=now_ns,
+                **fields)
+    world.tasks[task.task_id] = task
+    return task
+
+
+def _move(task: Task, new: str, now_ns: int, reason: str = '') -> None:
+    if new not in ALLOWED.get(task.state, set()):
+        raise TaskError(f'{task.task_id}: {task.state} → {new} 전이는 허용되지 않음')
+    task.state = new
+    if reason:
+        task.fail_reason = reason
+    if new in (T.SUCCEEDED, T.CANCELED):
+        task.finished_ns = now_ns
+
+
+def assign(world: World, task: Task, serial: str, now_ns: int) -> None:
+    """PENDING → ASSIGNED(→ 잠금이 필요하면 WAIT_LOCK). 도착 자리를 예약한다."""
+    if task.to_slot:
+        registry.reserve_slot(world, task.to_slot, task.task_id)
+    _move(task, T.ASSIGNED, now_ns)
+    task.robot = serial
+    if task.needs_zone_lock:
+        _move(task, T.WAIT_LOCK, now_ns)
+
+
+def unassign(world: World, task: Task, now_ns: int, reason: str) -> None:
+    """보내기 전에 로봇을 못 쓰게 됨: PENDING으로 되돌리고 예약을 푼다."""
+    _release(world, task)
+    _move(task, T.PENDING, now_ns, reason)
+    task.robot = ''
+
+
+def dispatch(task: Task, now_ns: int) -> None:
+    """VDA order를 보냄. 재시도마다 새 orderId (§5.4)."""
+    if task.state == T.WAIT_LOCK or task.state == T.ASSIGNED:
+        task.attempts += 1
+        task.order_id = f'{task.task_id}#{task.attempts}'
+        task.dispatched_ns = now_ns
+    _move(task, T.DISPATCHED, now_ns)
+
+
+def mark_running(task: Task, now_ns: int) -> None:
+    """state.orderId가 내 order와 같아짐."""
+    _move(task, T.RUNNING, now_ns)
+
+
+def mark_attached(world: World, task: Task) -> None:
+    """붙이기(pick) 성공: VDA loads에 파레트가 들어옴 → 파레트는 로봇 위, IN_TRANSIT."""
+    if task.kind != TaskKind.MOVE_PALLET or task.attached:
+        return
+    if task.state not in (T.DISPATCHED, T.RUNNING):
+        raise TaskError(f'{task.task_id}: {task.state}에서는 붙일 수 없음')
+    registry.take_onto_robot(world, task.pallet_id, task.robot)
+    task.attached = True
+
+
+def succeed(world: World, task: Task, now_ns: int) -> None:
+    """마지막 node 도달 + 모든 action FINISHED. MOVE_PALLET이면 도착 자리에 내리고 계획한 상태로."""
+    if task.kind == TaskKind.MOVE_PALLET:
+        if not task.attached:
+            mark_attached(world, task)
+        registry.drop_from_robot(world, task.pallet_id, task.to_slot, task.target_state,
+                                 task.task_id)
+    _move(task, T.SUCCEEDED, now_ns)
+
+
+def fail(world: World, task: Task, now_ns: int, reason: str) -> None:
+    """실패. 붙인 뒤면 파레트는 로봇 위에 있다고 본다(IN_TRANSIT 유지). 도착 자리 예약은 푼다."""
+    _move(task, T.FAILED, now_ns, reason)
+    if task.to_slot:
+        registry.release_slot(world, task.to_slot, task.task_id)
+
+
+def block(task: Task, now_ns: int, reason: str = '') -> None:
+    """사용자 결정 대기."""
+    _move(task, T.BLOCKED, now_ns, reason or task.fail_reason)
+
+
+def retry(world: World, task: Task, now_ns: int) -> None:
+    """FAILED·BLOCKED → PENDING(자동 재시도 또는 사용자 RETRY).
+
+    붙인 뒤 실패한 작업은 출발 자리가 이미 비었으므로 그대로 다시 할 수 없다 → 사용자 복구.
+    """
+    if task.attached:
+        raise TaskError(f'{task.task_id}: 파레트를 붙인 뒤 실패한 작업은 다시 할 수 없음(사용자 복구)')
+    _move(task, T.PENDING, now_ns)
+    task.robot = ''
+
+
+def cancel(world: World, task: Task, now_ns: int, reason: str = '') -> None:
+    if task.attached:
+        raise TaskError(f'{task.task_id}: 파레트를 든 작업은 취소할 수 없음(사용자 복구)')
+    _release(world, task)
+    _move(task, T.CANCELED, now_ns, reason)
+
+
+def _release(world: World, task: Task) -> None:
+    if task.to_slot:
+        registry.release_slot(world, task.to_slot, task.task_id)

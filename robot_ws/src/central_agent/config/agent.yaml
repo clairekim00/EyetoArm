@@ -14,6 +14,10 @@ battery:                           # §6.3, 계획 §2.8 값 미결 참고값(ts
   low_percent: 30.0
   recover_percent: 60.0
   critical_percent: 15.0           # 임시(E 제안)
+  drive_percent_per_m: 0.15        # 주행 소모, 참고값(ts_power). 임시
+  idle_percent_per_s: 0.01         # 정지 소모, 참고값(ts_power). 임시
+  est_speed_mps: 0.3               # 소모 어림용 평균 속도. 임시
+  est_handling_s: 30.0             # 붙이기·내리기 시간 어림. 임시
 
 recovery:
   auto_recovery_default: false     # 자동 복구 스위치 기본 끔 (계획 §2.1)

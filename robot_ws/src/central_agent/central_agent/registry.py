@@ -29,7 +29,8 @@ class RegistryError(ValueError):
 def build_world(cfg: AgentConfig) -> World:
     """설정에서 시작 세계 상태를 만든다. CELL 자리의 파레트는 ACTIVE, 나머지는 EMPTY_READY."""
     slots = {
-        s.slot_id: Slot(s.slot_id, s.kind, s.part_class, s.vda_node_id, s.in_handover_zone)
+        s.slot_id: Slot(s.slot_id, s.kind, s.part_class, s.vda_node_id, s.in_handover_zone,
+                        s.x, s.y)
         for s in cfg.slots.values()
     }
     thresholds = {

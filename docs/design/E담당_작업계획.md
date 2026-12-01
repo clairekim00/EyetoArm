@@ -154,14 +154,14 @@ robot_ws/src/central_agent/
 
 ### 12/4(금) — 작업과 판단 규칙
 
-1. [ ] `tasks.py`: 상세설계 §5.2 전이(PENDING → ASSIGNED → WAIT_LOCK → DISPATCHED → RUNNING → SUCCEEDED/FAILED → PENDING·BLOCKED·CANCELED). 허용 안 된 전이는 예외. 끝날 때 §5.2 표대로 등록부·자리·잠금 갱신(붙인 뒤 실패면 파레트는 로봇 위로 봄).
-2. [ ] `planner.py` `decide(world, now) -> list[Decision]`:
+1. [x] `tasks.py`: — 완료(2026-12-01, 앞당김, 브랜치 `feature/e-tasks-planner`). 상세설계 §5.2 전이(PENDING → ASSIGNED → WAIT_LOCK → DISPATCHED → RUNNING → SUCCEEDED/FAILED → PENDING·BLOCKED·CANCELED). 허용 안 된 전이는 예외. 끝날 때 §5.2 표대로 등록부·자리·잠금 갱신(붙인 뒤 실패면 파레트는 로봇 위로 봄).
+2. [x] `planner.py` `decide(world, now) -> list[Decision]`: — 완료(2026-12-01, 앞당김). `apply()`로 반영을 나눔, 교대 구역 잠금 규칙은 `zonelock.py`로 따로. 담당자 A 회신대로: 꽉 찬 종류만 `HOLD`·다른 종류는 `PLACE`, 너트 빼기 작업은 사용자 확인(`BLOCKED`) 뒤, 잠금은 넘김 요청으로 받고 빼앗지 않음. 실패 작업은 12/6 복구 모듈 전까지 모두 사용자 결정 대기.
    - 막는 조건 4개(§6.1) → 아무 결정도 안 냄.
    - `NEAR_FULL` → 빈 파레트 미리 가져다 두기(P3), 잠금 우선을 이동 로봇으로.
    - `FULL` → 놓을 상자 표에서 내림 + 계획 수정안 + 빼기·넣기 작업(P1), §5.3 순서 2~6.
    - 배터리: 예상 소모 어림(자리 좌표 직선 거리 × 0.15 %/m + 시간 × 0.01 %/s, 임시값), 낮음 히스테리시스, 운반 중 낮음이면 끝내고 충전.
    - 로봇 1대에 한 tick 새 작업 최대 1건, 같은 순위면 먼저 생긴 것.
-3. [ ] `test_tasks.py`·`test_planner.py`(최소 15개): 정상 교체 한 바퀴를 tick으로 돌려 파레트 상태 순서 확인, 막는 조건 각각, 우선순위 경합(꽉 참 vs 충전), 배터리 부족 시 작업 미배정, 잠금 우선 바뀜, 분류 팔이 쥔 잠금을 빼앗지 않음.
+3. [x] `test_tasks.py`·`test_planner.py`(최소 15개): — 완료(2026-12-01): 시험 38개(매개변수 포함), 패키지 전체 73개 통과. 정상 교체 한 바퀴를 tick으로 돌려 파레트 상태 순서 확인, 막는 조건 각각, 우선순위 경합(꽉 참 vs 충전), 배터리 부족 시 작업 미배정, 잠금 우선 바뀜, 분류 팔이 쥔 잠금을 빼앗지 않음.
 
 **완료 기준:** 단위 시험 통과. 「교체 한 바퀴」 시험이 상세설계 §5.3 표의 6단계를 그대로 지남.
 

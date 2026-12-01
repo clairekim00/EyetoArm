@@ -57,6 +57,44 @@ class Holder:
     AMR = 'AMR'
 
 
+class TaskKind:
+    MOVE_PALLET = 'MOVE_PALLET'
+    CHARGE = 'CHARGE'
+    GO_TO = 'GO_TO'
+
+
+class TaskState:
+    PENDING = 'PENDING'
+    ASSIGNED = 'ASSIGNED'
+    WAIT_LOCK = 'WAIT_LOCK'
+    DISPATCHED = 'DISPATCHED'
+    RUNNING = 'RUNNING'
+    SUCCEEDED = 'SUCCEEDED'
+    FAILED = 'FAILED'
+    BLOCKED = 'BLOCKED'
+    CANCELED = 'CANCELED'
+    ON_ROBOT = (ASSIGNED, WAIT_LOCK, DISPATCHED, RUNNING)   # 로봇이 맡고 있음(BUSY)
+    OPEN = ON_ROBOT + (PENDING, FAILED, BLOCKED)              # 아직 끝나지 않음
+    DONE = (SUCCEEDED, CANCELED)
+
+
+class Priority:
+    """§6.2. 작을수록 먼저."""
+    RECOVERY = 0        # P0 복구 작업
+    SWAP = 1            # P1 꽉 찬 파레트 빼기·빈 파레트 넣기
+    URGENT_CHARGE = 2   # P2 긴급 충전
+    STAGE_EMPTY = 3     # P3 빈 파레트 미리 가져다 두기
+    CHARGE = 4          # P4 충전
+    RETURN_EMPTY = 5    # P5 비운 파레트 되돌리기
+    PARK = 6            # P6 대기 자리로
+
+
+class SortPlan:
+    """C ~/set_sort_plan의 부품 종류별 처리 (EA-02 회신)."""
+    PLACE = 'PLACE'
+    HOLD = 'HOLD'
+
+
 # ---- E가 주인인 것 ----
 
 @dataclass
@@ -97,6 +135,8 @@ class Slot:
     part_class: str | None
     vda_node_id: str
     in_handover_zone: bool
+    x: float = 0.0                  # 지도 좌표 m (배터리 어림용, 담당자 D 값 전 임시)
+    y: float = 0.0
     occupied_by: str | None = None  # pallet_id
     reserved_by: str | None = None  # task_id
 
@@ -135,6 +175,33 @@ class AgentState:
     auto_recovery: bool = False
     auto_recovery_used: int = 0
     run_id: str = ''
+
+
+@dataclass
+class Task:
+    """작업 하나 = VDA order 하나 (§5.1). 상태 전이는 tasks 모듈에서만 바꾼다."""
+    task_id: str
+    kind: str
+    priority: int
+    created_ns: int
+    pallet_id: str = ''
+    from_slot: str = ''
+    to_slot: str = ''
+    target_state: str = ''          # MOVE_PALLET 내린 뒤 파레트 상태(계획이 정함)
+    zone_id: str = ''               # 교대 구역 자리를 지나면 그 구역, 아니면 ''
+    plan_id: str = ''               # 같은 교체 계획이면 같은 값(예: SWAP/BOLT_A/2)
+    robot: str = ''                 # 맡은 로봇 serial
+    state: str = TaskState.PENDING
+    order_id: str = ''              # VDA orderId = task_id#attempt (재시도마다 새로)
+    attempts: int = 0
+    attached: bool = False          # 파레트를 붙였는지(VDA loads)
+    fail_reason: str = ''
+    dispatched_ns: int = 0
+    finished_ns: int = 0
+
+    @property
+    def needs_zone_lock(self) -> bool:
+        return bool(self.zone_id)
 
 
 # ---- 읽기 전용 사본 ----
@@ -218,6 +285,12 @@ class World:
     arm: ArmView = field(default_factory=ArmView)
     amrs: dict[str, AmrView] = field(default_factory=dict)
     near_full_margin: int = 3
+    tasks: dict[str, Task] = field(default_factory=dict)
+    task_seq: int = 0
+    sort_plan: dict[str, str] = field(
+        default_factory=lambda: {pc: SortPlan.PLACE for pc in PART_CLASSES})
+    amr_low: dict[str, bool] = field(default_factory=dict)   # 배터리 낮음 히스테리시스 상태
+    lease_seq: int = 0
     # 개수 seq는 C 실행 관리자 하나가 이어서 센다. 실행(sort_job_id, run_epoch)이 바뀌면 다시 셈.
     count_run_key: tuple[str, int] | None = None
     last_count_seq: int = 0
@@ -227,6 +300,9 @@ class World:
             if p.bin.bin_id == bin_id:
                 return p
         return None
+
+    def open_tasks(self) -> list[Task]:
+        return [t for t in self.tasks.values() if t.state in TaskState.OPEN]
 
     def active_pallet(self, part_class: str) -> Pallet | None:
         for p in self.pallets.values():

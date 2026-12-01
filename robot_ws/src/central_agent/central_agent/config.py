@@ -36,6 +36,8 @@ class SlotConfig:
     part_class: str | None
     vda_node_id: str
     in_handover_zone: bool
+    x: float = 0.0
+    y: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,8 @@ def _slots(data: dict[str, Any]) -> dict[str, SlotConfig]:
             part_class=row.get('part_class'),
             vda_node_id=str(row['vda_node_id']),
             in_handover_zone=bool(row.get('in_handover_zone', False)),
+            x=float((row.get('xy') or [0.0, 0.0])[0]),
+            y=float((row.get('xy') or [0.0, 0.0])[1]),
         )
         if slot.slot_id in out:
             raise ConfigError(f'자리 이름 중복: {slot.slot_id}')

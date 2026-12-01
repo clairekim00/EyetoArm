@@ -1,20 +1,21 @@
 # 자리 표 (E 상세설계 §4.5). 임시 — 담당자 D의 창고 배치·지점 그래프(ED-01) 뒤 바꿈.
 # 파레트 하나에 상자 하나(계획 v2.5)라 셀 자리·예비 자리가 부품 종류마다 하나씩.
 # kind: CELL | STAGE | STORE | DRAIN | CHARGER | PARK
+# xy: 지도 좌표 m. 배터리 소모 어림에만 씀. 임시 — 담당자 D 지도(ED-01·ED-03) 뒤 바꿈.
 
 slots:
-  - {slot_id: CELL_BOLT_A,  kind: CELL,    part_class: BOLT_A, vda_node_id: n_cell_bolt_a,  in_handover_zone: true}
-  - {slot_id: CELL_BOLT_B,  kind: CELL,    part_class: BOLT_B, vda_node_id: n_cell_bolt_b,  in_handover_zone: true}
-  - {slot_id: CELL_NUT,     kind: CELL,    part_class: NUT,    vda_node_id: n_cell_nut,     in_handover_zone: true}
-  - {slot_id: STAGE_BOLT_A, kind: STAGE,   part_class: BOLT_A, vda_node_id: n_stage_bolt_a, in_handover_zone: false}
-  - {slot_id: STAGE_BOLT_B, kind: STAGE,   part_class: BOLT_B, vda_node_id: n_stage_bolt_b, in_handover_zone: false}
-  - {slot_id: STAGE_NUT,    kind: STAGE,   part_class: NUT,    vda_node_id: n_stage_nut,    in_handover_zone: false}
-  - {slot_id: STORE_1,      kind: STORE,   part_class: null,   vda_node_id: n_store_1,      in_handover_zone: false}
-  - {slot_id: STORE_2,      kind: STORE,   part_class: null,   vda_node_id: n_store_2,      in_handover_zone: false}
-  - {slot_id: STORE_3,      kind: STORE,   part_class: null,   vda_node_id: n_store_3,      in_handover_zone: false}
-  - {slot_id: DRAIN,        kind: DRAIN,   part_class: null,   vda_node_id: n_drain,        in_handover_zone: false}
-  - {slot_id: CHARGER_1,    kind: CHARGER, part_class: null,   vda_node_id: n_charger_1,    in_handover_zone: false}
-  - {slot_id: PARK,         kind: PARK,    part_class: null,   vda_node_id: n_park,         in_handover_zone: false}
+  - {slot_id: CELL_BOLT_A,  kind: CELL,    part_class: BOLT_A, vda_node_id: n_cell_bolt_a,  in_handover_zone: true, xy: [0.7, -0.6]}
+  - {slot_id: CELL_BOLT_B,  kind: CELL,    part_class: BOLT_B, vda_node_id: n_cell_bolt_b,  in_handover_zone: true, xy: [0.9, -0.6]}
+  - {slot_id: CELL_NUT,     kind: CELL,    part_class: NUT,    vda_node_id: n_cell_nut,     in_handover_zone: true, xy: [1.2, -0.6]}
+  - {slot_id: STAGE_BOLT_A, kind: STAGE,   part_class: BOLT_A, vda_node_id: n_stage_bolt_a, in_handover_zone: false, xy: [0.7, -1.4]}
+  - {slot_id: STAGE_BOLT_B, kind: STAGE,   part_class: BOLT_B, vda_node_id: n_stage_bolt_b, in_handover_zone: false, xy: [0.9, -1.4]}
+  - {slot_id: STAGE_NUT,    kind: STAGE,   part_class: NUT,    vda_node_id: n_stage_nut,    in_handover_zone: false, xy: [1.2, -1.4]}
+  - {slot_id: STORE_1,      kind: STORE,   part_class: null,   vda_node_id: n_store_1,      in_handover_zone: false, xy: [3.0, -2.0]}
+  - {slot_id: STORE_2,      kind: STORE,   part_class: null,   vda_node_id: n_store_2,      in_handover_zone: false, xy: [3.0, -2.6]}
+  - {slot_id: STORE_3,      kind: STORE,   part_class: null,   vda_node_id: n_store_3,      in_handover_zone: false, xy: [3.0, -3.2]}
+  - {slot_id: DRAIN,        kind: DRAIN,   part_class: null,   vda_node_id: n_drain,        in_handover_zone: false, xy: [4.0, 0.0]}
+  - {slot_id: CHARGER_1,    kind: CHARGER, part_class: null,   vda_node_id: n_charger_1,    in_handover_zone: false, xy: [-1.0, -3.0]}
+  - {slot_id: PARK,         kind: PARK,    part_class: null,   vda_node_id: n_park,         in_handover_zone: false, xy: [0.0, -3.0]}
 
 # 시작 때 파레트 배치(임시): 셀마다 ACTIVE 파레트 하나, 대기 자리에 빈 파레트.
 initial_pallets:
