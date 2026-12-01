@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<!--
+  charging_station: 이동 로봇(amr_lowdeck) 충전소(4~5주차 로봇 실행 기능, 로봇 실행 상세설계 §4.2·§7). 정적 모델.
+
+  원점 = 패드 가운데 바닥(z 0). 로봇은 +x 쪽에서 들어와 원점에 서고, 뒤(−x 끝)에 기둥이 있다.
+  - 패드 0.60 x 0.60 m, 두께 4 mm: 겉모양만(충돌 없음). 로봇이 턱 없이 올라선다(보조 바퀴 반지름 0.02 m).
+  - 뒤 기둥 0.05 x 0.40 x 0.30 m: 충돌 상자 1개. 라이다 평면(0.08 m)에 보여 다가갈 때 기준으로 쓸 수 있다.
+    기둥 앞면은 원점에서 0.325 m 뒤다. 로봇 몸체 반 길이(0.20 m)보다 멀어서, 원점에 선 로봇과 닿지 않는다.
+  - 녹색 띠·번개 모양 표시는 겉모양만이다.
+  충전 반경 참고값 0.8 m는 tandem_stow_ws ts_power 기본값이다(로봇 실행 상세설계 §7, 미정).
+  충전 동작·배터리 노드는 이 모델 범위 밖이다. 수·위치도 미정이라 놓는 자리는 시험 월드(amr_pallet_test.sdf)에만 있다.
+  치수는 가안이다(근거 없음, 로봇 크기에 맞춰 잡음).
+-->
+<sdf version="1.9">
+  <model name="charging_station">
+    <static>true</static>
+    <link name="link">
+      <visual name="pad">
+        <pose>0 0 0.002 0 0 0</pose>
+        <geometry><box><size>0.60 0.60 0.004</size></box></geometry>
+        <material><ambient>0.20 0.22 0.24 1</ambient><diffuse>0.28 0.30 0.33 1</diffuse></material>
+      </visual>
+      <visual name="pad_border">
+        <pose>0 0 0.0045 0 0 0</pose>
+        <geometry><box><size>0.56 0.56 0.001</size></box></geometry>
+        <material><ambient>0.10 0.50 0.15 1</ambient><diffuse>0.15 0.75 0.25 1</diffuse><emissive>0.05 0.25 0.08 1</emissive></material>
+      </visual>
+      <visual name="pad_center">
+        <pose>0 0 0.005 0 0 0</pose>
+        <geometry><box><size>0.50 0.50 0.001</size></box></geometry>
+        <material><ambient>0.20 0.22 0.24 1</ambient><diffuse>0.28 0.30 0.33 1</diffuse></material>
+      </visual>
+      <collision name="post">
+        <pose>-0.35 0 0.15 0 0 0</pose>
+        <geometry><box><size>0.05 0.40 0.30</size></box></geometry>
+      </collision>
+      <visual name="post_visual">
+        <pose>-0.35 0 0.15 0 0 0</pose>
+        <geometry><box><size>0.05 0.40 0.30</size></box></geometry>
+        <material><ambient>0.85 0.86 0.88 1</ambient><diffuse>0.92 0.93 0.95 1</diffuse></material>
+      </visual>
+      <!-- 번개 표시: 기둥 앞면에 기울인 막대 둘(겉모양만) -->
+      <visual name="bolt_mark_upper">
+        <pose>-0.324 0.02 0.21 0.45 0 0</pose>
+        <geometry><box><size>0.002 0.03 0.10</size></box></geometry>
+        <material><ambient>0.70 0.60 0.05 1</ambient><diffuse>0.98 0.84 0.10 1</diffuse><emissive>0.35 0.30 0.02 1</emissive></material>
+      </visual>
+      <visual name="bolt_mark_lower">
+        <pose>-0.324 -0.02 0.13 0.45 0 0</pose>
+        <geometry><box><size>0.002 0.03 0.10</size></box></geometry>
+        <material><ambient>0.70 0.60 0.05 1</ambient><diffuse>0.98 0.84 0.10 1</diffuse><emissive>0.35 0.30 0.02 1</emissive></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

@@ -21,6 +21,7 @@
 | 0.2 (C GUI 설계 반영) | 2026-12-01 | [C GUI 상세설계](C담당_GUI_상세설계.md) 0.1 확인 반영. 대시보드가 Windows 앱이라 ROS 2 직접 호출이 어려우므로 EC-01·EC-04 전달 방법을 **MQTT 경유(JSON)**로 바꿈. EC-01에 `request_id`·중복 요청 처리, EC-02에 `instantActions`(`stopCharging`)와 Windows에서 브로커 접속, EC-03에 `PAUSED` 상태·`status_seq`·재접속 동기화·복구 두 갈래·경로 표시 질문 |
 | 0.2 (D 상세설계 회신) | 2026-12-01 | [D 지도·좌표 상세설계](D담당_지도_좌표_상세설계.md) 0.1(PR #229)에 들어 있는 ED-01~ED-03·EX-01(D 몫) 답을 각 항목 아래 「담당자 D 답」으로 옮기고, D 문서 §14 「E에게 넘길 것」에 대한 E 회신(§6 끝 「E 회신」 1~8)을 적음: 이름·좌표는 D 안, `lead_count` 동의, SIM_TIME 판정, 세대 `int64` 제안, 충전 중 끼워 넣기, 자리별 구역 질문, 너트 N3 처리, 잠금 우선 바꾸는 시점 |
 | 0.2 (12/2 회의 안건) | 2026-12-01 | §8 「12/2 계약 회의 안건」 추가: 담당자별로 정할 것 25개와 E 제안 값, 우선순위(너트 안·화면 연결·구역 수), 결론 적는 칸 |
+| 0.2 (담당자 A 회신 정정) | 2026-12-01 | 담당자 A: EA-04 회신 블록의 `CONNECTIONBROKEN`을 VDA 5050 3.0.0 값 `CONNECTION_BROKEN`으로 고침(A 결정 「수정」). 같은 블록에 `pick`·`drop`의 `loadId` = 파레트 이름 필요와 맞출 오류 이름을 더함. E가 쓴 본문은 그대로 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -231,7 +232,13 @@
 - **구체안:**
   - `orderId`·재시도·`orderUpdateId` 미사용, `MOVE_PALLET` = 출발 node(`pick`) → edge → 도착 node(`drop`)·`blockingType = HARD`, 성공·실패 판정: 모두 E 안대로 합니다.
   - **`pick` 도중 실패 시 붙었는지:** 알 수 있습니다. 파레트는 Gazebo `DetachableJoint`로 붙이고 그 상태 토픽(예 `pallet/state`)으로 붙음 여부를 압니다. 로봇 쪽 연결부는 붙은 파레트를 `state.loads`(`loadId` = `pallet_id`)에 넣고 떨어지면 뺍니다. EA-05의 「들지 않음이 확인됨」은 이것으로 판정합니다.
-  - **`connection`:** 씁니다. MQTT 마지막 메시지(last will)로 `CONNECTIONBROKEN`을 두어 E가 `OFFLINE`을 알 수 있게 합니다.
+  - **`connection`:** 씁니다. MQTT 마지막 메시지(last will)로 `CONNECTION_BROKEN`을 두어 E가 `OFFLINE`을 알 수 있게 합니다. 값은 VDA 5050 3.0.0 `connection.schema`의 열거값이며, 처음 적은 `CONNECTIONBROKEN`(2.x 표기)을 고쳤습니다(정정 2026-12-01). MQTT 토픽 앞부분 예시도 3.0 문서의 `vda5050/v3/…`입니다.
+  - **`pick`·`drop`의 `loadId`(보탬 2026-12-01):** `pick`·`drop` action의 `actionParameters`에 `loadId` = 파레트 모델 이름(예 `pallet_bolt_a`)을 넣어 주세요. 로봇 쪽은 파레트마다 붙이기 설정이 따로 있어 어느 파레트인지 알아야 합니다. `loadId`는 VDA 3.0.0 `pick`·`drop`의 선택 매개변수입니다. 없거나 영문·숫자·`_` 밖의 글자가 있으면 그 `order`는 `INVALID_ORDER_ACTION`으로 거부됩니다.
+  - **맞출 오류 이름(보탬 2026-12-01):**
+    - 거부(`WARNING`): `VALIDATION_FAILURE`·`INVALID_ORDER_ACTION`·`OUTDATED_ORDER_UPDATE`·`SAME_ORDER_UPDATE_ID`·`OTHER_ORDER_ACTIVE`·`NO_ROUTE_TO_TARGET`(VDA 미리 정한 이름)
+    - 주행 실패: `NODE_UNREACHABLE`(`CRITICAL`, VDA 이름)
+    - 동작 실패: `ACTION_FAILED`(`CRITICAL`). VDA에 맞는 이름이 없어 이 프로젝트가 정한 이름입니다.
+    - 주행 실패 때도 실행하지 못한 `action`을 모두 `FAILED`로 바꾸므로, E 판정 「action `FAILED` 또는 `FATAL`」로 실패를 알 수 있습니다.
 - **근거:** `simulation/models/amr_lowdeck/model.sdf`(붙이기 설정 예), 계획 §2.8.1 「로봇 쪽 연결부가 할 일」, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §9.4.
 - **영향 담당:** A(로봇 쪽 연결부, 패키지 `eyetoarm_amr`), E, C(메시지 형식).
 - **결정 시점:** 위 내용은 확정(12/1). **미결:** `state` 주기 — E 안 1 s에 반대하지 않지만 근거 값이 없어 12/6(단독 구현 기간) 안에 정합니다.

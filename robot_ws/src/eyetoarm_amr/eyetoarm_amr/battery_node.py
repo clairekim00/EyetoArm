@@ -1,0 +1,123 @@
+"""배터리 노드(A2): 모의 배터리 잔량·충전·저전력. 로봇 이름공간(예 `amr1`) 안에서 돈다.
+
+발행    battery_state  sensor_msgs/BatteryState (TRANSIENT_LOCAL, percentage 0~1)
+        battery_low    std_msgs/Bool (TRANSIENT_LOCAL, 낮음·회복 두 기준 히스테리시스)
+구독    odom           nav_msgs/Odometry (주행 거리·속도·충전소 거리. 충전소 좌표도 odom 기준 — 가안)
+서비스  battery/start_charging  std_srvs/Trigger  (VDA startCharging)
+        battery/stop_charging   std_srvs/Trigger  (VDA stopCharging)
+
+ts_power는 충전을 액션(`battery/charge`, 사용자 정의 형)으로 했지만, 여기서는 새 메시지 정의에
+기대지 않으려고 Trigger 서비스 두 개로 한다. 출처: tandem_stow_ws ts_power(원 출처 amr_mission, Apache-2.0).
+"""
+from __future__ import annotations
+
+import math
+
+import rclpy
+from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from sensor_msgs.msg import BatteryState
+from std_msgs.msg import Bool
+from std_srvs.srv import Trigger
+
+from eyetoarm_amr.battery_model import BatteryConfig, BatteryTracker
+
+LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+
+
+def to_battery_state(percent: float, charging: bool) -> BatteryState:
+    """잔량(%)·충전 → BatteryState. 모르는 값은 NaN(0은 「0으로 측정」이 되므로)."""
+    msg = BatteryState()
+    msg.percentage = percent / 100.0
+    msg.present = True
+    msg.voltage = msg.current = msg.charge = msg.capacity = msg.design_capacity = msg.temperature = float('nan')
+    msg.power_supply_status = (BatteryState.POWER_SUPPLY_STATUS_CHARGING if charging
+                               else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING)
+    return msg
+
+
+class BatteryNode(Node):
+    """BatteryTracker를 ROS 시계·토픽·서비스에 잇는다."""
+
+    def __init__(self):
+        super().__init__('battery')
+
+        # 1) 설정(기본값은 모두 미정·참고값)
+        defaults = BatteryConfig()
+        for name, value in defaults.__dict__.items():
+            self.declare_parameter(name, value)
+        self.declare_parameter('publish_rate_hz', 2.0)      # 미정(참고값, ts_power)
+        cfg = BatteryConfig(**{k: float(self.get_parameter(k).value) for k in defaults.__dict__})
+        self._tracker = BatteryTracker(cfg)
+
+        # 2) 입출력
+        self._pub_state = self.create_publisher(BatteryState, 'battery_state', LATCHED)
+        self._pub_low = self.create_publisher(Bool, 'battery_low', LATCHED)
+        self.create_subscription(Odometry, 'odom', self._on_odom, qos_profile_sensor_data)
+        self.create_service(Trigger, 'battery/start_charging', self._on_start)
+        self.create_service(Trigger, 'battery/stop_charging', self._on_stop)
+
+        # 3) 주기 갱신(ROS 시계: 시뮬에서는 /clock)
+        self._last = self.get_clock().now()
+        self._last_low: bool | None = None
+        rate = float(self.get_parameter('publish_rate_hz').value)
+        if rate <= 0:
+            raise ValueError('publish_rate_hz는 0보다 커야 함')
+        self.create_timer(1.0 / rate, self._on_timer)
+        self.get_logger().info(f'배터리 노드 시작: {cfg.initial_percent:.1f}%')
+
+    def _on_odom(self, msg: Odometry) -> None:
+        """오도메트리 → 주행 거리·속도·위치."""
+        p, v = msg.pose.pose.position, msg.twist.twist.linear
+        self._tracker.on_odom(p.x, p.y, math.hypot(v.x, v.y))
+
+    def _on_timer(self) -> None:
+        """시간을 흘려 잔량을 갱신하고 발행한다."""
+        now = self.get_clock().now()
+        dt = (now - self._last).nanoseconds * 1e-9
+        self._last = now
+        snap = self._tracker.step(dt)
+
+        msg = to_battery_state(snap.percent, snap.charging)
+        msg.header.stamp = now.to_msg()
+        self._pub_state.publish(msg)
+
+        if snap.low != self._last_low:
+            self._pub_low.publish(Bool(data=snap.low))
+            self._last_low = snap.low
+            if snap.low:
+                self.get_logger().warn(f'저전력: {snap.percent:.1f}%')
+
+    def _on_start(self, _req, res):
+        """battery/start_charging."""
+        res.success, res.message = self._tracker.start_charging()
+        return res
+
+    def _on_stop(self, _req, res):
+        """battery/stop_charging."""
+        res.success, res.message = self._tracker.stop_charging()
+        return res
+
+
+def main():
+    """배터리 노드 실행."""
+    rclpy.init()
+    node = BatteryNode()
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except Exception:                      # noqa: BLE001  종료 신호 뒤 실행기가 내는 RCLError만 종료로 본다(#509)
+        if rclpy.ok():
+            raise
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

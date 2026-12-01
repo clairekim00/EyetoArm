@@ -1,0 +1,35 @@
+# eyetoarm_amr 노드 매개변수. 「미정」은 근거 값이 없어 참고값·가안을 기본으로 둔 것(A 로봇 실행 상세설계 §7·§12.2).
+/**/vda_connector:
+  ros__parameters:
+    mqtt_host: 127.0.0.1
+    mqtt_port: 1883
+    interface_name: vda5050     # 미정(담당자 C EC-02)
+    major_version: v3
+    manufacturer: EyetoArm      # 미정(EC-02)
+    serial_number: amr1         # 미정(EC-02)
+    vda_version: 3.0.0
+    state_period_s: 1.0         # 미정(E 제안 1 s)
+    map_id: map                 # 가안
+/**/battery:
+  ros__parameters:
+    initial_percent: 100.0
+    idle_drain_per_sec: 0.01    # 미정(참고값, ts_power)
+    drain_per_meter: 0.15       # 미정(참고값)
+    charge_per_sec: 2.0         # 미정(참고값)
+    low_threshold: 30.0         # 미정(참고값)
+    recover_threshold: 60.0     # 미정(참고값)
+    charger_x: 0.0              # 미정(충전소 위치 없음)
+    charger_y: 0.0
+    charger_radius: 0.8         # 미정(참고값)
+    stopped_speed_mps: 0.03     # 미정(참고값)
+/**/lift:
+  ros__parameters:
+    pallets: [pallet_bolt_a, pallet_bolt_b, pallet_nut]   # 가안(#506 모델 이름)
+    world_name: sort_cell       # 가안: system/add를 부를 월드
+    dock_check: distance        # 가안: 도킹 신호 형식 미정(12/2 계약) 동안 로봇-파레트 수평 거리로 확인(시뮬 전용)
+    dock_tolerance_m: 0.10      # 가안: #506 도킹 자리 0.049 m
+    dock_topic: dock/state      # dock_check: topic일 때(형식 가안)
+    lift_tolerance_m: 0.005     # A 결정 2026-12-01(#512): 0.03 m ±5 mm(짐 실은 운반 중 0.0270~0.0286 m 측정)
+    attach_timeout_s: 3.0       # 미정(가안)
+    detach_timeout_s: 3.0       # 미정(가안)
+    lift_timeout_s: 5.0         # 미정(가안)
