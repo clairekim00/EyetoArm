@@ -4,9 +4,11 @@ MQTT  구독 <앞부분>/order (QoS 0), 발행 <앞부분>/state (QoS 0), <앞�
       마지막 메시지 CONNECTION_BROKEN). 앞부분은 설정(미정, 담당자 C EC-02).
 ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(std_srvs/Trigger, settings.action_map),
       구독 battery_state·lift/load_state·amcl_pose(위치, 받으면 localized=true).
+      dock_mode nav2이면 pick 앞에 dock_robot·drop 뒤에 undock_robot(nav2_msgs), 도킹 신호 dock/state 발행
+      (docking.py, B 요청 BA-01, #522). 기본 none은 도킹 없이 지금 동작 그대로.
 
-교대 구역 잠금: E의 ZoneLock 서비스가 아직 없어 끼울 자리(order_runner.ZoneLock)만 있고 기본은 꺼짐.
-`zone_lock_enabled`를 켜면 시작하지 않고 오류로 끝난다(조용히 끈 채 돌지 않게).
+교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
+zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
 """
 from __future__ import annotations
 
@@ -30,8 +32,11 @@ from std_srvs.srv import Trigger
 
 from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
-from eyetoarm_amr.order_runner import NavTarget, OrderRunner, Outcome, Ports
+from eyetoarm_amr.docking import DockConfig, DockPorts, with_docking
+from eyetoarm_amr.nav2_dock_client import Nav2DockClient
+from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import load_settings
+from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -67,19 +72,30 @@ class VdaConnectorNode(Node):
             'action_timeout_s': 30.0,         # 가안
             'pose_topic': 'amcl_pose',
             'drive_to_first_node': True,      # 가안: 첫 node(출발 자리)로도 주행
-            'zone_lock_enabled': False,       # E ZoneLock 서비스 없음
+            'zone_lock_enabled': False,       # 기본 꺼짐. 켜면 E ZoneLock 서비스(§6.3)
+            'zone_lock_service': DEFAULT_SERVICE,   # E 제안 이름(12/2 안건 2)
+            'zone_lock_retry_interval_s': 1.0,  # 가안
+            'zone_lock_max_wait_s': 120.0,    # 가안: node 앞 기다림 상한
+            'zone_lock_renew_margin_s': 5.0,  # 가안: 임대 끝 이만큼 전에 갱신(SIM_TIME, E 임대 20 s 임시)
+            'zone_lock_renew_check_s': 0.5,   # 가안
+            'zone_lock_call_timeout_s': 5.0,  # 가안: 서비스 응답 기다림
+            'dock_mode': 'none',              # #522: none | nav2(B의 opennav_docking 연결 뒤)
+            'dock_action': 'dock_robot',
+            'undock_action': 'undock_robot',
+            'dock_topic': 'dock/state',       # 들기 노드 dock_check: topic이 보는 도킹 신호(가안 형식: 파레트 이름)
+            'dock_timeout_s': 120.0,          # 가안
+            'undock_timeout_s': 60.0,         # 가안
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
         g = lambda name: self.get_parameter(name).value  # noqa: E731
 
-        if g('zone_lock_enabled'):
-            raise RuntimeError('zone_lock_enabled: E의 ZoneLock 서비스가 아직 없어 켤 수 없음(§6.3)')
         period = float(g('state_period_s'))
         if not 0.0 < period <= 30.0:
             raise ValueError('state_period_s는 0 초과 30 이하(VDA: 적어도 30 s마다)')
 
         settings = load_settings(g('config_file'), g('map_id'))
+        dock_cfg = DockConfig(g('dock_mode'), settings.dock_ids)
         self._map_id = g('map_id')
         self._nav_frame = g('nav_frame')
         self._nav_wait = float(g('nav_server_wait_s'))
@@ -106,7 +122,17 @@ class VdaConnectorNode(Node):
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
         topics = TopicConfig(g('interface_name'), g('major_version'), g('manufacturer'), g('serial_number'))
         base = vm.BaseInfo(g('vda_version'), g('manufacturer'), g('serial_number'))
-        ports = Ports(navigate=self._navigate, run_action=self._run_action)
+        dock_ports = None
+        if dock_cfg.mode == 'nav2':
+            dock_client = Nav2DockClient(self, g('dock_action'), g('undock_action'), self._nav_wait,
+                                         float(g('dock_timeout_s')), float(g('undock_timeout_s')), group)
+            self._pub_dock = self.create_publisher(String, g('dock_topic'), LATCHED)
+            self._pub_dock.publish(String(data=''))                  # 시작할 때는 도킹 아님
+            dock_ports = DockPorts(dock=dock_client.dock, undock=dock_client.undock,
+                                   announce=lambda p: self._pub_dock.publish(String(data=p)))
+        self._zone_lock = self._make_zone_lock(g, settings.zone_of_node, group)
+        ports = Ports(navigate=self._navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
+                      zone_lock=self._zone_lock)
         self._core = ConnectorCore(
             topics, base,
             lambda on_change: OrderRunner(ports, settings.action_map, settings.node_table, on_change,
@@ -126,7 +152,37 @@ class VdaConnectorNode(Node):
 
         # 6) 주기 state(VDA: 사건마다 + 적어도 30 s마다)
         self.create_timer(period, self._core.publish_state, callback_group=group)
-        self.get_logger().info(f'VDA 연결부 시작: {topics.topic("order")} ← order, state 주기 {period} s')
+        self.get_logger().info(f'VDA 연결부 시작: {topics.topic("order")} ← order, state 주기 {period} s, '
+                               f'도킹 {dock_cfg.mode}')
+
+    def _make_zone_lock(self, g, zone_of_node: dict, group):
+        """zone_lock_enabled면 E ZoneLock 클라이언트(갱신 스레드 시작), 아니면 언제나 허락하는 NoZoneLock."""
+        if not g('zone_lock_enabled'):
+            return NoZoneLock()
+        if not zone_of_node:
+            raise ValueError('zone_lock_enabled인데 설정 파일 zone_lock.zones 표가 비었음(§6.3)')
+
+        timing = ZoneLockTiming(float(g('zone_lock_retry_interval_s')), float(g('zone_lock_max_wait_s')),
+                                float(g('zone_lock_renew_margin_s')), float(g('zone_lock_renew_check_s')))
+        call = RosZoneLockCall(self, g('zone_lock_service'), wait_s=self._nav_wait,
+                               timeout_s=float(g('zone_lock_call_timeout_s')), callback_group=group)
+        client = ZoneLockClient(call, lambda: self.get_clock().now().nanoseconds, zone_of_node,
+                                g('serial_number'), timing, log=self._zone_log)
+        client.start()
+        self.get_logger().info(f'교대 구역 잠금 켜짐: {g("zone_lock_service")}, 구역 node {zone_of_node}')
+        return client
+
+    def _zone_log(self, level: str, text: str) -> None:
+        """교대 구역 잠금 클라이언트의 기록을 노드 로거로 남긴다.
+
+        rclpy는 같은 호출 자리에서 심각도가 바뀌면 ValueError를 내므로(#509 들기 노드, #524 r1) 심각도마다 줄을 나눈다.
+        """
+        if level == 'info':
+            self.get_logger().info(text)
+        elif level == 'warn':
+            self.get_logger().warn(text)
+        else:
+            self.get_logger().error(text)
 
     # ── MQTT ──────────────────────────────────────────────────────────
     def _on_mqtt_connect(self, client, _userdata, _flags, rc):
@@ -145,7 +201,10 @@ class VdaConnectorNode(Node):
             self.get_logger().debug(f'MQTT 발행 못 함 rc={info.rc} {topic}')
 
     def shutdown_connection(self) -> None:
-        """정상 종료: OFFLINE을 보내고 끊는다(마지막 메시지는 안 나감)."""
+        """정상 종료: OFFLINE을 보내고 끊는다(마지막 메시지는 안 나감). 잠금 갱신도 멈춘다."""
+        close = getattr(self._zone_lock, 'close', None)
+        if close is not None:
+            close()
         try:
             info = self._mqtt.publish(self._core.topics.topic('connection'),
                                       self._core.connection_payload('OFFLINE'), qos=1, retain=True)

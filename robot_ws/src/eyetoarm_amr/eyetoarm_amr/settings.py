@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import yaml
 
@@ -25,6 +25,8 @@ class ConnectorSettings:
 
     node_table: dict[str, NavTarget]
     action_map: dict[str, str]
+    dock_ids: dict[str, str] = field(default_factory=dict)   # loadId → Nav2 dock_id(#522, 없으면 loadId 그대로)
+    zone_of_node: dict[str, str] = field(default_factory=dict)   # nodeId → 교대 구역 zone_id(§6.3, 가안)
 
 
 def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
@@ -51,7 +53,42 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
         raise ValueError('action_map은 actionType → 서비스 이름(문자열) 사전')
     action_map.update(extra)
 
-    return ConnectorSettings(table, action_map)
+    # 3) loadId → dock_id(dock_mode nav2에서 씀, 값 확인은 docking.DockConfig)
+    dock_ids = data.get('dock_ids', {}) or {}
+    if not isinstance(dock_ids, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dock_ids.items()):
+        raise ValueError('dock_ids는 loadId → dock_id(문자열) 사전')
+
+    # 4) 교대 구역 표: zone_id → [nodeId, ...]
+    zone_of_node = parse_zone_table(data.get('zone_lock', {}) or {})
+
+    return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node)
+
+
+def parse_zone_table(section: dict) -> dict[str, str]:
+    """`zone_lock: {zones: {zone_id: [nodeId, ...]}}` → nodeId → zone_id.
+
+    교대 구역 하나에 node 여럿(구역 node 목록)과 자리마다 구역 하나(12/2 안건 23)를 같은 형식으로 담는다.
+    node 하나가 두 구역에 들거나 이름이 비면 ValueError.
+    """
+    if not isinstance(section, dict):
+        raise ValueError('zone_lock은 사전')
+    zones = section.get('zones', {}) or {}
+    if not isinstance(zones, dict):
+        raise ValueError('zone_lock.zones는 zone_id → nodeId 목록 사전')
+
+    zone_of_node: dict[str, str] = {}
+    for zone_id, nodes in zones.items():
+        if not isinstance(zone_id, str) or not zone_id:
+            raise ValueError(f'zone_id가 비었거나 문자열이 아님: {zone_id!r}')
+        if not isinstance(nodes, list) or not nodes:
+            raise ValueError(f'구역 {zone_id}: nodeId 목록이 필요')
+        for node_id in nodes:
+            if not isinstance(node_id, str) or not node_id:
+                raise ValueError(f'구역 {zone_id}: nodeId가 비었거나 문자열이 아님: {node_id!r}')
+            if node_id in zone_of_node:
+                raise ValueError(f'node {node_id}가 두 구역({zone_of_node[node_id]}, {zone_id})에 있음')
+            zone_of_node[node_id] = zone_id
+    return zone_of_node
 
 
 def load_settings(path: str, default_map_id: str) -> ConnectorSettings:

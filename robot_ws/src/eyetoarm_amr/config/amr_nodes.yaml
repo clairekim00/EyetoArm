@@ -1,4 +1,9 @@
 # eyetoarm_amr 노드 매개변수. 「미정」은 근거 값이 없어 참고값·가안을 기본으로 둔 것(A 로봇 실행 상세설계 §7·§12.2).
+# 도킹 방식(#522)은 연결부·들기 노드가 같은 값을 써야 해서 모든 노드 공통으로 둔다.
+#   none(기본): 도킹 호출 없음. nav2: 연결부가 dock_robot·undock_robot을 부르고, 들기 노드는 dock_check: topic 필수.
+/**:
+  ros__parameters:
+    dock_mode: none
 /**/vda_connector:
   ros__parameters:
     mqtt_host: 127.0.0.1

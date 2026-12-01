@@ -2,6 +2,8 @@
 
 - pick(파레트): 도킹 확인 → 붙이기 → `pallet/<p>/state`로 붙음 확인 → 들기 판 올림 → 위치 확인
 - drop(파레트): 들기 판 내림 → 위치 확인 → `pallet/<p>/detach` → 떨어짐 확인
+- `lift/load_state`의 `lifted`(BA-02, #522): 붙음 확인 뒤 false → 올림 확인 뒤 true → 내리기 명령 때 false.
+  외곽을 바꾸는 쪽(담당자 B)이 「들기 완료」를 이 값으로 안다. `attached`·`pallet_id` 뜻은 그대로다.
 
 #506(Gazebo Harmonic 8.15) 확인 결과:
 - DetachableJoint를 로봇 SDF에 넣으면 불러오는 순간 붙는다. 그래서 파레트마다 **처음 붙일 때는** 실행 중
@@ -72,7 +74,7 @@ class LiftSequencer:
     def __init__(self, cfg: LiftConfig, io: LiftIO,
                  on_load_change: Callable[[str | None], None] = lambda p: None,
                  monotonic: Callable[[], float] = time.monotonic):
-        """on_load_change(붙은 파레트 또는 None)는 붙은 파레트가 바뀔 때마다."""
+        """on_load_change(붙은 파레트 또는 None)는 붙은 파레트나 들림(lifted)이 바뀔 때마다."""
         self._cfg = cfg
         self._io = io
         self._on_load_change = on_load_change
@@ -82,6 +84,7 @@ class LiftSequencer:
         self._attached: dict[str, bool | None] = {p: None for p in cfg.pallets}   # None = 상태 못 받음
         self._plugin_added: set[str] = set()
         self._lift_pos: float | None = None
+        self._lifted = False                     # 붙은 파레트를 올림 확인까지 마쳤는지(BA-02)
 
     # ── 입력 ─────────────────────────────────────────────────────────
     def on_pallet_state(self, pallet: str, text: str) -> None:
@@ -96,6 +99,8 @@ class LiftSequencer:
             if self._attached[pallet]:
                 self._plugin_added.add(pallet)          # 붙음을 받았으면 플러그인은 이미 있음
             after = self._holding_locked()
+            if after != before:
+                self._lifted = False                    # 붙은 파레트가 바뀌거나 떨어지면 들림도 풂
             self._cond.notify_all()
         if after != before:
             self._on_load_change(after)
@@ -117,10 +122,27 @@ class LiftSequencer:
         with self._cond:
             return self._holding_locked()
 
+    @property
+    def lifted(self) -> bool:
+        """붙은 파레트를 올림 확인까지 마쳤는지."""
+        with self._cond:
+            return self._lifted
+
     def load_state_json(self) -> str:
-        """`lift/load_state`로 낼 JSON(attached, pallet_id)."""
-        held = self.holding
-        return json.dumps({'attached': held is not None, 'pallet_id': held})
+        """`lift/load_state`로 낼 JSON(attached, pallet_id, lifted)."""
+        with self._cond:
+            held = self._holding_locked()
+            lifted = self._lifted and held is not None
+        return json.dumps({'attached': held is not None, 'pallet_id': held, 'lifted': lifted})
+
+    def _set_lifted(self, value: bool) -> None:
+        """들림 값을 바꾸고, 바뀌었으면 알린다(알림은 잠금 밖에서)."""
+        with self._cond:
+            changed = self._lifted != value
+            self._lifted = value
+            held = self._holding_locked()
+        if changed:
+            self._on_load_change(held)
 
     # ── 기다리기 ──────────────────────────────────────────────────────
     def _lift_near(self, target: float) -> Callable[[], bool]:
@@ -176,6 +198,9 @@ class LiftSequencer:
             self._io.publish_lift(cfg.lift_up_m)
             if not self._wait(self._lift_near(cfg.lift_up_m), cfg.lift_timeout_s):
                 return LiftResult(False, f'들기 판 올림 시간 초과({cfg.lift_timeout_s} s, {self._lift_pos} m), 붙은 채')
+
+            # 5) 올림 확인 = 들기 완료 알림(lifted true)
+            self._set_lifted(True)
             return LiftResult(True, f'{pallet} 붙임·올림({why})')
         finally:
             self._busy.release()
@@ -193,7 +218,8 @@ class LiftSequencer:
             if self.holding != pallet:
                 return LiftResult(False, f'{pallet}가 붙어 있지 않음(붙은 것: {self.holding})')
 
-            # 2) 들기 판 내림
+            # 2) 들기 판 내림(명령과 함께 lifted false 알림)
+            self._set_lifted(False)
             self._io.publish_lift(cfg.lift_down_m)
             if not self._wait(self._lift_near(cfg.lift_down_m), cfg.lift_timeout_s):
                 return LiftResult(False, f'들기 판 내림 시간 초과({cfg.lift_timeout_s} s), 붙은 채')
