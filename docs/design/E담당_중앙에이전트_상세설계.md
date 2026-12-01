@@ -10,6 +10,7 @@
 | 0.1 (코드 확인) | 2026-12-01 | main `9077f8a`의 C 실행 관리자 코드 확인 반영: §4.2에 `get_run` 지금 모습과 `e_stop_latched`·`recovery_required` 필드, §4.4에 개수 발행 코드가 없음과 **너트에는 C 상자 도착 확인이 없음**(근거 결정은 협업 요청 EA-03), 팀 회의 결정 너트 개수 기본값 10개, §11 담당자 A 줄 |
 | 0.1 (메시지 초안) | 2026-12-01 | §3.1 E가 내는 메시지·서비스 초안 추가(`eyetoarm_interfaces`에 9개 파일, 빌드 확인). 이름·필드는 §4·§5, 협업 요청 EX-01·EC-01·EC-03 그대로이고 `BinInfo.msg` 하나를 더함 |
 | 0.1 (A 회신 반영) | 2026-12-01 | 담당자 A 회신(협업 요청 EA-01~EA-06·EX-01·EX-02)과 계획 문서 v2.5 반영. **파레트 하나에 상자 하나**(§2·§4.4·§4.5·§5.3), **놓을 상자 표 종류별 세대**(§4.7), 최대 개수 = 대시보드 설정(기본 10)·「꽉 참에 가까움」 = 담당자 D(§2·§4.4), 너트 개수 = 공급기 감지(§4.4), `get_run` 필드 확정(§4.2), `~/recover_run`·`~/set_sort_plan`(§5.3·§8.1), `BinCount`(§4.4), 잠금 임대 갱신·넘김 요청(§4.6·§7), VDA 처리 확정(§5.4), 이동 로봇 실패 표 확정(§8.2), §3.1 메시지 수정, §11·§12 상태 갱신 |
+| 0.1 (C GUI 맞춤) | 2026-12-01 | [C GUI 상세설계](C담당_GUI_상세설계.md) 0.1 확인 반영: 대시보드가 Windows 앱이라 화면 ↔ E는 **MQTT 경유(JSON)**로 제안(§3.1 「화면 연결」), `AgentCommand.request_id`·`AgentStatus.status_seq` 추가, 복구 두 갈래(분류 팔 = TCP 서버 → C, 이동 로봇 작업 = E `RETRY`/`CANCEL`) |
 
 기준 문서: [시스템 계획](../architecture/시스템_아키텍처_및_프로젝트_계획.md) §2.1(분류 팔 상태의 주인·복구 승인 규칙), §2.8~§2.8.3, §3 「4~5주차 담당 확정」, §8·§9, §10.6.
 
@@ -63,13 +64,15 @@
 | `/central_agent/place_table` | `msg/PlaceTable` (`PlaceTableEntry[]`) | E → 담당자 A·B·D | 부품 종류별 상자와 **종류별 세대**(`active=false`면 교체 중). 1 s마다 다시 발행, 3 s 못 받으면 오래됨(값은 12/2 계약) | §4.7, EX-01 |
 | `/central_agent/zone_lock` | `srv/ZoneLock` | 분류 팔·이동 로봇 연결부 → E | `ACQUIRE`/`RELEASE`. 같은 `lease_id`로 `ACQUIRE`하면 임대 연장(분류 팔은 실행 중 이렇게 쥠). 거절 사유 `QUEUED`·`HELD_BY_OTHER`·`UNKNOWN_ZONE`·`LEASE_MISMATCH`·`AGENT_OFF` | §4.6·§7, EX-01 |
 | `/central_agent/zone_lock_state` | `msg/ZoneLockState` | E → 모두 | 보유자·임대 끝·우선 쪽·대기 줄·**넘김 요청**(`handover_requested`) | §4.6, EX-01 회신 |
-| `/central_agent/command` | `srv/AgentCommand` | 화면 → E | `START`·`PAUSE`·`RESUME`·`STOP`·`SET_AUTO_RECOVERY`·`RETRY`·`CANCEL`·**`SET_MAX_COUNT`**(부품 종류별 최대 개수, E 제안). 응답에 바뀐 `mode`·`run_id` | §4.1, EC-01, 계획 v2.5 값 미결 표 |
-| `/central_agent/status` | `msg/AgentStatus` (`AgentTask[]`·`PalletInfo[]`(`BinInfo` 하나)·`ZoneLockState[]`) | E → 화면 | 운전 상태, 작업 목록, 파레트 등록부와 상자 개수·최대 개수·채움 정도, 잠금, 사용자 결정 대기 | §4·§5·§10, EC-03 |
+| `/central_agent/command` | `srv/AgentCommand` | 화면 → E | `START`·`PAUSE`·`RESUME`·`STOP`·`SET_AUTO_RECOVERY`·`RETRY`·`CANCEL`·**`SET_MAX_COUNT`**(부품 종류별 최대 개수, E 제안). `request_id`로 중복 요청을 걸러 같은 응답만 다시 줌. 응답에 바뀐 `mode`·`run_id` | §4.1, EC-01, 계획 v2.5 값 미결 표 |
+| `/central_agent/status` | `msg/AgentStatus` (`AgentTask[]`·`PalletInfo[]`(`BinInfo` 하나)·`ZoneLockState[]`) | E → 화면 | 운전 상태, 작업 목록, 파레트 등록부와 상자 개수·최대 개수·채움 정도, 잠금, 사용자 결정 대기. 매번 전체 스냅샷, 순번 `status_seq` | §4·§5·§10, EC-03 |
 
 - **시각:** 모든 `*_stamp_ns`·`lease_until_ns`는 SIM_TIME ns입니다(기존 `SortPart`와 같음). 시뮬이 멈추면 임대도 멈춥니다. `AgentStatus`에만 평가용 `wall_ns`를 더 둡니다.
 - **문자열 상수:** 상태·종류 값은 기존 메시지처럼 문자열로 둡니다. 서비스 명령 이름은 상수(`AgentCommand.START` 등)로도 넣었습니다.
 - **QoS 제안:** 놓을 상자 표와 잠금 상태는 reliable·transient local·depth 1입니다. 늦게 켜진 쪽도 마지막 값을 바로 받습니다.
-- **최대 개수 전달(E 제안, 담당자 C와 정할 것, 협업 요청 EC-04):** 대시보드가 `AgentCommand`의 `SET_MAX_COUNT`로 부품 종류(`part_class`)와 값(`max_count`)을 보냅니다. **상자(`bin_id`)가 아니라 부품 종류로 받는 이유:** 파레트를 바꾸면 상자가 바뀌는데, 같은 종류의 상자는 크기가 같아 최대 개수도 같기 때문입니다. 받은 값은 그 종류의 모든 상자(교체로 새로 들어오는 상자 포함)에 씁니다. 상한(담당자 D)을 넘으면 거절(`OVER_LIMIT`)합니다. 받기 전에는 기본값 10을 씁니다. 지금 값은 `AgentStatus`의 `BinInfo.max_count`로 화면에 돌려줍니다.
+- **화면 연결(E 제안, 담당자 C와 정할 것, 협업 요청 EC-01·EC-03):** 대시보드는 Windows PySide6 앱이라([C GUI 상세설계](C담당_GUI_상세설계.md) §1·§4) ROS 2 서비스를 직접 부르기 어렵습니다. 그래서 화면 ↔ E는 VDA와 같은 **MQTT 브로커**로 JSON을 주고받고, E 노드가 위 ROS 정의와 같은 내용으로 옮깁니다. 토픽(제안, VDA 토픽과 따로): `eyetoarm/agent/command`(화면 → E, `AgentCommand` 요청 필드), `eyetoarm/agent/command_reply`(E → 화면, 응답 필드), `eyetoarm/agent/status`(E → 화면, `AgentStatus`, retained). 같은 `request_id`가 다시 오면 다시 실행하지 않고 같은 응답만 보냅니다. 상태는 매번 전체 스냅샷이라 재접속하면 retained 값으로 바로 맞춰지고, `status_seq`로 옛 스냅샷을 버립니다. ROS 정의는 ROS 쪽(담당자 A 등)이 그대로 씁니다.
+- **복구는 두 갈래(EC-03):** 분류 팔 잠금의 사용자 복구는 지금처럼 TCP 서버 → C 실행 관리자로 가고 E는 대기만 보여 줍니다(`arm_lock_waiting_user`·`arm_lock_cause`). 이동 로봇 작업 실패와 너트 교체 확인은 E의 `RETRY`/`CANCEL`로 받습니다.
+- **최대 개수 전달(E 제안, 담당자 C와 정할 것, 협업 요청 EC-04):** 대시보드가 명령(MQTT, ROS 쪽은 `AgentCommand`)의 `SET_MAX_COUNT`로 부품 종류(`part_class`)와 값(`max_count`)을 보냅니다. **상자(`bin_id`)가 아니라 부품 종류로 받는 이유:** 파레트를 바꾸면 상자가 바뀌는데, 같은 종류의 상자는 크기가 같아 최대 개수도 같기 때문입니다. 받은 값은 그 종류의 모든 상자(교체로 새로 들어오는 상자 포함)에 씁니다. 상한(담당자 D)을 넘으면 거절(`OVER_LIMIT`)합니다. 받기 전에는 기본값 10을 씁니다. 지금 값은 `AgentStatus`의 `BinInfo.max_count`로 화면에 돌려줍니다.
 - **E가 받는 것(담당자 A가 정의):** `BinCount.msg`(상자 개수), `GetSortRun.srv` 확장 필드, `RecoverRun.srv`(`~/recover_run`), 분류 계획 수정안(`~/set_sort_plan`). 모두 `eyetoarm_interfaces`에 담당자 A가 넣습니다(협업 요청 EA-01~EA-03 회신).
 - **아직 넣지 않은 것:** 이동 로봇 요약(위치·배터리·이용 가능 상태)입니다. 화면이 VDA `state`를 직접 읽을지 E가 요약해 줄지는 EC-03 회신을 보고 정합니다.
 
@@ -424,7 +427,8 @@ E 제안 표가 계획 문서 §2.1에 그대로 들어갔습니다(협업 요�
 | 작업 수락 시간 초과, 로봇 끊김 허용 시간 | 정할 것(한 번 운반 시간을 잰 뒤) | E |
 | `STAGE` 자리 유무 | 있다고 가정(종류마다 하나) | 담당자 D |
 | 「꽉 참에 가까움」 값이 오기 전 임시값 | `max_count − 3` | E(담당자 D 값이 오면 바꿈) |
-| 최대 개수 전달 경로 | `AgentCommand` `SET_MAX_COUNT`, 부품 종류별 | E·담당자 C(EC-04) |
+| 화면 ↔ E 연결 | MQTT 경유 JSON(`eyetoarm/agent/*`) | E·담당자 C(EC-01·EC-03) |
+| 최대 개수 전달 경로 | MQTT 명령 `SET_MAX_COUNT`, 부품 종류별 | E·담당자 C(EC-04) |
 | 너트 파레트 교체 중 처리 | 벨트 정지가 정해지기 전에는 사용자 확인 뒤 진행 | 12/2 계약(담당자 A) |
 | 자동 복구 실행 전체 상한 | 설정값, 기본 3 | 계획 값 미결(담당자 A) |
 | 상태 저장 파일 위치 | `data/central_agent/state.json` | E |
