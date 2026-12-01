@@ -56,12 +56,12 @@
    - 담당자별 줄인 메시지와 PR #215 링크를 팀 채팅에 올림.
    - 우선 회신 8건(EA-01·02·03, EC-01·02, ED-01, EX-01·02)은 **12/2 오후까지** 답을 부탁한다고 적음.
    - 가능하면 12/2에 15~30분 짧은 계약 회의를 잡음(A·C·D만 있어도 됨).
-2. [ ] **개발 환경 확인** (1시간, 계획서 §2.5)
+2. [x] **개발 환경 확인** (1시간, 계획서 §2.5) — 완료(2026-12-01): Ubuntu 24.04.5, ROS 2 Jazzy, `eyetoarm_interfaces` 빌드 성공, mosquitto 2.0.18·paho-mqtt 1.6.1(apt) 설치, 서비스 `active`, CLI·paho 주고받기 성공
    - ROS 2 Jazzy 불러오기: `source /opt/ros/jazzy/setup.bash` 뒤 `ros2 --help`가 되는지.
    - 저장소 작업공간 빌드: `cd robot_ws && colcon build --packages-select eyetoarm_interfaces` 성공, `source install/setup.bash` 뒤 `ros2 interface show eyetoarm_interfaces/srv/GetSortRun`이 보이는지.
    - MQTT: `sudo apt install -y mosquitto mosquitto-clients python3-paho-mqtt` → `systemctl is-active mosquitto`가 `active`인지, 터미널 둘로 `mosquitto_sub -t test` / `mosquitto_pub -t test -m hi` 주고받기. 판 확인(계획서 기준 mosquitto 2.0.18, paho-mqtt 1.6.1 — pip 2.x와 사용법이 다름).
    - 결과(판·성공 여부)를 §9 진행 기록에 적음.
-3. [ ] **분류 쪽 지금 모습 파악** (1시간)
+3. [x] **분류 쪽 지금 모습 파악** (1시간) — 완료(2026-12-01): `get_run`은 잠금 플래그를 내지 않음, 개수 발행 코드 없음, **너트는 C 도착 확인이 없음** → 협업 요청 0.2 EA-01·EA-03, 상세설계 §4.2·§4.4에 반영
    - `robot_ws/src/eyetoarm_interfaces/srv/GetSortRun.srv`, `action/SortPart.action` 읽기.
    - `robot_ws/src/robot_server_package/robot_server_package/sort_manager.py`에서 `get_run` 서비스와 상자 도착 확인·수량 집계가 어디서 일어나는지 찾음 → EA-01·EA-03 회신이 오면 어디에 붙을지 미리 알기.
    - 가능하면 `scripts/c_stack.launch.py`로 분류를 한 번 돌려 보고 `ros2 service call`로 `get_run` 응답을 직접 확인.
@@ -258,7 +258,7 @@ robot_ws/src/central_agent/
 
 | 날짜 | 한 것 | 걸린 시간 | 못 한 것·이유 | 다음 날 바꿀 것 |
 |---|---|---|---|---|
-| 12/1 | 상세설계 0.1, 협업 요청 0.1, PR #215 | | | |
+| 12/1 | 상세설계 0.1, 협업 요청 0.1, PR #215·#216, 환경 확인 완료(ROS 2 Jazzy·`eyetoarm_interfaces` 빌드·Gazebo 패키지·mosquitto 2.0.18·paho-mqtt 1.6.1 주고받기), 분류 쪽 코드 파악(너트 개수 근거 없음 발견 → EA-03 질문 추가, 팀 회의에서 너트 개수 기본값 10개로 결정) | | | |
 | 12/2 | | | | |
 | 12/3 | | | | |
 | 12/4 | | | | |
