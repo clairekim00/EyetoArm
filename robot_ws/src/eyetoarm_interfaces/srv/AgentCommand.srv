@@ -1,0 +1,21 @@
+# Screen (C, communication/screen) -> E command, service /central_agent/command (proposed).
+# E design 4.1, collab request EC-01. DRAFT.
+# Whether the screen calls this directly over ROS 2 or through the TCP server is open (EC-01).
+
+string START=START
+string PAUSE=PAUSE
+string RESUME=RESUME
+string STOP=STOP
+string SET_AUTO_RECOVERY=SET_AUTO_RECOVERY
+string RETRY=RETRY
+string CANCEL=CANCEL
+
+string command                   # one of the constants above
+string task_id                   # RETRY | CANCEL only
+bool flag                        # SET_AUTO_RECOVERY only: true = on
+string requester                 # who sent it (log / "who started recovery"), e.g. GUI
+---
+bool accepted
+string reason                    # empty when accepted, e.g. BAD_STATE | UNKNOWN_TASK | BAD_COMMAND
+string mode                      # mode after this command: OFF | RUNNING | PAUSED | STOPPING
+string run_id                    # current run id (new on each accepted START)

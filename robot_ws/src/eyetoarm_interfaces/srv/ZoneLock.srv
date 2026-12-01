@@ -1,0 +1,21 @@
+# Handover zone lock (A arm executor / A AMR adapter -> E), service /central_agent/zone_lock (proposed).
+# E design 4.6 and 7, collab request EX-01. DRAFT.
+# - ACQUIRE: ask for the zone. Sent again with the held lease_id it renews the lease.
+# - RELEASE: give it back (arm: only after finishing the held part and leaving the zone).
+# - Times are SIM_TIME ns, so a paused simulation does not expire leases.
+# - After lease expiry E hands the zone to the other side only after it confirms the holder left the zone.
+
+string ACQUIRE=ACQUIRE
+string RELEASE=RELEASE
+
+string zone_id                   # e.g. HANDOVER_BOLT (zone list from D)
+string requester                 # ARM | AMR
+string serial                    # AMR serialNumber; empty for ARM
+string action                    # ACQUIRE | RELEASE
+string lease_id                  # RELEASE / renew: the held lease; empty for a new ACQUIRE
+---
+bool granted                     # ACQUIRE: lease given or renewed. RELEASE: release accepted
+string lease_id                  # valid when granted
+int64 lease_until_ns             # SIM_TIME; 0 if not granted
+string holder                    # current holder after this call: NONE | ARM | AMR
+string reason                    # empty when granted. QUEUED | HELD_BY_OTHER | UNKNOWN_ZONE | LEASE_MISMATCH | AGENT_OFF

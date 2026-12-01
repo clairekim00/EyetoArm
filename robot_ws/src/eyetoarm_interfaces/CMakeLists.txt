@@ -11,8 +11,17 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CenterOverlay.msg"
   "msg/TrackState.msg"
   "msg/TrackStateArray.msg"
+  "msg/PlaceTableEntry.msg"
+  "msg/PlaceTable.msg"
+  "msg/ZoneLockState.msg"
+  "msg/AgentTask.msg"
+  "msg/BinInfo.msg"
+  "msg/PalletInfo.msg"
+  "msg/AgentStatus.msg"
   "action/SortPart.action"
   "srv/GetSortRun.srv"
+  "srv/ZoneLock.srv"
+  "srv/AgentCommand.srv"
   DEPENDENCIES action_msgs sensor_msgs
 )
 

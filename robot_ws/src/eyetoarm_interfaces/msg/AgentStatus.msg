@@ -1,0 +1,17 @@
+# Central agent status (E -> screen), topic /central_agent/status (proposed). E design 4 and 10, EC-03. DRAFT.
+# Published on change and every 1 s. Items, rate and which side the screen reads counts from: EC-03.
+
+int64 stamp_ns                   # SIM_TIME
+int64 wall_ns                    # wall clock (evaluation logs use both)
+string mode                      # OFF | RUNNING | PAUSED | STOPPING
+string run_id
+bool auto_recovery               # auto recovery switch (plan 2.1), default false
+uint32 auto_recovery_used        # auto recoveries used in this run
+AgentTask[] tasks                # open tasks + tasks finished in the last few seconds
+PalletInfo[] pallets
+ZoneLockState[] zone_locks
+uint64 place_table_generation
+# waiting for a user decision ("사용자 승인 대기" on the screen)
+string[] blocked_task_ids        # tasks in BLOCKED
+bool arm_lock_waiting_user       # arm is locked and auto recovery is not allowed / already used
+string arm_lock_cause            # lock_cause from C get_run (EA-01); empty if not locked
