@@ -1,0 +1,120 @@
+"""작업 상태 기계 시험 (E 상세설계 §5.2, 작업계획 12/4)."""
+
+from pathlib import Path
+
+import pytest
+
+from central_agent import tasks
+from central_agent.config import load_config
+from central_agent.model import PalletState as P, Priority, TaskKind, TaskState as T
+from central_agent.registry import RegistryError, build_world, set_state
+from central_agent.tasks import TaskError
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
+
+
+@pytest.fixture
+def world():
+    return build_world(load_config(CONFIG_DIR))
+
+
+def staging_task(world):
+    """P4: STORE_1 → STAGE_BOLT_A (교대 구역 밖)."""
+    return tasks.new_task(world, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, 0, pallet_id='P4',
+                          from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state=P.STAGED)
+
+
+def removal_task(world):
+    """P1(꽉 참): CELL_BOLT_A → DRAIN (교대 구역 자리를 지남)."""
+    set_state(world, 'P1', P.FULL_WAITING)
+    return tasks.new_task(world, TaskKind.MOVE_PALLET, Priority.SWAP, 0, pallet_id='P1',
+                          from_slot='CELL_BOLT_A', to_slot='DRAIN', target_state=P.AT_DRAIN,
+                          zone_id='HANDOVER')
+
+
+def test_new_task_numbering(world):
+    a, b = staging_task(world), staging_task(world)
+    assert (a.task_id, b.task_id) == ('T1', 'T2') and a.state == T.PENDING
+
+
+def test_assign_reserves_target_and_waits_for_lock(world):
+    t = removal_task(world)
+    tasks.assign(world, t, 'amr_1', 1)
+    assert t.state == T.WAIT_LOCK and t.robot == 'amr_1'
+    assert world.slots['DRAIN'].reserved_by == t.task_id
+    s = staging_task(world)
+    tasks.assign(world, s, 'amr_1', 1)
+    assert s.state == T.ASSIGNED                       # 교대 구역 밖이면 바로 보낼 수 있음
+
+
+@pytest.mark.parametrize('start,new', [(T.PENDING, T.RUNNING), (T.PENDING, T.SUCCEEDED),
+                                       (T.DISPATCHED, T.SUCCEEDED), (T.SUCCEEDED, T.PENDING),
+                                       (T.CANCELED, T.PENDING), (T.BLOCKED, T.RUNNING)])
+def test_invalid_transitions_raise(world, start, new):
+    t = staging_task(world)
+    t.state = start
+    with pytest.raises(TaskError, match='허용되지 않음'):
+        tasks._move(t, new, 0)
+
+
+def test_success_moves_pallet_and_clears_reservation(world):
+    t = staging_task(world)
+    tasks.assign(world, t, 'amr_1', 1)
+    tasks.dispatch(t, 2)
+    assert t.order_id == 'T1#1' and t.state == T.DISPATCHED
+    tasks.mark_running(t, 3)
+    tasks.mark_attached(world, t)
+    assert world.pallets['P4'].state == P.IN_TRANSIT
+    assert world.slots['STORE_1'].occupied_by is None
+    tasks.succeed(world, t, 4)
+    s = world.slots['STAGE_BOLT_A']
+    assert (s.occupied_by, s.reserved_by) == ('P4', None)
+    assert world.pallets['P4'].state == P.STAGED and t.state == T.SUCCEEDED and t.finished_ns == 4
+
+
+def test_fail_before_attach_then_retry_gets_new_order_id(world):
+    t = staging_task(world)
+    tasks.assign(world, t, 'amr_1', 1)
+    tasks.dispatch(t, 2)
+    tasks.fail(world, t, 3, 'DOCKING_FAILED')
+    assert world.slots['STAGE_BOLT_A'].reserved_by is None       # 도착 예약 해제
+    assert world.pallets['P4'].slot_id == 'STORE_1'              # 파레트는 그대로
+    tasks.retry(world, t, 4)
+    tasks.assign(world, t, 'amr_1', 5)
+    tasks.dispatch(t, 6)
+    assert t.order_id == 'T1#2' and t.attempts == 2              # 재시도는 새 orderId
+
+
+def test_fail_after_attach_keeps_pallet_on_robot(world):
+    t = removal_task(world)
+    tasks.assign(world, t, 'amr_1', 1)
+    tasks.dispatch(t, 2)
+    tasks.mark_running(t, 3)
+    tasks.mark_attached(world, t)
+    tasks.fail(world, t, 4, 'DRIVE_FAILED')
+    p = world.pallets['P1']
+    assert (p.state, p.on_robot, p.slot_id) == (P.IN_TRANSIT, 'amr_1', None)
+    assert world.slots['DRAIN'].reserved_by is None
+    with pytest.raises(TaskError, match='사용자 복구'):
+        tasks.retry(world, t, 5)
+    tasks.block(t, 5)
+    with pytest.raises(TaskError, match='취소할 수 없음'):
+        tasks.cancel(world, t, 6)
+
+
+def test_unassign_and_cancel_release_reservation(world):
+    t = staging_task(world)
+    tasks.assign(world, t, 'amr_1', 1)
+    tasks.unassign(world, t, 2, 'FAULT')
+    assert t.state == T.PENDING and t.robot == '' and t.fail_reason == 'FAULT'
+    assert world.slots['STAGE_BOLT_A'].reserved_by is None
+    tasks.assign(world, t, 'amr_1', 3)
+    tasks.cancel(world, t, 4, 'STOPPING')
+    assert t.state == T.CANCELED and world.slots['STAGE_BOLT_A'].reserved_by is None
+
+
+def test_success_into_occupied_slot_raises(world):
+    t = tasks.new_task(world, TaskKind.MOVE_PALLET, Priority.SWAP, 0, pallet_id='P4',
+                       from_slot='STORE_1', to_slot='STORE_2', target_state=P.EMPTY_READY)
+    with pytest.raises(RegistryError):
+        tasks.assign(world, t, 'amr_1', 1)              # P5가 있는 자리는 예약도 안 됨
