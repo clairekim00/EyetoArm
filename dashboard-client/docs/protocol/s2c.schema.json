@@ -1,132 +1,542 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://eyetoarm.local/tcp/1.1/s2c.schema.json",
-  "title": "EyetoArm TCP 1.1 — server to client",
-  "description": "STATUS. 패킷 정의서 v1.0 §4.6·§4.7·§6. 종류 판별: state 있음 = 명령 상태, state 없고 code 있음 = 거부·형식 오류, 둘 다 없음 = 준비 응답.",
+  "$id": "https://eyetoarm.local/tcp/s2c.schema.json",
+  "title": "EyetoArm TCP 1.1·1.2 — server to client",
+  "description": "1.1: STATUS(정의서 §4.6·§4.7·§6). 1.2: RUN_STATUS, E_STOP_STATUS, 무ID STATUS(정의서 §14). 줄마다 version으로 나눠 검사한다.",
   "type": "object",
-  "required": ["version", "type", "robot_ready", "not_ready_reasons", "active_command_id", "server_time_ms"],
-  "additionalProperties": false,
-  "properties": {
-    "version": { "const": "1.1" },
-    "type": { "const": "STATUS" },
-    "command_id": { "$ref": "#/$defs/uuid_v4" },
-    "state": { "enum": ["ACK", "PLANNING", "MOVING", "REACHED", "FAILED"] },
-    "stage": { "enum": ["PLANNING", "EXECUTION", "REACH_CHECK", "RECOVERY"] },
-    "code": { "enum": [
-      "BAD_FORMAT", "BAD_VALUE", "OUT_OF_WORKSPACE", "ID_CONFLICT", "BUSY", "NOT_READY", "UNKNOWN_COMMAND",
-      "PLAN_FAILED", "EXEC_FAILED", "FEEDBACK_LOST", "REACH_TOLERANCE", "CANCELLED", "CANCEL_UNCONFIRMED", "SERVER_RESTARTED", "LOG_WRITE_FAILED"
-    ] },
-    "detail": { "type": "string", "maxLength": 256 },
-    "robot_ready": { "type": "boolean" },
-    "not_ready_reasons": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": { "enum": [
-        "COMMAND_ACTIVE", "ROS_DISCONNECTED", "SIM_PAUSED", "CONTROLLER_INACTIVE", "TRAJECTORY_ACTIVE",
-        "ACTION_STATUS_UNKNOWN", "FEEDBACK_STALE", "NOT_STOPPED", "SCENE_NOT_READY", "RECOVERING", "RECOVERY_FAILED", "LOG_UNAVAILABLE"
-      ] }
-    },
-    "active_command_id": {
-      "anyOf": [ { "$ref": "#/$defs/uuid_v4" }, { "type": "null" } ]
-    },
-    "server_time_ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-    "reach_error": {
-      "type": "object",
-      "required": ["position_mm", "rotation_deg"],
-      "additionalProperties": false,
-      "properties": {
-        "position_mm": { "type": "number", "minimum": 0 },
-        "rotation_deg": { "type": "number", "minimum": 0 }
-      }
-    }
-  },
+  "required": ["version", "type"],
+  "properties": {"version": {"enum": ["1.1", "1.2"]}, "type": {"enum": ["STATUS", "RUN_STATUS", "E_STOP_STATUS"]}},
   "allOf": [
     {
-      "$comment": "명령 상태에는 command_id가 반드시 있다",
-      "if": { "required": ["state"] },
-      "then": { "required": ["command_id"] }
+      "if": {"properties": {"version": {"const": "1.1"}}, "required": ["version"]},
+      "then": {"$ref": "#/$defs/v11"}
     },
     {
-      "$comment": "command_id만 있고 state도 code도 없는 응답은 없다",
-      "if": { "required": ["command_id"], "not": { "required": ["state"] } },
-      "then": { "required": ["code"] }
-    },
-    {
-      "$comment": "FAILED에는 stage와 실패 코드가 있다. FAILED가 아니면 stage가 없다",
-      "if": { "required": ["state"], "properties": { "state": { "const": "FAILED" } } },
-      "then": {
-        "required": ["stage", "code"],
-        "properties": { "code": { "enum": [
-          "PLAN_FAILED", "EXEC_FAILED", "FEEDBACK_LOST", "REACH_TOLERANCE", "CANCELLED", "CANCEL_UNCONFIRMED", "SERVER_RESTARTED", "LOG_WRITE_FAILED"
-        ] } }
-      },
-      "else": { "not": { "required": ["stage"] } }
-    },
-    {
-      "$comment": "진행·도달 상태에는 code가 없다",
-      "if": { "required": ["state"], "properties": { "state": { "enum": ["ACK", "PLANNING", "MOVING", "REACHED"] } } },
-      "then": { "not": { "required": ["code"] } }
-    },
-    {
-      "$comment": "state가 없을 때 code는 거부·형식 오류 코드만",
-      "if": { "not": { "required": ["state"] }, "required": ["code"] },
-      "then": { "properties": { "code": { "enum": [
-        "BAD_FORMAT", "BAD_VALUE", "OUT_OF_WORKSPACE", "ID_CONFLICT", "BUSY", "NOT_READY", "UNKNOWN_COMMAND"
-      ] } } }
-    },
-    {
-      "$comment": "BAD_FORMAT 외의 거부에는 거부한 command_id가 있다",
       "if": {
-        "not": { "required": ["state"] },
-        "required": ["code"],
-        "properties": { "code": { "not": { "const": "BAD_FORMAT" } } }
+        "properties": {"version": {"const": "1.2"}, "type": {"const": "RUN_STATUS"}},
+        "required": ["version", "type"]
       },
-      "then": { "required": ["command_id"] }
+      "then": {"$ref": "#/$defs/run_status"}
     },
     {
-      "$comment": "reach_error는 REACHED 또는 stage=REACH_CHECK일 때만, 그때는 필수",
-      "if": { "anyOf": [
-        { "required": ["state"], "properties": { "state": { "const": "REACHED" } } },
-        { "required": ["stage"], "properties": { "stage": { "const": "REACH_CHECK" } } }
-      ] },
-      "then": { "required": ["reach_error"] },
-      "else": { "not": { "required": ["reach_error"] } }
-    },
-    { "if": { "required": ["code"], "properties": { "code": { "const": "PLAN_FAILED" } } }, "then": { "properties": { "stage": { "const": "PLANNING" } } } },
-    { "if": { "required": ["code"], "properties": { "code": { "const": "CANCELLED" } } }, "then": { "properties": { "stage": { "enum": ["PLANNING", "EXECUTION"] } } } },
-    { "if": { "required": ["code"], "properties": { "code": { "enum": ["EXEC_FAILED", "FEEDBACK_LOST", "CANCEL_UNCONFIRMED"] } } }, "then": { "properties": { "stage": { "const": "EXECUTION" } } } },
-    { "if": { "required": ["code"], "properties": { "code": { "const": "REACH_TOLERANCE" } } }, "then": { "properties": { "stage": { "const": "REACH_CHECK" } } } },
-    { "if": { "required": ["code"], "properties": { "code": { "const": "SERVER_RESTARTED" } } }, "then": { "properties": { "stage": { "const": "RECOVERY" } } } },
-    { "if": { "required": ["code"], "properties": { "code": { "const": "LOG_WRITE_FAILED" } } }, "then": { "properties": { "stage": { "const": "PLANNING" } } } },
-    {
-      "$comment": "robot_ready=true이면 사유 없음, false이면 사유 1개 이상",
-      "if": { "properties": { "robot_ready": { "const": true } } },
-      "then": { "properties": { "not_ready_reasons": { "maxItems": 0 } } },
-      "else": { "properties": { "not_ready_reasons": { "minItems": 1 } } }
+      "if": {
+        "properties": {"version": {"const": "1.2"}, "type": {"const": "E_STOP_STATUS"}},
+        "required": ["version", "type"]
+      },
+      "then": {"$ref": "#/$defs/e_stop_status"}
     },
     {
-      "$comment": "슬롯 점유 ⇔ COMMAND_ACTIVE",
-      "if": { "properties": { "active_command_id": { "type": "string" } } },
-      "then": { "properties": {
-        "robot_ready": { "const": false },
-        "not_ready_reasons": { "contains": { "const": "COMMAND_ACTIVE" } }
-      } },
-      "else": { "properties": { "not_ready_reasons": { "not": { "contains": { "const": "COMMAND_ACTIVE" } } } } }
-    },
-    {
-      "$comment": "NOT_READY 거부는 준비 상태가 아닐 때만, BUSY는 슬롯이 차 있을 때만",
-      "if": { "required": ["code"], "properties": { "code": { "const": "NOT_READY" } } },
-      "then": { "properties": { "robot_ready": { "const": false } } }
-    },
-    {
-      "if": { "required": ["code"], "properties": { "code": { "const": "BUSY" } } },
-      "then": { "properties": { "active_command_id": { "type": "string" } } }
+      "if": {"properties": {"version": {"const": "1.2"}, "type": {"const": "STATUS"}}, "required": ["version", "type"]},
+      "then": {
+        "if": {"required": ["command_id"]},
+        "then": {"$ref": "#/$defs/cmd_12"},
+        "else": {"$ref": "#/$defs/ready_12"}
+      }
     }
   ],
   "$defs": {
-    "uuid_v4": {
+    "v11": {
+      "$comment": "프로토콜 1.1 STATUS",
+      "allOf": [{"$ref": "#/$defs/status_core"}, {"properties": {"version": {"const": "1.1"}}}]
+    },
+    "status_core": {
+      "type": "object",
+      "required": ["version", "type", "robot_ready", "not_ready_reasons", "active_command_id", "server_time_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"enum": ["1.1", "1.2"]},
+        "type": {"const": "STATUS"},
+        "command_id": {"$ref": "#/$defs/uuid_v4"},
+        "state": {"enum": ["ACK", "PLANNING", "MOVING", "REACHED", "FAILED"]},
+        "stage": {"enum": ["PLANNING", "EXECUTION", "REACH_CHECK", "RECOVERY"]},
+        "code": {
+          "enum": [
+            "BAD_FORMAT",
+            "BAD_VALUE",
+            "OUT_OF_WORKSPACE",
+            "ID_CONFLICT",
+            "BUSY",
+            "NOT_READY",
+            "UNKNOWN_COMMAND",
+            "PLAN_FAILED",
+            "EXEC_FAILED",
+            "FEEDBACK_LOST",
+            "REACH_TOLERANCE",
+            "CANCELLED",
+            "CANCEL_UNCONFIRMED",
+            "SERVER_RESTARTED",
+            "LOG_WRITE_FAILED"
+          ]
+        },
+        "detail": {"type": "string", "maxLength": 256},
+        "robot_ready": {"type": "boolean"},
+        "not_ready_reasons": {"$ref": "#/$defs/reasons"},
+        "active_command_id": {"anyOf": [{"$ref": "#/$defs/uuid_v4"}, {"type": "null"}]},
+        "server_time_ms": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "reach_error": {
+          "type": "object",
+          "required": ["position_mm", "rotation_deg"],
+          "additionalProperties": false,
+          "properties": {"position_mm": {"type": "number", "minimum": 0}, "rotation_deg": {"type": "number", "minimum": 0}}
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "명령 상태에는 command_id가 반드시 있다",
+          "if": {"required": ["state"]},
+          "then": {"required": ["command_id"]}
+        },
+        {
+          "$comment": "command_id만 있고 state도 code도 없는 응답은 없다",
+          "if": {"required": ["command_id"], "not": {"required": ["state"]}},
+          "then": {"required": ["code"]}
+        },
+        {
+          "$comment": "FAILED에는 stage와 실패 코드가 있다. FAILED가 아니면 stage가 없다",
+          "if": {"required": ["state"], "properties": {"state": {"const": "FAILED"}}},
+          "then": {
+            "required": ["stage", "code"],
+            "properties": {
+              "code": {
+                "enum": [
+                  "PLAN_FAILED",
+                  "EXEC_FAILED",
+                  "FEEDBACK_LOST",
+                  "REACH_TOLERANCE",
+                  "CANCELLED",
+                  "CANCEL_UNCONFIRMED",
+                  "SERVER_RESTARTED",
+                  "LOG_WRITE_FAILED"
+                ]
+              }
+            }
+          },
+          "else": {"not": {"required": ["stage"]}}
+        },
+        {
+          "$comment": "진행·도달 상태에는 code가 없다",
+          "if": {"required": ["state"], "properties": {"state": {"enum": ["ACK", "PLANNING", "MOVING", "REACHED"]}}},
+          "then": {"not": {"required": ["code"]}}
+        },
+        {
+          "$comment": "state가 없을 때 code는 거부·형식 오류 코드만",
+          "if": {"not": {"required": ["state"]}, "required": ["code"]},
+          "then": {
+            "properties": {
+              "code": {
+                "enum": ["BAD_FORMAT", "BAD_VALUE", "OUT_OF_WORKSPACE", "ID_CONFLICT", "BUSY", "NOT_READY", "UNKNOWN_COMMAND"]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "BAD_FORMAT 외의 거부에는 거부한 command_id가 있다",
+          "if": {
+            "not": {"required": ["state"]},
+            "required": ["code"],
+            "properties": {"code": {"not": {"const": "BAD_FORMAT"}}}
+          },
+          "then": {"required": ["command_id"]}
+        },
+        {
+          "$comment": "reach_error는 REACHED 또는 stage=REACH_CHECK일 때만, 그때는 필수",
+          "if": {
+            "anyOf": [
+              {"required": ["state"], "properties": {"state": {"const": "REACHED"}}},
+              {"required": ["stage"], "properties": {"stage": {"const": "REACH_CHECK"}}}
+            ]
+          },
+          "then": {"required": ["reach_error"]},
+          "else": {"not": {"required": ["reach_error"]}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "PLAN_FAILED"}}},
+          "then": {"properties": {"stage": {"const": "PLANNING"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "CANCELLED"}}},
+          "then": {"properties": {"stage": {"enum": ["PLANNING", "EXECUTION"]}}}
+        },
+        {
+          "if": {
+            "required": ["code"],
+            "properties": {"code": {"enum": ["EXEC_FAILED", "FEEDBACK_LOST", "CANCEL_UNCONFIRMED"]}}
+          },
+          "then": {"properties": {"stage": {"const": "EXECUTION"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "REACH_TOLERANCE"}}},
+          "then": {"properties": {"stage": {"const": "REACH_CHECK"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "SERVER_RESTARTED"}}},
+          "then": {"properties": {"stage": {"const": "RECOVERY"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "LOG_WRITE_FAILED"}}},
+          "then": {"properties": {"stage": {"const": "PLANNING"}}}
+        },
+        {
+          "$comment": "robot_ready=true이면 사유 없음, false이면 사유 1개 이상",
+          "if": {"properties": {"robot_ready": {"const": true}}},
+          "then": {"properties": {"not_ready_reasons": {"maxItems": 0}}},
+          "else": {"properties": {"not_ready_reasons": {"minItems": 1}}}
+        },
+        {
+          "$comment": "슬롯 점유 ⇔ COMMAND_ACTIVE",
+          "if": {"properties": {"active_command_id": {"type": "string"}}},
+          "then": {
+            "properties": {"robot_ready": {"const": false}, "not_ready_reasons": {"contains": {"const": "COMMAND_ACTIVE"}}}
+          },
+          "else": {"properties": {"not_ready_reasons": {"not": {"contains": {"const": "COMMAND_ACTIVE"}}}}}
+        },
+        {
+          "$comment": "NOT_READY 거부는 준비 상태가 아닐 때만, BUSY는 슬롯이 차 있을 때만",
+          "if": {"required": ["code"], "properties": {"code": {"const": "NOT_READY"}}},
+          "then": {"properties": {"robot_ready": {"const": false}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "BUSY"}}},
+          "then": {
+            "properties": {"robot_ready": {"const": false}},
+            "anyOf": [
+              {"properties": {"active_command_id": {"type": "string"}}},
+              {"properties": {"not_ready_reasons": {"contains": {"enum": ["SORT_RUN_ACTIVE", "RUN_LOCKED"]}}}}
+            ]
+          },
+          "$comment": "BUSY는 MOVE가 슬롯을 점유했거나(active_command_id) 분류 실행이 점유·잠금(SORT_RUN_ACTIVE·RUN_LOCKED)일 때(§6.1)"
+        }
+      ],
+      "$comment": "1.1 STATUS 규칙(§4.6·§4.7·§6). 1.1 STATUS와 1.2 명령 상태 조회 응답(§14.3)이 함께 씀"
+    },
+    "cmd_12": {
+      "$comment": "1.2 GET_STATUS(command_id)의 응답: 1.1 명령 상태·거부와 같은 모양, version 1.2(§14.3)",
+      "allOf": [
+        {"$ref": "#/$defs/status_core"},
+        {"properties": {"version": {"const": "1.2"}}, "required": ["command_id"]}
+      ]
+    },
+    "uuid_v4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "ms": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "reasons": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/reason_code"}},
+    "reason_code": {
       "type": "string",
-      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+      "$comment": "알려진 코드는 §6.3·§14.5 표(COMMAND_ACTIVE, ROS_DISCONNECTED, SIM_PAUSED, CONTROLLER_INACTIVE, TRAJECTORY_ACTIVE, ACTION_STATUS_UNKNOWN, FEEDBACK_STALE, NOT_STOPPED, SCENE_NOT_READY, RECOVERING, RECOVERY_FAILED, LOG_UNAVAILABLE, SORT_RUN_ACTIVE, RUN_LOCKED, HOLDING_OBJECT, HOLD_UNKNOWN, RUN_STATE_UNKNOWN). 모르는 코드도 이 형식이면 받고, 클라이언트는 무시하고 robot_ready=false로만 본다(§6.3)"
+    },
+    "ready_12": {
+      "$comment": "1.2 무ID STATUS(준비 응답 확장, §14.5). command_id 있는 1.2 STATUS는 cmd_12",
+      "type": "object",
+      "required": [
+        "version",
+        "type",
+        "robot_ready",
+        "not_ready_reasons",
+        "active_command_id",
+        "server_time_ms",
+        "slot_owner",
+        "run"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": "1.2"},
+        "type": {"const": "STATUS"},
+        "robot_ready": {"type": "boolean"},
+        "not_ready_reasons": {"$ref": "#/$defs/reasons"},
+        "active_command_id": {"anyOf": [{"$ref": "#/$defs/uuid_v4"}, {"type": "null"}]},
+        "server_time_ms": {"$ref": "#/$defs/ms"},
+        "slot_owner": {"$ref": "#/$defs/slot_owner"},
+        "run": {"$ref": "#/$defs/snapshot"},
+        "detail": {"type": "string", "maxLength": 256, "$comment": "선택. 1.1 뜻 그대로(null 안 됨)"},
+        "e_stop_available": {"type": "boolean", "$comment": "선택. 생략 = false"},
+        "code": {"enum": ["BAD_FORMAT", "BAD_VALUE"], "$comment": "선택. request_id를 읽을 수 없는 1.2 요청의 형식 오류 응답(§14.7)"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"robot_ready": {"const": true}}},
+          "then": {"properties": {"not_ready_reasons": {"maxItems": 0}}},
+          "else": {"properties": {"not_ready_reasons": {"minItems": 1}}}
+        },
+        {
+          "$comment": "slot_owner ≠ null ⇔ COMMAND_ACTIVE (§14.5)",
+          "if": {"properties": {"slot_owner": {"type": "object"}}},
+          "then": {
+            "properties": {"robot_ready": {"const": false}, "not_ready_reasons": {"contains": {"const": "COMMAND_ACTIVE"}}}
+          },
+          "else": {"properties": {"not_ready_reasons": {"not": {"contains": {"const": "COMMAND_ACTIVE"}}}}}
+        },
+        {
+          "$comment": "active_command_id는 slot_owner.kind = MOVE일 때만 값",
+          "if": {"properties": {"slot_owner": {"type": "object", "properties": {"kind": {"const": "MOVE"}}}}},
+          "then": {"properties": {"active_command_id": {"type": "string"}}},
+          "else": {"properties": {"active_command_id": {"type": "null"}}}
+        },
+        {
+          "$comment": "run = null ⇔ RUN_STATE_UNKNOWN",
+          "if": {"properties": {"run": {"type": "null"}}},
+          "then": {"properties": {"not_ready_reasons": {"contains": {"const": "RUN_STATE_UNKNOWN"}}}},
+          "else": {"properties": {"not_ready_reasons": {"not": {"contains": {"const": "RUN_STATE_UNKNOWN"}}}}}
+        }
+      ]
+    },
+    "run_status": {
+      "$comment": "1.2 RUN_STATUS(§14.4). request_id=null이면 알림이라 요청 결과 필드는 모두 null",
+      "type": "object",
+      "required": ["version", "type", "request_id", "outcome", "code", "detail", "snapshot", "server_time_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": "1.2"},
+        "type": {"const": "RUN_STATUS"},
+        "request_id": {"anyOf": [{"$ref": "#/$defs/uuid_v4"}, {"type": "null"}]},
+        "outcome": {"enum": ["ACCEPTED", "REJECTED", "PENDING", "UNKNOWN", null]},
+        "code": {
+          "anyOf": [
+            {"type": "null"},
+            {
+              "enum": [
+                "RUN_STARTED",
+                "ALREADY_RUNNING",
+                "STOP_REQUESTED",
+                "STOP_ALREADY_REQUESTED",
+                "NO_ACTIVE_RUN",
+                "RECOVER_STARTED",
+                "ALREADY_RECOVERING",
+                "STALE_REVISION",
+                "BUSY",
+                "NOT_APPLIED",
+                "HOLDING_OBJECT",
+                "HOLD_UNKNOWN",
+                "RECOVERY_REQUIRED",
+                "A_B_DISCARD_REQUIRED",
+                "RECOVER_NOT_APPLICABLE",
+                "ID_CONFLICT",
+                "RUN_SERVICE_UNAVAILABLE",
+                "BAD_FORMAT",
+                "BAD_VALUE",
+                "NOT_READY",
+                "RUN_SERVICE_TIMEOUT",
+                "RUN_UNEXPECTED_REPLY"
+              ]
+            }
+          ]
+        },
+        "detail": {"$ref": "#/$defs/detail_12"},
+        "snapshot": {"$ref": "#/$defs/snapshot"},
+        "server_time_ms": {"$ref": "#/$defs/ms"},
+        "last_request": {"$ref": "#/$defs/last_request"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"request_id": {"type": "null"}}},
+          "then": {"properties": {"outcome": {"const": null}, "code": {"const": null}, "detail": {"const": null}}},
+          "else": {"properties": {"outcome": {"enum": ["ACCEPTED", "REJECTED", "PENDING", "UNKNOWN"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "ACCEPTED"}}},
+          "then": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "RUN_STARTED",
+                  "ALREADY_RUNNING",
+                  "STOP_REQUESTED",
+                  "STOP_ALREADY_REQUESTED",
+                  "NO_ACTIVE_RUN",
+                  "RECOVER_STARTED",
+                  "ALREADY_RECOVERING"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "REJECTED"}}},
+          "then": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "STALE_REVISION",
+                  "BUSY",
+                  "NOT_APPLIED",
+                  "HOLDING_OBJECT",
+                  "HOLD_UNKNOWN",
+                  "RECOVERY_REQUIRED",
+                  "A_B_DISCARD_REQUIRED",
+                  "RECOVER_NOT_APPLICABLE",
+                  "ID_CONFLICT",
+                  "RUN_SERVICE_UNAVAILABLE",
+                  "BAD_FORMAT",
+                  "BAD_VALUE",
+                  "NOT_READY"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "UNKNOWN"}}},
+          "then": {"properties": {"code": {"enum": ["RUN_SERVICE_TIMEOUT", "RUN_UNEXPECTED_REPLY"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "PENDING"}}},
+          "then": {"properties": {"code": {"const": null}}}
+        },
+        {
+          "$comment": "last_request는 알림(request_id = null)에만",
+          "if": {"required": ["last_request"]},
+          "then": {"properties": {"request_id": {"type": "null"}}}
+        }
+      ]
+    },
+    "e_stop_status": {
+      "$comment": "1.2 E_STOP_STATUS(§14.6). 보낸 연결에만 보낸다",
+      "type": "object",
+      "required": ["version", "type", "request_id", "state", "detail", "server_time_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": "1.2"},
+        "type": {"const": "E_STOP_STATUS"},
+        "request_id": {"$ref": "#/$defs/uuid_v4"},
+        "state": {"enum": ["REQUESTED", "CONFIRMED", "REJECTED", "UNCONFIRMED"]},
+        "detail": {"$ref": "#/$defs/detail_12"},
+        "server_time_ms": {"$ref": "#/$defs/ms"}
+      }
+    },
+    "snapshot": {
+      "$comment": "분류 실행 스냅샷(§14.4). 받을 수 없으면 null",
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": [
+            "c_session_id",
+            "run_revision",
+            "run_state",
+            "sort_job_id",
+            "run_epoch",
+            "hold_state",
+            "stop_cause",
+            "slot_owner",
+            "allowed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "c_session_id": {"$ref": "#/$defs/uuid_v4"},
+            "run_revision": {"$ref": "#/$defs/ms"},
+            "run_state": {
+              "enum": ["IDLE", "RUNNING", "STOP_REQUESTED", "STOPPED", "RECOVERY_REQUIRED", "RECOVERING", "UNAVAILABLE"]
+            },
+            "sort_job_id": {"anyOf": [{"$ref": "#/$defs/uuid_v4"}, {"type": "null"}]},
+            "run_epoch": {"$ref": "#/$defs/ms"},
+            "hold_state": {"enum": ["DETACHED", "HELD", "HOLD_UNKNOWN"]},
+            "stop_cause": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[A-Z0-9_]{1,64}$"}]},
+            "slot_owner": {"$ref": "#/$defs/slot_owner"},
+            "allowed": {"type": "array", "items": {"enum": ["START", "STOP", "RECOVER"]}}
+          },
+          "allOf": [
+            {
+              "if": {"properties": {"run_state": {"enum": ["IDLE", "STOPPED"]}}},
+              "then": {"properties": {"allowed": {"enum": [[], ["START"]]}}}
+            },
+            {
+              "if": {"properties": {"run_state": {"enum": ["RUNNING", "STOP_REQUESTED"]}}},
+              "then": {"properties": {"allowed": {"enum": [["STOP"]]}}}
+            },
+            {
+              "if": {"properties": {"run_state": {"enum": ["RECOVERY_REQUIRED"]}}},
+              "then": {"properties": {"allowed": {"enum": [["STOP"], ["STOP", "RECOVER"]]}}},
+              "$comment": "비상 정지 뒤 복구 필요에서도 START 없음, RECOVER 먼저(§14.8 G-03)"
+            },
+            {
+              "if": {"properties": {"run_state": {"enum": ["RECOVERING", "UNAVAILABLE"]}}},
+              "then": {"properties": {"allowed": {"enum": [[]]}}}
+            }
+          ]
+        }
+      ]
+    },
+    "slot_owner": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["kind", "id"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"enum": ["MOVE", "SORT_RUN", "RECOVER", "LOCKED"]},
+            "id": {"anyOf": [{"$ref": "#/$defs/uuid_v4"}, {"type": "null"}]}
+          },
+          "allOf": [
+            {
+              "if": {"properties": {"kind": {"const": "LOCKED"}}},
+              "then": {"properties": {"id": {"type": "null"}}},
+              "else": {"properties": {"id": {"$ref": "#/$defs/uuid_v4"}}}
+            }
+          ]
+        }
+      ]
+    },
+    "detail_12": {"anyOf": [{"type": "null"}, {"type": "string", "maxLength": 256}]},
+    "last_request": {
+      "$comment": "마지막 요청 결과(§14.4). tcp.two_stage_results 켬일 때 C 호출 결과 알림에만",
+      "type": "object",
+      "required": ["request_id", "type", "outcome", "code", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {"$ref": "#/$defs/uuid_v4"},
+        "type": {"enum": ["START", "STOP", "RECOVER"]},
+        "outcome": {"enum": ["ACCEPTED", "REJECTED", "UNKNOWN"]},
+        "code": {"type": "string"},
+        "detail": {"$ref": "#/$defs/detail_12"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"outcome": {"const": "ACCEPTED"}}},
+          "then": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "RUN_STARTED",
+                  "ALREADY_RUNNING",
+                  "STOP_REQUESTED",
+                  "STOP_ALREADY_REQUESTED",
+                  "NO_ACTIVE_RUN",
+                  "RECOVER_STARTED",
+                  "ALREADY_RECOVERING"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "REJECTED"}}},
+          "then": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "STALE_REVISION",
+                  "BUSY",
+                  "NOT_APPLIED",
+                  "HOLDING_OBJECT",
+                  "HOLD_UNKNOWN",
+                  "RECOVERY_REQUIRED",
+                  "A_B_DISCARD_REQUIRED",
+                  "RECOVER_NOT_APPLICABLE",
+                  "ID_CONFLICT",
+                  "RUN_SERVICE_UNAVAILABLE",
+                  "BAD_FORMAT",
+                  "BAD_VALUE",
+                  "NOT_READY"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "UNKNOWN"}}},
+          "then": {"properties": {"code": {"enum": ["RUN_SERVICE_TIMEOUT", "RUN_UNEXPECTED_REPLY"]}}}
+        }
+      ]
     }
   }
 }
