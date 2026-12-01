@@ -22,6 +22,7 @@
 | 0.2 (D 상세설계 회신) | 2026-12-01 | [D 지도·좌표 상세설계](D담당_지도_좌표_상세설계.md) 0.1(PR #229)에 들어 있는 ED-01~ED-03·EX-01(D 몫) 답을 각 항목 아래 「담당자 D 답」으로 옮기고, D 문서 §14 「E에게 넘길 것」에 대한 E 회신(§6 끝 「E 회신」 1~8)을 적음: 이름·좌표는 D 안, `lead_count` 동의, SIM_TIME 판정, 세대 `int64` 제안, 충전 중 끼워 넣기, 자리별 구역 질문, 너트 N3 처리, 잠금 우선 바꾸는 시점 |
 | 0.2 (12/2 회의 안건) | 2026-12-01 | §8 「12/2 계약 회의 안건」 추가: 담당자별로 정할 것 25개와 E 제안 값, 우선순위(너트 안·화면 연결·구역 수), 결론 적는 칸 |
 | 0.2 (담당자 A 회신 정정) | 2026-12-01 | 담당자 A: EA-04 회신 블록의 `CONNECTIONBROKEN`을 VDA 5050 3.0.0 값 `CONNECTION_BROKEN`으로 고침(A 결정 「수정」). 같은 블록에 `pick`·`drop`의 `loadId` = 파레트 이름 필요와 맞출 오류 이름을 더함. E가 쓴 본문은 그대로 |
+| 0.2 (담당자 A 회신 자료형) | 2026-12-01 | 담당자 A: EA-03 회신 블록에서 `seq` 자료형 표기(uint64)를 지움. 세대 자료형은 12/2 안건 6(E 제안 int64)에 따름 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -192,7 +193,7 @@
 
 - **판정:** 수정 제안(A 결정 2026-12-01).
 - **구체안:**
-  - **토픽·메시지:** 새 메시지 `BinCount.msg`(`eyetoarm_interfaces`), 토픽 예 `/c_sort_goal_receiver/bin_count`. 필드 `bin_id`, `part_class`, `count`(uint32), `seq`(uint64), `place_table_generation`(그 `part_class`의 세대), `stamp_ns`(SIM_TIME, 볼트는 `arrived_stamp_ns`), `sort_job_id`, `run_epoch`. QoS는 RELIABLE·TRANSIENT_LOCAL.
+  - **토픽·메시지:** 새 메시지 `BinCount.msg`(`eyetoarm_interfaces`), 토픽 예 `/c_sort_goal_receiver/bin_count`. 필드 `bin_id`, `part_class`, `count`(uint32), `seq`, `place_table_generation`(그 `part_class`의 세대), `stamp_ns`(SIM_TIME, 볼트는 `arrived_stamp_ns`), `sort_job_id`, `run_epoch`. QoS는 RELIABLE·TRANSIENT_LOCAL.
   - **볼트 발행 시점:** E 안대로 `bin_arrival` 때(결과 `SUCCEEDED` 직전).
   - **`count`의 뜻:** 그 `bin_id`가 표에서 그 종류의 상자로 지정된 뒤의 누적 수. 세대가 종류별이라(EX-01 회신) 「(종류, 그 종류의 세대) 안의 누적」과 같고, 파레트를 바꾼 종류만 0부터 다시 셉니다. 파레트 하나 = 상자 하나이므로 E 등록부의 파레트 개수와 같습니다. 표가 없으면(물류 연동 끔) `bin_id`는 상자 모델 이름, 세대 0.
   - **C 재시작:** C 실행이 다시 시작돼도 `count`는 이어서 셉니다(A 결정 2026-12-01). C 실행 관리자가 상자별 개수와 `seq`를 저장해 복원하므로 `run_epoch`가 바뀌어도 `count`·`seq`가 이어집니다(E 쪽 맞춤은 A 협업 요청서 E-01·E-08).
