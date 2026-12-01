@@ -1,6 +1,7 @@
 # Central agent status (E -> screen), topic /central_agent/status (proposed). E design 4 and 10, EC-03. DRAFT.
-# Published on change and every 1 s. Items, rate and which side the screen reads counts from: EC-03.
+# Full snapshot, published on change and every 1 s (MQTT: eyetoarm/agent/status, retained). Items, rate and which side the screen reads counts from: EC-03.
 
+uint64 status_seq                # += 1 per publish; receivers drop older snapshots
 int64 stamp_ns                   # SIM_TIME
 int64 wall_ns                    # wall clock (evaluation logs use both)
 string mode                      # OFF | RUNNING | PAUSED | STOPPING
