@@ -1,0 +1,28 @@
+from glob import glob
+
+from setuptools import setup
+
+package_name = 'central_agent'
+
+setup(
+    name=package_name,
+    version='0.0.1',
+    packages=[package_name],
+    data_files=[
+        ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
+        ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/config', glob('config/*.yaml')),
+    ],
+    install_requires=['setuptools'],
+    zip_safe=True,
+    maintainer='EyetoArm E 담당 (TODO)',
+    maintainer_email='todo@example.com',
+    description='EyetoArm 중앙 에이전트(E) 패키지',
+    license='TODO',
+    tests_require=['pytest'],
+    entry_points={
+        'console_scripts': [
+            'agent_node = central_agent.agent_node:main',
+        ],
+    },
+)

@@ -1,0 +1,26 @@
+# 자리 표 (E 상세설계 §4.5). 임시 — 담당자 D의 창고 배치·지점 그래프(ED-01) 뒤 바꿈.
+# 파레트 하나에 상자 하나(계획 v2.5)라 셀 자리·예비 자리가 부품 종류마다 하나씩.
+# kind: CELL | STAGE | STORE | DRAIN | CHARGER | PARK
+
+slots:
+  - {slot_id: CELL_BOLT_A,  kind: CELL,    part_class: BOLT_A, vda_node_id: n_cell_bolt_a,  in_handover_zone: true}
+  - {slot_id: CELL_BOLT_B,  kind: CELL,    part_class: BOLT_B, vda_node_id: n_cell_bolt_b,  in_handover_zone: true}
+  - {slot_id: CELL_NUT,     kind: CELL,    part_class: NUT,    vda_node_id: n_cell_nut,     in_handover_zone: true}
+  - {slot_id: STAGE_BOLT_A, kind: STAGE,   part_class: BOLT_A, vda_node_id: n_stage_bolt_a, in_handover_zone: false}
+  - {slot_id: STAGE_BOLT_B, kind: STAGE,   part_class: BOLT_B, vda_node_id: n_stage_bolt_b, in_handover_zone: false}
+  - {slot_id: STAGE_NUT,    kind: STAGE,   part_class: NUT,    vda_node_id: n_stage_nut,    in_handover_zone: false}
+  - {slot_id: STORE_1,      kind: STORE,   part_class: null,   vda_node_id: n_store_1,      in_handover_zone: false}
+  - {slot_id: STORE_2,      kind: STORE,   part_class: null,   vda_node_id: n_store_2,      in_handover_zone: false}
+  - {slot_id: STORE_3,      kind: STORE,   part_class: null,   vda_node_id: n_store_3,      in_handover_zone: false}
+  - {slot_id: DRAIN,        kind: DRAIN,   part_class: null,   vda_node_id: n_drain,        in_handover_zone: false}
+  - {slot_id: CHARGER_1,    kind: CHARGER, part_class: null,   vda_node_id: n_charger_1,    in_handover_zone: false}
+  - {slot_id: PARK,         kind: PARK,    part_class: null,   vda_node_id: n_park,         in_handover_zone: false}
+
+# 시작 때 파레트 배치(임시): 셀마다 ACTIVE 파레트 하나, 대기 자리에 빈 파레트.
+initial_pallets:
+  - {pallet_id: P1, part_class: BOLT_A, slot_id: CELL_BOLT_A, gazebo_bin: sort_bin_bolt_a, color: blue}
+  - {pallet_id: P2, part_class: BOLT_B, slot_id: CELL_BOLT_B, gazebo_bin: sort_bin_bolt_b, color: green}
+  - {pallet_id: P3, part_class: NUT,    slot_id: CELL_NUT,     gazebo_bin: sort_bin_nut,    color: orange}
+  - {pallet_id: P4, part_class: BOLT_A, slot_id: STORE_1,     gazebo_bin: sort_bin_bolt_a, color: blue}
+  - {pallet_id: P5, part_class: BOLT_B, slot_id: STORE_2,     gazebo_bin: sort_bin_bolt_b, color: green}
+  - {pallet_id: P6, part_class: NUT,    slot_id: STORE_3,     gazebo_bin: sort_bin_nut,    color: orange}

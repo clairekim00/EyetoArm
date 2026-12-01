@@ -105,7 +105,7 @@
 3. [ ] **상세설계 0.2** (1시간)
    - 결론 표대로 §4·§5·§11·§12를 고침. `STAGE` 자리가 없다고 하면 §5.3 교체 순서를 「빼고 → 가져오기」로 바꿈.
    - 「규칙 기반 배정 설계」가 §6에 다 들어 있는지 다시 확인(이동 로봇 1대 기준 + 2대일 때 가까운 로봇 규칙).
-4. [ ] **패키지 골격** (1시간)
+4. [x] **패키지 골격** (1시간) — 완료(2026-12-01, 앞당김): 브랜치 `feature/e-central-agent-skeleton`. `config.py`(설정 읽기·검사, ROS 없음), `agent_node.py`(설정 요약 로그 + tick, `run_once`), 설정 3개(자리 12개·파레트 6개, 파레트 하나에 상자 하나 반영), `test_config.py` 5개 통과, `colcon build` 성공
    - `robot_ws/src/central_agent/` (ament_python): `package.xml`, `setup.py`, 빈 노드 `agent_node.py`가 떠서 로그 한 줄 찍고 끝나는 것까지.
    - 설정 자리: `config/slots.yaml`(ED-01 받기 전엔 임시 자리 6개), `config/thresholds.yaml`(ED-02 임시값), `config/agent.yaml`(tick 1 s, 오래됨 3 s, 배터리 기준 30/60 %).
    - `colcon build --packages-select central_agent` 성공.
