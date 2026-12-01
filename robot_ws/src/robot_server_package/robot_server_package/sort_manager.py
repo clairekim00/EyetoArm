@@ -131,6 +131,9 @@ class SortGoalReceiver(Node):
             self.create_service(Trigger, "~/stop_run", self._stop_run)
             self.create_service(Trigger, "~/e_stop", self._e_stop_run)
             self.create_service(Trigger, "~/recover", self._recover_run)
+            if getattr(backend, "sim_poses", None) is not None:
+                # #503 ④: simulation only (Gazebo poses known); a real-robot run has no such service.
+                self.create_service(Trigger, "~/sim_remove_stuck_part", self._sim_remove_stuck_part)
             if feeder is not None:
                 # A managed run always starts with the belt stopped. START is the
                 # only operation that enables both movement and part generation.
@@ -155,6 +158,52 @@ class SortGoalReceiver(Node):
         if self._event_log:
             self._event_log.record("holding_latched", reason=why)
         return True
+
+    def _latch_after_failure(self, reason):
+        """#503 나 (#410, #477 ②): a failed goal that ended with a part still held (or stuck in the fingers,
+        #503 다) latches like the cancel / stop_run / start paths, and the belt stops like an e-stop, so the
+        next goal does not open the hand at home and carry on with a part in the fingers."""
+        if not self._latch_if_holding(f"failure:{reason}"):
+            return False
+        if self._feeder is not None:
+            try:
+                self._feeder.set_running(False)
+            except Exception as exc:   # noqa: BLE001 - the latch already holds; report the belt
+                self._recovery_required = True
+                self.get_logger().error(f"Belt stop after a holding failure failed: {type(exc).__name__}: {exc}")
+        return True
+
+    def _sim_remove_stuck_part(self, _request, response):
+        """#503 ④ (#477 §3): simulation stand-in for a person freeing the gripper. Only while latched (a
+        person called it after seeing the latch); removes the part nearest the fingertips and records it as a
+        human recovery. The latch stays: ~/recover (which checks the hand is empty, #503 ③) is still needed."""
+        with self._control_lock:
+            if not self._estop_latched:
+                response.message = "E_STOP_REQUIRED"
+                return response
+            if not self._execution_lock.acquire(blocking=False):
+                response.message = "BUSY"
+                return response
+            try:
+                try:
+                    stuck = self._backend.stuck_part()
+                    if stuck is None:
+                        response.message = "NO_STUCK_PART"
+                        return response
+                    self._backend.remove_sim_part(stuck[0])
+                except Exception as exc:   # noqa: BLE001 - service reply carries the reason
+                    response.message = f"SIM_REMOVE_FAILED: {type(exc).__name__}: {exc}"
+                    return response
+                self.get_logger().warning(f"SortPart SIM stuck part removed part={stuck[0]} "
+                                          f"distance_mm={stuck[1] * 1000.:.1f}; use ~/recover")
+                if self._event_log:
+                    self._event_log.record("sim_stuck_part_removed", part=stuck[0], distance_m=stuck[1],
+                                           recovery_kind="human", sim_only=True)
+                response.success = True
+                response.message = "SIM_STUCK_PART_REMOVED_USE_RECOVER"
+                return response
+            finally:
+                self._execution_lock.release()
 
     def _home_check(self, why):
         """#394 (C item 9②): after a (re)start the arm may be in a carry pose where the link camera cannot
@@ -207,15 +256,24 @@ class SortGoalReceiver(Node):
                 self._server_guard = None
 
     def _feed(self):
+        """Supply timer. #503 P6 (#482): a supply failure never stops the run or latches an e-stop; the
+        feeder retries a failed spawn and skips that part after SPAWN_ATTEMPTS. Failures are logged and
+        recorded; sorting goes on with the parts already on the belt."""
         if self._feeder is None:
             return
         spawn_enabled = bool(self._job_id and not self._run_paused and not self._recovery_required)
         try:
             # Keep bin cleanup running while paused, but only spawn during an active run.
-            self._feeder.tick(spawn_enabled=spawn_enabled)
-        except Exception as exc:
-            self.get_logger().error(f"Part supply failed: {exc}")
-            self._stop_run(None, Trigger.Response())
+            report = self._feeder.tick(spawn_enabled=spawn_enabled)
+        except Exception as exc:   # noqa: BLE001 - timer callback: report and keep the run going (P6)
+            self.get_logger().error(f"Part supply tick failed: {type(exc).__name__}: {exc}")
+            if self._event_log:
+                self._event_log.record("part_supply_error", error=f"{type(exc).__name__}: {exc}")
+            return
+        if report:
+            self.get_logger().warning(f"Part supply spawn failed: {report}")
+            if self._event_log:
+                self._event_log.record("part_supply_error", **report)
 
     def _stop_run(self, request, response):
         with self._control_lock:
@@ -577,6 +635,8 @@ class SortGoalReceiver(Node):
             except SortFailure as exc:
                 result.reason = str(exc)
                 result.status = "EXPIRED" if result.reason == "GOAL_EXPIRED" else "FAILED"
+                if result.reason != "STOP_UNCONFIRMED":
+                    self._latch_after_failure(result.reason)
                 if result.reason == "STOP_UNCONFIRMED":
                     self._recovery_required = True
                     self._run_paused = True

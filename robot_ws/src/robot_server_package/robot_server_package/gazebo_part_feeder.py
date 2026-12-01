@@ -32,6 +32,8 @@ BIN_REGIONS = (
 )
 BIN_FLOOR_Z = 0.003
 BIN_TOP_Z = 0.075
+SPAWN_ATTEMPTS = 3       # #503 P6 (A decision): failed creates of one part before it is skipped
+SPAWN_RETRY_S = 1.0      # wall wait before the next attempt of a failed create
 LOG = logging.getLogger(__name__)
 
 
@@ -87,6 +89,7 @@ class GazeboPartFeeder:
         self.previous = None
         self.next_spawn = 0.0
         self.bin_entered = {}
+        self.spawn_failures = 0  # failed creates of the current index (#503 P6)
 
     def set_running(self, running):
         if not self.belt.publish(Double(data=self.speed if running else 0.0)):
@@ -109,6 +112,9 @@ class GazeboPartFeeder:
         return True
 
     def tick(self, spawn_enabled=True):
+        """Remove sorted parts and spawn the next one when due. Returns None, or after a failed create a
+        record {index, model, name, attempt, attempts, skipped, error} (#503 P6): the create is retried
+        after SPAWN_RETRY_S and, after SPAWN_ATTEMPTS failures, that part is skipped and the supply goes on."""
         now = time.monotonic()
         # Only feeder-created parts are eligible. Start the clock when a part
         # enters a sorting bin, and reset it if the part leaves.
@@ -144,11 +150,36 @@ class GazeboPartFeeder:
         request = (f'sdf_filename: "{sdf}" name: "{name}" '
                    f'pose {{position {{x: {X} y: {Y} z: {height}}} '
                    f'orientation {{x: {qx} y: {qy} z: {qz} w: {qw}}}}}')
-        reply = gz("service", "-s", "/world/sort_cell/create", "--reqtype",
-                   "gz.msgs.EntityFactory", "--reptype", "gz.msgs.Boolean",
-                   "--timeout", "5000", "--req", request)
-        if "data: true" not in reply:
-            raise RuntimeError(f"Gazebo create failed: {reply.strip()}")
+        try:
+            reply = gz("service", "-s", "/world/sort_cell/create", "--reqtype",
+                       "gz.msgs.EntityFactory", "--reptype", "gz.msgs.Boolean",
+                       "--timeout", "5000", "--req", request)
+            if "data: true" not in reply:
+                raise RuntimeError(f"Gazebo create failed: {reply.strip()}")
+        except (subprocess.SubprocessError, OSError, RuntimeError) as exc:
+            return self._spawn_failed(model, name, exc)
+        self.spawn_failures = 0
         self.index += 1
         self.previous = name
         self.next_spawn = time.monotonic() + self.interval
+        return None
+
+    def _spawn_failed(self, model, name, exc):
+        """#503 P6: count a failed create; retry it soon, or skip this part after SPAWN_ATTEMPTS failures
+        (the next part is then due after the normal interval). Returns the failure record."""
+        self.spawn_failures += 1
+        record = {"index": self.index, "model": model, "name": name, "attempt": self.spawn_failures,
+                  "attempts": SPAWN_ATTEMPTS, "skipped": self.spawn_failures >= SPAWN_ATTEMPTS,
+                  "error": f"{type(exc).__name__}: {exc}"}
+        if record["skipped"]:
+            LOG.warning("Gazebo create of %s failed %d times; skipped: %s", name, self.spawn_failures, exc)
+            self.spawn_failures = 0
+            self.index += 1
+            # The skipped part may never appear; the inlet check must not wait for it.
+            self.previous = None
+            self.next_spawn = time.monotonic() + self.interval
+        else:
+            LOG.warning("Gazebo create of %s failed (attempt %d of %d): %s", name, self.spawn_failures,
+                        SPAWN_ATTEMPTS, exc)
+            self.next_spawn = time.monotonic() + SPAWN_RETRY_S
+        return record

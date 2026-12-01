@@ -318,6 +318,7 @@ def load_executor_modules():
 
 
 NEW, OLD = load_executor_modules()
+CLOSE_GRAB_RAD = .663            # fake world: a close at or above this grabs (#503 가, M6 cap)
 AXIS_X = (math.cos(math.pi / 4), 0., math.sin(math.pi / 4), 0.)   # part z axis along +x
 
 
@@ -552,7 +553,9 @@ def make(module, *, moving=False, track=False, world_kw=None, truth_out=None, mo
             ex.arm.state[ex.demo.GRIPPER_JOINT] = target
             world.release()
             return None
-        if target >= ex.demo.GRIP_CLOSED - 1e-6:   # #463 Q1: only a real close grabs; narrowing to the pick width does not
+        # #463 Q1: only a real close grabs; narrowing to the pick width (0.62 / 0.55) does not. #503 가: the
+        # moving close now starts at the bolt cap (M6 0.663, M3 0.756), so any close from the M6 cap up grabs.
+        if target >= CLOSE_GRAB_RAD - 1e-6:
             world.attach()
         ex.arm.state[ex.demo.GRIPPER_JOINT] = target if world.attached is None else min(target, world.contact_rad)
         return None

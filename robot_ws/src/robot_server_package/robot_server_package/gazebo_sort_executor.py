@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
@@ -50,6 +51,13 @@ CLOCK_CATCHUP_NS = 50_000_000         # #463 (A decision): planning waits until 
 DEFER_HOME_AFTER_SUCCESS = True        # Q6: report success at bin arrival; the home move runs on and the next
                                        # goal's first arm command replaces it (the trajectory controller preempts)
 BLOCKED_RISE_M = .001                  # #380 (A decision 2): rise this much and close once more after a belt block
+ARM_SETTLE_MAX_S = 30.                 # pick_bolt_demo Arm.follow: wall wait for the joints to settle after a move
+ARM_SETTLE_RAD = .003                  # settled: every arm joint within this of the last waypoint
+# #503 (#410 다, #477 ①): simulation part this close to the fingertips after an opening = stuck in the gripper.
+# Checked over the bin after the release (a free part falls to the floor, more than 0.1 m below) and at home
+# after ~/recover, never at the belt, where a free part lies at fingertip height. Simulation truth only.
+STUCK_NEAR_M = .05
+REMOVE_TIMEOUT_S = 10.                 # #503 ④: gz remove service call (wall)
 TRACK_TOPIC = "/a/track_states"
 PICK_X_M = (.46, .64)                  # pick region in base_link
 PICK_ABS_Y_M = .53
@@ -99,6 +107,11 @@ class SimPoses:
     def __call__(self):
         with self._lock:
             return dict(self._poses)
+
+    def forget(self, name):
+        """Drop a removed part: later pose messages no longer carry it, so its last pose would stay (#503 ④)."""
+        with self._lock:
+            self._poses.pop(name, None)
 
     def close(self):
         self._node.unsubscribe(self._topic)
@@ -201,11 +214,31 @@ class GazeboSortExecutor:
         if not self.stop_detector.stopped():
             raise SortFailure("STOP_UNCONFIRMED")
 
-    def _ensure_arm_home(self):
+    def _connect_arm(self):
+        """Create the demo arm once; its controller calls go through _dispatch and its follow through
+        _arm_follow (#503 가: the moving close is watched while the joints settle too)."""
         if self.arm is None:
             self.arm = self.demo.Arm(self.node)
             self.arm._call = self._dispatch
+            self.arm.follow = self._arm_follow
+
+    def _ensure_arm_home(self):
+        self._connect_arm()
         self._log_home()
+
+    def _arm_follow(self, waypoints, seconds):
+        """pick_bolt_demo Arm.follow (same goal, same limits) with the moving-close watch also run while the
+        joints settle after the controller reports success (#503 가, #410: the watch stopped during this wait
+        and the first close command was left running). Returns the max joint error to the last waypoint."""
+        times = [seconds * k / len(waypoints) for k in range(1, len(waypoints) + 1)]
+        self._dispatch(self.arm.trajectory, self._trajectory_goal(waypoints, times), seconds * 25 + 30)
+        target = np.asarray(waypoints[-1], dtype=float)
+        end = time.monotonic() + ARM_SETTLE_MAX_S
+        while time.monotonic() < end and np.max(np.abs(self.arm.joints() - target)) > ARM_SETTLE_RAD:
+            rclpy.spin_once(self.node, timeout_sec=.05)
+            if self._grip_watch is not None:
+                self._watch_grip()
+        return float(np.max(np.abs(self.arm.joints() - target)))
 
     def _log_home(self):
         """Log the fixed home and the joints seen first, once."""
@@ -270,6 +303,55 @@ class GazeboSortExecutor:
             self._grip(self.demo.GRIP_OPEN)
             self._move_vertical(max(z, release_z + .09), 1.5)
         self.move_home()
+        # #503 ③ (#477): opening does not free a bolt stuck in the fingers (#346, #410); do not report a release
+        # while a part is still at the fingertips. Without simulation poses this cannot be checked (logged).
+        stuck = self.stuck_part()
+        if stuck is None and self._part_positions() is None:
+            self.node.get_logger().warning("SortPart RECOVER release not verified: no simulation part poses")
+        if stuck is not None:
+            self.holding_object = True
+            self.node.get_logger().error(f"SortPart RECOVER part still in the gripper part={stuck[0]} "
+                                         f"distance_mm={stuck[1] * 1000.:.1f}")
+            raise SortFailure("PART_STILL_IN_GRIPPER")
+
+    def _fingertip(self):
+        """Fingertip point (tool minus FINGER_REACH) at the current joints."""
+        return self.demo.forward(self.chain, self.arm.joints())[:3, 3] - [0., 0., self.demo.FINGER_REACH]
+
+    def stuck_part(self, radius=STUCK_NEAR_M):
+        """(name, distance m) of the simulation part nearest the fingertips within `radius`, else None.
+        Simulation truth only (#503); None as well when no part poses are known (sim mode outside a goal)."""
+        self._connect_arm()
+        if self.sim_poses is not None:
+            parts = {name: np.asarray(p) for name, (p, _) in self.sim_poses().items()}
+        elif self._goal_tracker is not None:
+            parts = {"goal": np.asarray(self._goal_tracker.pose()[0])}
+        else:
+            return None
+        tip = self._fingertip()
+        near = [(float(np.linalg.norm(p - tip)), name) for name, p in parts.items()]
+        near = [(d, name) for d, name in near if d <= radius]
+        if not near:
+            return None
+        distance, name = min(near)
+        return name, distance
+
+    def remove_sim_part(self, name):
+        """#503 ④: remove one simulation model (the stuck part) through Gazebo's remove service, the call the
+        part feeder uses. Raises SortFailure on any failure. Only for the simulation stand-in of a person
+        freeing the gripper; the receiver offers it only with simulation poses."""
+        if self.sim_poses is None:
+            raise SortFailure("SIM_POSES_UNAVAILABLE")
+        try:
+            reply = subprocess.run(
+                ["gz", "service", "-s", "/world/sort_cell/remove", "--reqtype", "gz.msgs.Entity",
+                 "--reptype", "gz.msgs.Boolean", "--timeout", "5000", "--req", f'name: "{name}" type: MODEL'],
+                capture_output=True, text=True, timeout=REMOVE_TIMEOUT_S, check=True).stdout
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise SortFailure(f"SIM_REMOVE_FAILED: {type(exc).__name__}: {exc}") from exc
+        if "data: true" not in reply:
+            raise SortFailure(f"SIM_REMOVE_REFUSED: {reply.strip()}")
+        self.sim_poses.forget(name)
 
     def _move_vertical(self, z, seconds):
         current = self.arm.joints()
@@ -522,7 +604,10 @@ class GazeboSortExecutor:
                 self._node.unsubscribe("/world/sort_cell/pose/info")
 
         if self.pose_source == "track":
-            tracker = TrackStreamTracker(goal.part_track_id, goal.part_class, self._now_ns, failure=SortFailure)
+            # #503 P3: the cached message is from before this goal (the node is not spun between goals); frames
+            # captured before the goal give position only, the class and jump are judged from the capture on.
+            tracker = TrackStreamTracker(goal.part_track_id, goal.part_class, self._now_ns, failure=SortFailure,
+                                         judge_from_ns=goal.capture_stamp_ns)
             if self._last_track_message is not None:
                 tracker.on_message(self._last_track_message)
             self._track = tracker
@@ -626,9 +711,7 @@ class GazeboSortExecutor:
             still = initial
             if not self.moving:
                 self._check_stationary(tracker, start[0])
-        if self.arm is None:
-            self.arm = self.demo.Arm(self.node)
-            self.arm._call = self._dispatch
+        self._connect_arm()
         self._log_home()
         current = self.arm.joints()
         offset = self.demo.FINGER_REACH + self.demo.TIP_CLEARANCE - radius
@@ -761,7 +844,12 @@ class GazeboSortExecutor:
             checkpoint["release_started"] = True
             self._release()
         if "arrival" not in checkpoint:
-            arrival = self._wait_for_bin(result, bin_xy)
+            try:
+                arrival = self._wait_for_bin(result, bin_xy)
+            except SortFailure as exc:
+                if str(exc) == "BIN_ARRIVAL_UNCONFIRMED":
+                    self._raise_if_stuck(goal, result)
+                raise
             checkpoint["arrival"] = arrival
             self._event(goal, "bin_arrival", arrived_stamp_ns=arrival, final_part_position_m=result.pose()[0].tolist())
         self._released_empty = not self.holding_object
@@ -774,6 +862,25 @@ class GazeboSortExecutor:
         else:
             self._home_after_success(goal)      # #463 Q4/Q6: moving-belt runs only
         return checkpoint["arrival"]
+
+    def _raise_if_stuck(self, goal, result):
+        """#503 다 (#410, #477 ①): the release opened the fingers but the bound part is still at the fingertips
+        over the bin: it is stuck, not released. Keep holding_object (so the receiver latches at home, #503 나)
+        and fail with PART_STUCK_IN_GRIPPER instead of BIN_ARRIVAL_UNCONFIRMED. Simulation truth only."""
+        try:
+            part = np.asarray(result.pose()[0])
+        except SortFailure:
+            return                              # the part pose is gone: not known to be stuck
+        distance = float(np.linalg.norm(part - self._fingertip()))
+        if distance > STUCK_NEAR_M:
+            return
+        self.holding_object = True
+        self._released_empty = False
+        self._event(goal, "part_stuck", part=getattr(result, "part", None), distance_m=distance,
+                    gripper_joint_rad=float(self.arm.state.get(self.demo.GRIPPER_JOINT, float("nan"))))
+        self.node.get_logger().error(f"SortPart PART_STUCK_IN_GRIPPER goal={goal.goal_id} "
+                                     f"distance_mm={distance * 1000.:.1f}")
+        raise SortFailure("PART_STUCK_IN_GRIPPER")
 
     def _release(self):
         """#463 Q2: open only to RELEASE_OPEN_RAD (no settle; Q3 watches the part). Reaching the target means
@@ -1208,12 +1315,13 @@ class GazeboSortExecutor:
         return outcome
 
     def _start_watched_close(self, part_class):
-        """Moving close (#380): start toward CLOSE_TARGET (replaces f18cd7d's fixed 0.75 for BOLT_A) and
-        let _dispatch re-command on contact while the arm keeps moving."""
+        """Moving close (#380): start toward the bolt's cap (#503 가: M3 0.756, M6 0.663; was CLOSE_TARGET 0.8)
+        and let _dispatch / _arm_follow re-command on contact while the arm keeps moving. If the watch does
+        not decide in time the fingers stop at the cap, not at 0.8 where an M3 turns and stays stuck (#346)."""
         closer = self._closer(part_class)
         self._contact_seen = False
         self.grip_outcome = None
-        handle = self._start_grip(CLOSE_TARGET)
+        handle = self._start_grip(closer.cap)
         self._grip_watch = (closer, handle.get_result_async() if handle is not None else None)
         return handle
 
