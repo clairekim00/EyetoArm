@@ -1,4 +1,4 @@
-"""팔·그리퍼 가림 판정 시험: 선분 거리, 캡슐 가림, 설정 검사, 추적기 가림 hold, 넘기기 켬의 잘린·마스크 입력."""
+"""팔·그리퍼 가림 판정 시험: 선분 거리, 캡슐 가림, 설정 검사, 추적기 가림 hold, 넘기기 켬의 잘린·마스크 입력, 초기 공통 속도(#488)."""
 from __future__ import annotations
 
 import json
@@ -268,6 +268,76 @@ class ArmFalseTrackVelocityTest(unittest.TestCase):
         self.assertFalse(s.tr.last_velocity["kept_previous"])
         self.assertEqual(sorted(s.tr.last_velocity["used_ids"]), sorted(t.part_track_id for t in s.tr._tracks))
         self.assertLess(abs(s.tr._hold_vy), 1e-6)
+
+
+class InitialSingleTrackVelocityTest(unittest.TestCase):
+    """#488: 공통 속도가 아직 정해지지 않았으면 보이는 확정 트랙 1개로도 임시 값을 쓴다(실행 첫 목표 놓침 #482)."""
+
+    def test_initial_single_track_sets_velocity(self):
+        """초기 + 확정 트랙 1개(20 mm/s, 1.5 s)면 공통 속도가 그 트랙의 긴 기준선 속도(≈20 mm/s)이고 임시 값으로 기록된다."""
+        s = Scene(late_ms=500)
+
+        for k in range(60):
+            s.link(k * 25, [winp(0, 520.0, 0.02 * k * 25)])
+
+        self.assertLess(abs(s.tr._hold_vy * 1000.0 - 20.0), 1.0)
+        self.assertEqual((s.tr.last_velocity["kept_previous"], s.tr.last_velocity["single_track"]), (False, True))
+        self.assertGreater(s.tr.stats()["handoff"]["velocity_single_track"], 0)
+
+    def test_belt_start_with_single_track_then_out_of_view_keeps_moving(self):
+        """재현: 정지 볼트 1개(2 s) 뒤 벨트 출발(20 mm/s, 1.5 s), 그 트랙이 화면 밖으로 가도 예측이 20 mm/s로 움직인다(0에 묶이지 않음)."""
+        s = Scene(late_ms=500)
+
+        for k in range(80):   # 벨트 정지: 임시 공통 속도 0
+            s.link(k * 25, [winp(0, 520.0, 0.0)])
+
+        self.assertLess(abs(s.tr._hold_vy), 1e-6)
+
+        for k in range(80, 140):   # 벨트 출발
+            t = k * 25
+            s.link(t, [winp(0, 520.0, 0.02 * (t - 2000))])
+
+        self.assertLess(abs(s.tr._hold_vy * 1000.0 - 20.0), 1.0)
+        a_id = s.tr._tracks[0].part_track_id
+        out = lambda x, y: x > 570   # noqa: E731  유일한 트랙(x 520) 화면 밖
+
+        for k in range(140, 220):   # 2 s 화면 밖: 쓸 트랙 0개 → 임시 값 유지
+            s.link(k * 25, [], visible=out)
+
+        snap = [h for h in s.tr.held_snapshot(220 * 25) if h["part_track_id"] == a_id][0]
+        self.assertLess(abs(snap["vy_mm_per_s"] - 20.0), 1.0)
+        self.assertLess(abs(snap["pred_mm"][1] - 0.02 * (220 * 25 - 2000)), 5.0)
+        self.assertTrue(s.tr.last_velocity["kept_previous"])
+
+    def test_initial_single_track_near_arm_not_used(self):
+        """초기라도 가림 캡슐(+velocity_exclude_mm) 근처 트랙 1개는 쓰지 않아 공통 속도가 0으로 남는다."""
+        s = Scene(late_ms=500)
+        near = lambda x, y, m=0.0: True   # noqa: E731  모두 캡슐 근처
+
+        for k in range(60):
+            s.link(k * 25, [winp(0, 520.0, 0.02 * k * 25)], occluded=near)
+
+        self.assertLess(abs(s.tr._hold_vy), 1e-6)
+        self.assertEqual((s.tr.last_velocity["kept_previous"], s.tr.last_velocity["single_track"]), (True, False))
+        self.assertTrue(s.tr.last_velocity["excluded_near_arm"])
+
+    def test_after_settled_single_track_keeps_previous(self):
+        """최소 트랙 수(2)로 한 번 정해진 뒤(20 mm/s)에는 보이는 트랙 1개(40 mm/s)로 바꾸지 않고 직전 값을 유지한다(이전 규칙)."""
+        s = Scene(late_ms=500)
+
+        for k in range(60):
+            t = k * 25
+            s.link(t, [winp(0, 520.0, 0.02 * t), winp(1, 620.0, 0.02 * t)])
+
+        self.assertLess(abs(s.tr._hold_vy * 1000.0 - 20.0), 1.0)
+        out = lambda x, y: x > 570   # noqa: E731  A(x 520) 화면 밖, B만 보임
+
+        for k in range(60, 120):
+            t = k * 25
+            s.link(t, [winp(1, 620.0, 0.02 * 1500 + 0.04 * (t - 1500))], visible=out)
+
+        self.assertLess(abs(s.tr._hold_vy * 1000.0 - 20.0), 1.0)
+        self.assertEqual((s.tr.last_velocity["kept_previous"], s.tr.last_velocity["single_track"]), (True, False))
 
 
 class OccluderLookup:
