@@ -18,10 +18,14 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/BinInfo.msg"
   "msg/PalletInfo.msg"
   "msg/AgentStatus.msg"
+  "msg/BinCount.msg"
+  "msg/SortPlanEntry.msg"
   "action/SortPart.action"
   "srv/GetSortRun.srv"
   "srv/ZoneLock.srv"
   "srv/AgentCommand.srv"
+  "srv/RecoverRun.srv"
+  "srv/SetSortPlan.srv"
   DEPENDENCIES action_msgs sensor_msgs
 )
 

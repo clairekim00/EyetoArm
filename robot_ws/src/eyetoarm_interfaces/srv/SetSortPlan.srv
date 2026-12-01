@@ -1,0 +1,13 @@
+# 분류 팔이 부품 종류마다 어떻게 처리할지 바꿈(예: 파레트를 바꾸는 동안).
+# 근거: 로봇 실행 설계 §5.7·§9.2 (D4); E 요청 EA-02. 서비스 이름은 아직 정하지 않음(예: ~/set_sort_plan).
+# 들고 있는 부품 하나를 마친 뒤 적용. 파레트 하나를 바꾸는 동안 기본: 그 종류만 HOLD,
+# 나머지는 PLACE. HOLD 종류의 새 목표는 거부. 거부 사유 문자열은 아직 정하지 않음.
+
+string INITIATOR_USER = "USER"
+string INITIATOR_AGENT = "AGENT"
+
+SortPlanEntry[] entries          # 바꿀 부품 종류마다 항목 하나
+string initiator                 # INITIATOR_USER | INITIATOR_AGENT
+---
+bool accepted
+string reason

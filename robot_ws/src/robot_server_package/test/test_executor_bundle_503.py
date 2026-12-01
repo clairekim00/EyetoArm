@@ -397,9 +397,10 @@ def bare_feeder(monkeypatch, fail):
     F = feeder_module
     feeder = F.GazeboPartFeeder.__new__(F.GazeboPartFeeder)
     feeder.models = base.ROOT / "simulation" / "models"
-    feeder.inlet = SimpleNamespace(snapshot=dict, clear=lambda previous: True)
+    feeder.inlet = SimpleNamespace(snapshot=dict, snapshot_stamped=lambda: ({}, None), clear=lambda previous: True)
     feeder.run, feeder.index, feeder.previous, feeder.next_spawn = "r", 0, None, 0.
     feeder.interval, feeder.bin_entered, feeder.spawn_failures = 20., {}, 0
+    feeder.spawned, feeder.nut_counted, feeder.nut_arrivals = {}, set(), []   # #515 너트 개수 상태
 
     def gz(*args):
         if fail[0]:
