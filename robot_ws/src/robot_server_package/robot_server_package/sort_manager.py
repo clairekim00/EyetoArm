@@ -17,13 +17,16 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_srvs.srv import Trigger
 
 from eyetoarm_interfaces.action import SortPart
-from eyetoarm_interfaces.srv import GetSortRun
+from eyetoarm_interfaces.msg import BinCount
+from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan
 from .gazebo_sort_executor import POSE_SOURCES, TRACK_TOPIC, GazeboSortExecutor, SortCanceled, SortFailure
 from .action_server_guard import ActionServerConflict, acquire_action_server_guard
 from .sort_event_log import SortEventLog
+from .bin_count import DEFAULT_BIN_IDS, BinCounter
 
 
 ACTION_NAME = "/sort_part"
@@ -32,6 +35,27 @@ VISION_DISCARD_TIMEOUT_S = 8.0
 SHUTDOWN_WAIT_S = 20.0       # #394: on SIGINT/SIGTERM, wait this long (wall) for the running goal to send its result
 SHUTDOWN_FLUSH_S = 1.0       # then keep spinning so the client's get_result request is answered (#374 G-C1b)
 START_CHECK_PERIOD_S = 2.0   # #394: retry the start home check while the controllers are not up yet
+BIN_COUNT_TOPIC = "~/bin_count"            # /c_sort_goal_receiver/bin_count. 이름은 미정(설계 §9.3)
+BIN_COUNT_DEPTH = len(DEFAULT_BIN_IDS)     # QoS 깊이는 미정(「상자 수 이상」, 설계 §9.3). 기본값 = 상자 수
+BIN_COUNTED_CLASSES = ("BOLT_A", "BOLT_B")  # 볼트는 C의 상자 도착 확인에서, 너트는 공급기에서 셈(#515)
+
+# #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
+LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
+LOCK_HOLDING_AT_HOME = "HOLDING_AT_HOME"    # _latch_if_holding: HOME에서 부품을 아직 쥐고 있음
+LOCK_PURGE_FAILED = "PURGE_FAILED"          # A/B 검출 자료 비우기 실패
+LOCK_STOP_UNCONFIRMED = "STOP_UNCONFIRMED"  # 로봇(또는 벨트) 정지를 확인하지 못함
+LOCK_HOME_FAILED = "HOME_FAILED"            # HOME 이동 실패(stop_run, 시작·첫 목표의 HOME 확인)
+LOCK_GRIPPER_JAMMED = "GRIPPER_JAMMED"      # #503 PART_STUCK_IN_GRIPPER / PART_STILL_IN_GRIPPER(그리퍼 끼임)
+JAM_REASONS = ("PART_STUCK_IN_GRIPPER", "PART_STILL_IN_GRIPPER")
+# §5.2 표 「자동 허용 후보」. HOLDING_AT_HOME은 놓은 뒤 확인이 될 때만(#503 ③ recover_home이 손끝에 남은 부품을
+# 찾음), 곧 실행기에 시뮬 정답 위치가 있을 때만이다. _auto_recovery_allowed 참고.
+AUTO_RECOVERY_CAUSES = frozenset({LOCK_HOLDING_AT_HOME, LOCK_PURGE_FAILED})
+
+# #514 B3(EA-02, §9.2 D3·D4): 복구·계획 변경을 누가 시작했는지와 부품 종류별 분류 계획.
+# 서비스·거부 사유 이름은 12/2 회의까지 임시(E 제안).
+INITIATORS = (RecoverRun.Request.INITIATOR_USER, RecoverRun.Request.INITIATOR_AGENT)
+PLAN_CLASSES = ("BOLT_A", "BOLT_B", "NUT")      # SortPart.part_class 값
+PLAN_ACTIONS = ("PLACE", "HOLD")                # SortPlanEntry.ACTION_PLACE / ACTION_HOLD 값
 
 
 def next_epoch(path: Path) -> int:
@@ -83,9 +107,13 @@ def _goal_summary(goal) -> str:
 class SortGoalReceiver(Node):
     """Validate goals and dispatch them to the configured executor."""
 
-    def __init__(self, action_name: str = ACTION_NAME, backend=None, epoch_file=None, feeder=None, event_log=None) -> None:
+    def __init__(self, action_name: str = ACTION_NAME, backend=None, epoch_file=None, feeder=None, event_log=None,
+                 bin_counter=None, bin_count_depth: int = BIN_COUNT_DEPTH) -> None:
         super().__init__("c_sort_goal_receiver")
         self._feeder = feeder
+        self._bin_counter = bin_counter
+        self._bin_count_pub = None
+        self._bin_count_lock = Lock()   # 세기와 내기를 한 번에 해서 메시지가 seq 순서대로 나감
         self._stop_run_requested = Event()
         self._backend = backend
         self._event_log = event_log
@@ -103,6 +131,18 @@ class SortGoalReceiver(Node):
         self._seen = set()
         self._seen_lock = Lock()
         self._recovery_required = False
+        # #514 B1: get_run에 낼 잠금 한 단위(번호, 원인, 시도한 복구 수). 목표 스레드와 서비스 콜백이 함께
+        # 쓰므로 읽고 쓸 때마다 _lock_state를 잡는다.
+        self._lock_state = Lock()
+        self._lock_seq = 0            # 이 프로세스에서 마지막으로 준 잠금 번호
+        self._lock_id = 0             # 지금 잠금 번호, 잠기지 않았으면 0
+        self._lock_cause = ""
+        self._recovery_attempts = 0
+        # #514 B3: 부품 종류별 분류 계획 {part_class: (action, place_table_generation)}. 없는 종류는 PLACE.
+        # 목표 진행 중에 온 계획은 그 목표가 끝날 때까지 _pending_plan에서 기다린다. _plan_lock으로 보호.
+        self._plan_lock = Lock()
+        self._sort_plan = {}
+        self._pending_plan = None
         self._shutdown = Event()      # #394: set by the first SIGINT/SIGTERM
         self._active = 0
         self._active_cond = Condition()
@@ -131,6 +171,9 @@ class SortGoalReceiver(Node):
             self.create_service(Trigger, "~/stop_run", self._stop_run)
             self.create_service(Trigger, "~/e_stop", self._e_stop_run)
             self.create_service(Trigger, "~/recover", self._recover_run)
+            # #514 B3: 누가 시작했는지 받는 복구와 부품 종류별 분류 계획(이름은 임시)
+            self.create_service(RecoverRun, "~/recover_run", self._recover_run_with_initiator)
+            self.create_service(SetSortPlan, "~/set_sort_plan", self._set_sort_plan)
             if getattr(backend, "sim_poses", None) is not None:
                 # #503 ④: simulation only (Gazebo poses known); a real-robot run has no such service.
                 self.create_service(Trigger, "~/sim_remove_stuck_part", self._sim_remove_stuck_part)
@@ -140,19 +183,119 @@ class SortGoalReceiver(Node):
                 feeder.set_running(False)
                 self.create_timer(0.25, self._feed)
             self.create_service(GetSortRun, "~/get_run", self._get_run)
+        if bin_counter is not None:
+            self._start_bin_count(bin_count_depth)
         self._start_timer = (self.create_timer(START_CHECK_PERIOD_S, self._start_check)
                              if backend is not None else None)
         self.get_logger().info(
             f"B→C SortPart {action_name}; mode={'gazebo' if backend is not None else 'receive-only'}"
         )
 
-    def _latch_if_holding(self, why):
+    def _start_bin_count(self, depth):
+        """#515(설계 §5.3·§9.3, EA-03): BinCount 발행자(RELIABLE, TRANSIENT_LOCAL)와 저장된 개수의 시작 보고.
+        파일이 없거나 깨졌으면 경고와 실행 기록을 남기고 0부터 시작한다."""
+        qos = QoSProfile(depth=depth, reliability=ReliabilityPolicy.RELIABLE,
+                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._bin_count_pub = self.create_publisher(BinCount, BIN_COUNT_TOPIC, qos)
+        report = self._bin_counter.load_report
+        message = (f"BinCount file {self._bin_counter.path} {report.status}: {report.detail}"
+                   + (f" (kept as {report.moved_to})" if report.moved_to else ""))
+        if report.status == "RESTORED":
+            self.get_logger().info(message)
+        else:
+            self.get_logger().warning(message + "; counts start from 0")
+        if self._event_log:
+            self._event_log.record("bin_count_loaded", path=str(self._bin_counter.path), status=report.status,
+                                   detail=report.detail, moved_to=report.moved_to)
+
+    def _send_bin_count(self, record, save_error, why):
+        """BinCount 기록 하나를 낸다. 저장이 실패하면 로그·실행 기록에 남기지만, 부품은 실제로 도착했으므로 그래도
+        세고 낸다. seq가 겹칠 수 있는 것은 다음 저장 전에 C를 다시 켰을 때뿐이다."""
+        if save_error is not None:
+            self.get_logger().error(f"BinCount save failed ({why}): {type(save_error).__name__}: {save_error}")
+            if self._event_log:
+                self._event_log.record("bin_count_save_failed", reason=why,
+                                       error=f"{type(save_error).__name__}: {save_error}")
+        msg = BinCount()
+        msg.bin_id, msg.part_class, msg.count, msg.seq = record.bin_id, record.part_class, record.count, record.seq
+        msg.place_table_generation, msg.stamp_ns = record.place_table_generation, record.stamp_ns
+        msg.sort_job_id, msg.run_epoch = record.sort_job_id, record.run_epoch
+        self._bin_count_pub.publish(msg)
+        self.get_logger().info(f"BIN_COUNT {why} part={record.part_class} bin={record.bin_id} count={record.count} "
+                               f"seq={record.seq} generation={record.place_table_generation} stamp={record.stamp_ns}")
+        if self._event_log:
+            self._event_log.record("bin_count", reason=why, bin_id=record.bin_id, part_class=record.part_class,
+                                   count=record.count, seq=record.seq,
+                                   place_table_generation=record.place_table_generation, stamp_ns=record.stamp_ns,
+                                   sort_job_id=record.sort_job_id, run_epoch=record.run_epoch)
+
+    def count_bin_arrival(self, part_class, stamp_ns, why):
+        """부품 하나가 제 상자에 들어간 것을 확인함: 세고 BinCount를 낸다. 예외를 내지 않는다(세기 때문에 목표가
+        실패하거나 공급기 타이머가 멈추면 안 됨). 실패는 로그·실행 기록에 남긴다. 냈으면 참."""
+        if self._bin_counter is None:
+            return False
+        try:
+            with self._bin_count_lock:
+                record, save_error = self._bin_counter.record(part_class, stamp_ns, self._job_id, self._epoch)
+                self._send_bin_count(record, save_error, why)
+            return True
+        except Exception as exc:   # noqa: BLE001 - 아래에서 알림. 세기 때문에 목표나 공급기가 끝나지 않음
+            self.get_logger().error(f"BinCount not sent ({why} part={part_class}): {type(exc).__name__}: {exc}")
+            if self._event_log:
+                self._event_log.record("bin_count_error", reason=why, part_class=part_class,
+                                       error=f"{type(exc).__name__}: {exc}")
+            return False
+
+    def reset_bin_count(self, part_class, stamp_ns):
+        """부품 종류 하나의 「개수 0으로 되돌리기」(12/2 회의 안건 7, 너트 안 N3·21). 아직 서비스로 두지 않음
+        (12/2 뒤). 다음 seq로 개수 0을 낸다. 모르는 종류면 BinCountError를 낸다."""
+        if self._bin_counter is None:
+            raise RuntimeError("BinCount is not enabled (managed run only)")
+        with self._bin_count_lock:
+            record, save_error = self._bin_counter.reset_count(part_class, stamp_ns, self._job_id, self._epoch)
+            self._send_bin_count(record, save_error, "reset")
+        return record
+
+    def _note_lock(self, cause):
+        """#514 B1: `cause` 때문에 잠금 표시(_estop_latched / _recovery_required / _purge_required) 하나가 방금 켜짐.
+        전에 잠기지 않았으면 새 잠금(다음 lock_id, 이 원인, 복구 0회). 이미 잠겨 있으면 lock_id는 그대로이고,
+        원인은 더 엄격한 쪽으로만 바뀐다(나중에 드러난 GRIPPER_JAMMED, 또는 자동 허용 후보를 대신하는 사용자
+        전용 원인). 그래서 두 번째 일 때문에 잠금이 자동 복구 대상이 되는 일은 없다."""
+        with self._lock_state:
+
+            # 새 잠금의 첫 표시
+            if self._lock_id == 0:
+                self._lock_seq += 1
+                self._lock_id, self._lock_cause, self._recovery_attempts = self._lock_seq, cause, 0
+                changed = "new"
+
+            # 같은 잠금: 더 엄격한 원인만 지금 원인을 대신함
+            elif cause != self._lock_cause and (
+                    cause == LOCK_GRIPPER_JAMMED
+                    or (self._lock_cause in AUTO_RECOVERY_CAUSES and cause not in AUTO_RECOVERY_CAUSES)):
+                self._lock_cause = cause
+                changed = "cause"
+            else:
+                return
+            lock_id, lock_cause = self._lock_id, self._lock_cause
+        if self._event_log:
+            self._event_log.record("lock_noted", lock_id=lock_id, lock_cause=lock_cause, change=changed)
+
+    def _release_lock_if_clear(self):
+        """#514 B1: 잠금 표시가 하나도 켜져 있지 않으면 잠금이 끝난 것(lock_id 0, 원인·시도 횟수 초기화)."""
+        with self._lock_state:
+            if self._estop_latched or self._recovery_required or self._purge_required:
+                return
+            self._lock_id, self._lock_cause, self._recovery_attempts = 0, "", 0
+
+    def _latch_if_holding(self, why, cause=LOCK_HOLDING_AT_HOME):
         """#394 (A decision 2, separable): at home with a part still held, latch like an e-stop and pause,
         so the part is released only through C's ~/recover after a person checks (no automatic opening at
-        the next goal). Returns True when it latched."""
+        the next goal). Returns True when it latched. #514 B1: 잠금 원인은 `cause`."""
         if not getattr(self._backend, "holding_object", False):
             return False
         self._estop_latched = True
+        self._note_lock(cause)
         self._run_paused = True
         self.get_logger().warning(f"SortPart holding a part after {why}: E-STOP latched, use ~/recover")
         if self._event_log:
@@ -163,13 +306,15 @@ class SortGoalReceiver(Node):
         """#503 나 (#410, #477 ②): a failed goal that ended with a part still held (or stuck in the fingers,
         #503 다) latches like the cancel / stop_run / start paths, and the belt stops like an e-stop, so the
         next goal does not open the hand at home and carry on with a part in the fingers."""
-        if not self._latch_if_holding(f"failure:{reason}"):
+        cause = LOCK_GRIPPER_JAMMED if reason in JAM_REASONS else LOCK_HOLDING_AT_HOME
+        if not self._latch_if_holding(f"failure:{reason}", cause):
             return False
         if self._feeder is not None:
             try:
                 self._feeder.set_running(False)
             except Exception as exc:   # noqa: BLE001 - the latch already holds; report the belt
                 self._recovery_required = True
+                self._note_lock(LOCK_STOP_UNCONFIRMED)
                 self.get_logger().error(f"Belt stop after a holding failure failed: {type(exc).__name__}: {exc}")
         return True
 
@@ -216,6 +361,7 @@ class SortGoalReceiver(Node):
                 self._backend.move_home()
             except SortFailure as exc:
                 self._recovery_required = True
+                self._note_lock(LOCK_HOME_FAILED)
                 self.get_logger().error(f"SortPart home check ({why}) HOME_FAILED: {exc}")
                 self._home_checked = True
                 return False
@@ -238,6 +384,7 @@ class SortGoalReceiver(Node):
             self._home_check("node start")
         except SortFailure as exc:    # e.g. STOP_UNCONFIRMED from at_home's arm check: lock like a HOME failure
             self._recovery_required = True
+            self._note_lock(LOCK_HOME_FAILED)
             self._home_checked = True
             self._start_timer.cancel()
             self.get_logger().error(f"SortPart start home check failed: {exc}")
@@ -269,11 +416,23 @@ class SortGoalReceiver(Node):
             self.get_logger().error(f"Part supply tick failed: {type(exc).__name__}: {exc}")
             if self._event_log:
                 self._event_log.record("part_supply_error", error=f"{type(exc).__name__}: {exc}")
-            return
+            report = None
+        self._count_nuts()
         if report:
             self.get_logger().warning(f"Part supply spawn failed: {report}")
             if self._event_log:
                 self._event_log.record("part_supply_error", **report)
+
+    def _count_nuts(self):
+        """#515(설계 §9.3 후보 ①, 시뮬에서만): 공급기가 주황 상자 안에서 확인한 너트를 여기, 같은 프로세스에서
+        센다. 그래서 볼트와 같은 seq를 쓴다."""
+        take = getattr(self._feeder, "take_nut_arrivals", None)
+        if take is None:
+            return
+        for name, stamp_ns in take():
+            if stamp_ns is None:
+                self.get_logger().warning(f"Nut {name} counted without a SIM stamp (no pose message time)")
+            self.count_bin_arrival("NUT", stamp_ns or 0, f"nut_in_bin:{name}")
 
     def _stop_run(self, request, response):
         with self._control_lock:
@@ -291,6 +450,7 @@ class SortGoalReceiver(Node):
             except Exception as exc:
                 self._recovery_required = True
                 self._estop_latched = True
+                self._note_lock(LOCK_HOME_FAILED)
                 response.success = False
                 response.message = f"HOME_FAILED: {type(exc).__name__}: {exc}"
                 return response
@@ -301,6 +461,7 @@ class SortGoalReceiver(Node):
             discarded, detail = self._discard_vision_detections("STOP")
             if not discarded:
                 self._purge_required = True
+                self._note_lock(LOCK_PURGE_FAILED)
                 response.success = False
                 response.message = f"A_B_DISCARD_FAILED: {detail}"
                 return response
@@ -308,6 +469,7 @@ class SortGoalReceiver(Node):
             self._estop_latched = False
             self._recovery_required = False
             self._purge_required = False
+            self._release_lock_if_clear()
             self._run_paused = True
             response.success = True
             response.message = "STOPPED_HOME_DATA_DISCARDED"
@@ -316,6 +478,7 @@ class SortGoalReceiver(Node):
     def _e_stop_run(self, _request, response):
         with self._control_lock:
             self._estop_latched = True
+            self._note_lock(LOCK_USER_E_STOP)
             stopped, reason = self._pause_run()
             response.success = stopped
             response.message = "E_STOPPED_IN_PLACE" if stopped else reason
@@ -330,10 +493,12 @@ class SortGoalReceiver(Node):
                 self._feeder.set_running(False)
             except Exception as exc:
                 self._recovery_required = True
+                self._note_lock(LOCK_STOP_UNCONFIRMED)   # 벨트 정지를 확인하지 못함
                 return False, f"BELT_STOP_FAILED: {type(exc).__name__}: {exc}"
         acquired = self._execution_lock.acquire(timeout=STOP_CONFIRM_TIMEOUT_S)
         if not acquired:
             self._recovery_required = True
+            self._note_lock(LOCK_STOP_UNCONFIRMED)
             return False, "STOP_UNCONFIRMED"
         try:
             # #463 Q6: a home move sent after the last success may still be running; stop it in place too.
@@ -342,6 +507,7 @@ class SortGoalReceiver(Node):
                 halt()
         except Exception as exc:
             self._recovery_required = True
+            self._note_lock(LOCK_STOP_UNCONFIRMED)
             self.get_logger().error(f"Deferred home stop failed: {type(exc).__name__}: {exc}")
             return False, "STOP_UNCONFIRMED"
         finally:
@@ -401,6 +567,7 @@ class SortGoalReceiver(Node):
                     self._has_started = True
                 self._run_paused = False
                 self._estop_latched = False
+                self._release_lock_if_clear()
                 response.success = True
                 response.message = "RUN_RESUMED" if resuming else "RUN_STARTED"
                 return response
@@ -408,47 +575,217 @@ class SortGoalReceiver(Node):
                 self._execution_lock.release()
 
     def _recover_run(self, _request, response):
-        """E-stop recovery: release a held object at the current pose, then home and purge A/B."""
+        """비상 정지 복구(Trigger, TCP 서버가 씀): 시작한 쪽 USER로 ~/recover_run과 같은 경로
+        (#514 B3, §9.2 D3)."""
         with self._control_lock:
-            if not self._estop_latched:
-                response.message = "E_STOP_REQUIRED"
+            response.success, response.message = self._recover_locked(INITIATORS[0], None)
+            return response
+
+    def _recover_run_with_initiator(self, request, response):
+        """#514 B3(EA-02, §9.2 D3): 잠금 하나에 대한 복구. 잠금이 바뀌었으면(LOCK_CHANGED), 또는 중앙 에이전트가
+        요청했는데 C가 자동 복구를 허용하지 않으면(AUTO_RECOVERY_NOT_ALLOWED) 거부한다. 그 밖에는 ~/recover
+        경로를 탄다. accepted는 복구가 성공했을 때만 참."""
+        with self._control_lock:
+
+            # 누가 어느 잠금에 대해 요청하는지(제어 잠금 안에서 보므로 그 사이 잠금이 바뀌지 않음)
+            if request.initiator not in INITIATORS:
+                response.accepted, response.reason = False, "INVALID_INITIATOR"
                 return response
-            if self._backend is None:
-                response.message = "EXECUTION_NOT_CONFIGURED"
+            self._release_lock_if_clear()
+            with self._lock_state:
+                lock_id, cause, attempts = self._lock_id, self._lock_cause, self._recovery_attempts
+            if request.lock_id != lock_id:
+                response.accepted, response.reason = False, "LOCK_CHANGED"
                 return response
-            if not self._execution_lock.acquire(blocking=False):
-                response.message = "BUSY"
+            if (request.initiator == RecoverRun.Request.INITIATOR_AGENT
+                    and not (lock_id and self._auto_recovery_allowed(cause, attempts))):
+                response.accepted, response.reason = False, "AUTO_RECOVERY_NOT_ALLOWED"
+                if self._event_log:
+                    self._event_log.record("recovery_refused", lock_id=lock_id, lock_cause=cause,
+                                           initiator=request.initiator,
+                                           auto_recovery_switch=request.auto_recovery_switch,
+                                           reason=response.reason)
                 return response
+
+            # ~/recover 경로
+            response.accepted, response.reason = self._recover_locked(request.initiator,
+                                                                      request.auto_recovery_switch)
+            return response
+
+    def _recover_locked(self, initiator, switch):
+        """비상 정지 복구: 지금 자세에서 쥔 물체를 놓고 HOME으로 간 뒤 A/B 자료를 비운다. 부르는 쪽이
+        _control_lock을 잡고 있어야 한다. (성공 여부, 메시지)를 돌려준다. #514 B3: 시작한 복구마다 §5.2 필드
+        (원인, 시작한 쪽, 시도 번호, 스위치, 결과. 시각은 기록이 붙임)를 남긴다.
+        #514 r1: A/B 비우기만 남은 잠금(비상 정지 잠금 없음, 로봇 복구 필요 없음)은 팔을 움직이지 않고
+        다시 시도한다(§5.2 「팔이 움직이지 않는 재시도」)."""
+        purge_only = (not self._estop_latched and self._purge_required and not self._recovery_required)
+        if not self._estop_latched and not purge_only:
+            return False, "E_STOP_REQUIRED"
+        if self._backend is None and not purge_only:
+            return False, "EXECUTION_NOT_CONFIGURED"
+        if not self._execution_lock.acquire(blocking=False):
+            return False, "BUSY"
+        try:
+            # #514 B1: 이 잠금에서 시도한 복구 하나 더(사용자와 에이전트 합)
+            with self._lock_state:
+                self._recovery_attempts += 1
+                started = {"lock_id": self._lock_id, "lock_cause": self._lock_cause,
+                           "attempt": self._recovery_attempts}
+            success, message = self._retry_purge() if purge_only else self._recover_steps()
+            if self._event_log:
+                self._event_log.record("recovery", initiator=initiator, auto_recovery_switch=switch,
+                                       success=success, result=message, **started)
+            return success, message
+        finally:
+            self._execution_lock.release()
+
+    def _retry_purge(self):
+        """#514 r1: A/B 비우기만 다시 한다(~/stop_run처럼 실패 전에 팔은 이미 HOME에 왔음). 성공하면
+        ~/stop_run 성공처럼 실행을 끝내고, 실패하면 잠금과 그 원인을 그대로 둔다."""
+        discarded, detail = self._discard_vision_detections("RECOVER")
+        if not discarded:
+            return False, f"A_B_DISCARD_FAILED: {detail}"
+        self._job_id = ""
+        self._purge_required = False
+        self._run_paused = True
+        self._release_lock_if_clear()
+        return True, "A_B_DATA_DISCARDED"
+
+    def _recover_steps(self):
+        """복구 자체(부르는 쪽이 두 잠금을 다 잡고 있음): recover_home, A/B 비우기, 그다음 잠금 풀기."""
+        self._paused_goal = None
+        self._stop_run_requested.set()
+        try:
+            self._backend.recover_home()
+        except Exception as exc:
+            # A 결정 2026-12-01: RECOVERY_FAILED는 잠금 원인을 그대로 둔다(시도는 이미 +1). 손가락 사이에
+            # 부품이 아직 있으면(#503 ③) 그 잠금은 끼임이다
+            self._recovery_required = True
+            if any(r in str(exc) for r in JAM_REASONS):
+                self._note_lock(LOCK_GRIPPER_JAMMED)
+            return False, f"RECOVERY_FAILED: {type(exc).__name__}: {exc}"
+        discarded, detail = self._discard_vision_detections("RECOVER")
+        if not discarded:
+            self._purge_required = True
+            self._note_lock(LOCK_PURGE_FAILED)
+            return False, f"A_B_DISCARD_FAILED: {detail}"
+        self._job_id = ""
+        self._recovery_required = False
+        self._run_paused = True
+        self._estop_latched = False
+        self._purge_required = False
+        self._release_lock_if_clear()
+        return True, "OBJECT_RELEASED_HOME_REACHED_DATA_DISCARDED"
+
+    def _set_sort_plan(self, request, response):
+        """#514 B3(EA-02, §5.7·§9.2 D4): 부품 종류별 PLACE / HOLD와 그 종류의 놓을 상자 표 세대.
+        진행 중인 목표가 있으면 그것이 끝난 뒤 적용한다. 그 뒤 HOLD 종류의 새 목표는 PART_CLASS_ON_HOLD로
+        실패한다. 벨트는 건드리지 않는다(너트 HOLD 때 벨트 처리는 미정)."""
+
+        # 요청 전체를 먼저 검사한다. 항목 하나라도 틀리면 아무것도 바꾸지 않는다
+        reason = self._plan_error(request)
+        if reason:
+            response.accepted, response.reason = False, reason
+            return response
+        entries = {e.part_class: (e.action, int(e.place_table_generation)) for e in request.entries}
+
+        # 대기열에 넣고, 목표가 실행 잠금을 잡고 있지 않으면 바로 적용한다(잡고 있으면 그 목표가 끝날 때 적용)
+        with self._plan_lock:
+            self._pending_plan = {**(self._pending_plan or {}), **entries}
+        applied = self._execution_lock.acquire(blocking=False)
+        if applied:
             try:
-                self._paused_goal = None
-                self._stop_run_requested.set()
-                try:
-                    self._backend.recover_home()
-                except Exception as exc:
-                    self._recovery_required = True
-                    response.message = f"RECOVERY_FAILED: {type(exc).__name__}: {exc}"
-                    return response
-                discarded, detail = self._discard_vision_detections("RECOVER")
-                if not discarded:
-                    self._purge_required = True
-                    response.message = f"A_B_DISCARD_FAILED: {detail}"
-                    return response
-                self._job_id = ""
-                self._recovery_required = False
-                self._run_paused = True
-                self._estop_latched = False
-                self._purge_required = False
-                response.success = True
-                response.message = "OBJECT_RELEASED_HOME_REACHED_DATA_DISCARDED"
-                return response
+                self._apply_pending_plan()
             finally:
                 self._execution_lock.release()
+        if self._event_log:
+            self._event_log.record("sort_plan_set", initiator=request.initiator, applied=applied,
+                                   entries={k: {"action": a, "place_table_generation": g}
+                                            for k, (a, g) in entries.items()})
+        response.accepted = True
+        response.reason = "SORT_PLAN_APPLIED" if applied else "SORT_PLAN_PENDING_CURRENT_PART"
+        return response
+
+    @staticmethod
+    def _plan_error(request):
+        """SetSortPlan 요청의 거부 사유. 올바르면 ""(이름은 임시)."""
+        if request.initiator not in INITIATORS:
+            return "INVALID_INITIATOR"
+        if not request.entries:
+            return "EMPTY_PLAN"
+        seen = set()
+        for entry in request.entries:
+            if entry.part_class not in PLAN_CLASSES:
+                return f"UNKNOWN_PART_CLASS: {entry.part_class}"
+            if entry.action not in PLAN_ACTIONS:
+                return f"UNKNOWN_ACTION: {entry.action}"
+            if entry.place_table_generation < 0:
+                return f"NEGATIVE_GENERATION: {entry.part_class}"
+            if entry.part_class in seen:
+                return f"DUPLICATE_PART_CLASS: {entry.part_class}"
+            seen.add(entry.part_class)
+        return ""
+
+    def _apply_pending_plan(self):
+        """대기 중인 계획을 지금 계획으로 만든다(부르는 쪽이 실행 잠금을 잡고 있으므로 진행 중인 목표가 없음)."""
+        with self._plan_lock:
+            if self._pending_plan is None:
+                return
+            self._sort_plan.update(self._pending_plan)
+            self._pending_plan = None
+            plan = dict(self._sort_plan)
+        self.get_logger().info(f"Sort plan applied: {plan}")
+        if self._event_log:
+            self._event_log.record("sort_plan_applied",
+                                   plan={k: {"action": a, "place_table_generation": g} for k, (a, g) in plan.items()})
+
+    def _class_on_hold(self, part_class):
+        """지금 분류 계획이 이 부품 종류를 HOLD하고 있으면 참(#514 B3)."""
+        with self._plan_lock:
+            return self._sort_plan.get(part_class, ("PLACE", 0))[0] == "HOLD"
+
+    def _auto_recovery_allowed(self, cause, attempts):
+        """#514 B1(§5.2 표): 자동 허용 후보 원인이고 이 잠금에서 아직 복구를 시도하지 않았으면 참.
+        HOLDING_AT_HOME은 ~/recover가 놓은 뒤 손이 비었는지 확인할 때만(#503 ③) 센다. 그 확인에는 시뮬
+        정답 위치가 필요하다."""
+        if cause not in AUTO_RECOVERY_CAUSES or attempts != 0:
+            return False
+        if cause == LOCK_HOLDING_AT_HOME:
+            return getattr(self._backend, "sim_poses", None) is not None
+        return True
+
+    def _in_handover_zone(self):
+        """#514 B1, 가안(교대 구역 범위가 정해질 때까지 §9.1, ED-01): 실행 잠금을 잡은 목표가 없고 팔이
+        마지막으로 HOME에서 보였을 때만 거짓. 그 밖과 판단할 수 없을 때는 참."""
+        seen_at_home = getattr(self._backend, "last_seen_at_home", None)
+        if seen_at_home is None or not self._execution_lock.acquire(blocking=False):
+            return True
+        try:
+            return not seen_at_home()
+        finally:
+            self._execution_lock.release()
 
     def _get_run(self, request, response):
         response.sort_job_id = self._job_id
         response.run_epoch = self._epoch
         response.active = bool(response.sort_job_id) and not self._run_paused and not self._recovery_required
         response.purge_required = self._purge_required
+
+        # #514 B1(EA-01): 잠금 상태를 한 번에 읽음
+        self._release_lock_if_clear()
+        with self._lock_state:
+            response.e_stop_latched = self._estop_latched
+            response.recovery_required = self._recovery_required
+            response.locked = self._estop_latched or self._recovery_required or self._purge_required
+            response.lock_id = self._lock_id
+            response.lock_cause = self._lock_cause
+            response.recovery_attempts = self._recovery_attempts
+        response.auto_recovery_allowed = bool(response.locked) and self._auto_recovery_allowed(
+            response.lock_cause, response.recovery_attempts)
+
+        # 팔이 어디 있는지, 부품을 쥐고 있는지
+        response.in_handover_zone = self._in_handover_zone()
+        response.holding_part = bool(getattr(self._backend, "holding_object", False))
         return response
 
     def _goal_request(self, request) -> GoalResponse:
@@ -605,6 +942,9 @@ class SortGoalReceiver(Node):
                         raise SortFailure("SORT_RUN_MISMATCH")
                     if request.timestamp_base != "SIM_TIME" or not 0 < request.capture_stamp_ns < request.valid_until_ns:
                         raise SortFailure("INVALID_GOAL_TIME")
+                if self._class_on_hold(request.part_class):
+                    # #514 B3: 분류 계획이 이 종류를 HOLD하고 있음(예: 그 파레트를 바꾸는 중)
+                    raise SortFailure("PART_CLASS_ON_HOLD")
                 with self._seen_lock:
                     if request.goal_id in self._seen:
                         raise SortFailure("DUPLICATE_GOAL")
@@ -618,6 +958,9 @@ class SortGoalReceiver(Node):
                     lambda: (goal_handle.is_cancel_requested and not self._stop_run_requested.is_set()
                              and not self._estop_latched), **resume)
                 result.status = "SUCCEEDED"
+                if request.goal_kind == "PICK_PLACE" and request.part_class in BIN_COUNTED_CLASSES:
+                    # #515: 상자 도착을 확인함(execute가 그 시각을 돌려줌). 결과를 보내기 전에 센다.
+                    self.count_bin_arrival(request.part_class, result.arrived_stamp_ns, f"goal:{request.goal_id}")
                 sent = finish_goal(goal_handle, "succeed", self.get_logger())
                 record_result(result.status, arrived_stamp_ns=result.arrived_stamp_ns, result_sent=sent)
                 self.get_logger().info(f"B_GOAL_ARRIVED goal_id={request.goal_id} stamp={result.arrived_stamp_ns}")
@@ -639,6 +982,7 @@ class SortGoalReceiver(Node):
                     self._latch_after_failure(result.reason)
                 if result.reason == "STOP_UNCONFIRMED":
                     self._recovery_required = True
+                    self._note_lock(LOCK_STOP_UNCONFIRMED)
                     self._run_paused = True
                     self._stop_run_requested.set()
                     if self._feeder is not None:
@@ -656,6 +1000,8 @@ class SortGoalReceiver(Node):
                 result.status, result.reason = "FAILED", "EXECUTION_ERROR"
                 record_result(result.status, result.reason, exception=f"{type(exc).__name__}: {exc}")
             finally:
+                # #514 B3: 이 목표가 도는 동안 온 계획을 목표가 끝난 지금 적용함
+                self._apply_pending_plan()
                 self._execution_lock.release()
         sent = finish_goal(goal_handle, "abort", self.get_logger())
         self.get_logger().warning(f"SortPart goal={request.goal_id} status={result.status} reason={result.reason}")
@@ -683,6 +1029,11 @@ def main(args=None) -> int:
                         help="BOLT_A (M3) grasp height offset in mm (default -2, executor constant; #380 comparison)")
     parser.add_argument("--execution-log", type=Path,
                         help="JSONL runtime log (default: <gazebo-project-root>/logs/sort_runs.jsonl)")
+    parser.add_argument("--bin-count-file", type=Path,
+                        help="Managed runs: saved per-bin counts and BinCount seq "
+                             "(default: bin_counts.json next to the runtime log)")
+    parser.add_argument("--bin-count-depth", type=int, default=BIN_COUNT_DEPTH,
+                        help=f"BinCount QoS depth (not decided; default {BIN_COUNT_DEPTH} = number of bins)")
     parsed, ros_args = parser.parse_known_args(args)
     if parsed.feed_parts and (not parsed.moving_belt or parsed.pose_source != 'track'):
         parser.error('--feed-parts requires --moving-belt --pose-source track')
@@ -694,6 +1045,10 @@ def main(args=None) -> int:
         parser.error("--pose-source track requires --gazebo-project-root")
     if parsed.sim_truth_log and parsed.pose_source != "track":
         parser.error("--sim-truth-log requires --pose-source track")
+    if parsed.bin_count_file and not parsed.run_state:
+        parser.error("--bin-count-file requires --run-state")
+    if parsed.bin_count_depth < 1:
+        parser.error("--bin-count-depth must be at least 1")
     # #394: own SIGINT/SIGTERM handling; rclpy's default handler closes the context first, so a running
     # goal could not send its result (C items 1·9①).
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
@@ -720,7 +1075,11 @@ def main(args=None) -> int:
         if parsed.feed_parts:
             from .gazebo_part_feeder import GazeboPartFeeder
             feeder = GazeboPartFeeder(parsed.gazebo_project_root)
-        node = SortGoalReceiver(parsed.action, backend, parsed.run_state, feeder, event_log)
+        bin_counter = None
+        if parsed.run_state:
+            bin_counter = BinCounter(parsed.bin_count_file or (event_log.path.parent / "bin_counts.json"))
+        node = SortGoalReceiver(parsed.action, backend, parsed.run_state, feeder, event_log,
+                                bin_counter, parsed.bin_count_depth)
         node.get_logger().info(f"SortPart runtime log: {event_log.path}")
         executor.add_node(node)
 

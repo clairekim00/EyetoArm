@@ -261,6 +261,19 @@ class GazeboSortExecutor:
         self._ensure_arm_home()
         return bool(np.max(np.abs(self.arm.joints() - self.home)) <= tolerance)
 
+    def last_seen_at_home(self, tolerance=.01):
+        """#514 B1(get_run의 in_handover_zone): 마지막으로 받은 팔 관절값이 고정 HOME에서 `tolerance` rad 안이면
+        참. 읽기만 하므로(연결·spin 없음) 다른 스레드에서 불러도 된다. 팔이 아직 연결되지 않았거나 받지 못한
+        관절이 있으면, 그리고 기다리지 않고 보낸 HOME 이동(#463 Q6)이 아직 돌 수 있으면 거짓."""
+        arm = self.arm
+        if arm is None or self._deferred_arm is not None:
+            return False
+        try:
+            joints = arm.joints()
+        except KeyError:            # 아직 받지 못한 관절
+            return False
+        return bool(np.max(np.abs(joints - self.home)) <= tolerance)
+
     def move_home(self):
         """Move the arm to its saved initial pose without touching the gripper."""
         if self.active_grip is not None:

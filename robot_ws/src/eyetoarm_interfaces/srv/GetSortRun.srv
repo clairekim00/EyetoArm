@@ -3,3 +3,13 @@ bool active
 string sort_job_id
 int64 run_epoch
 bool purge_required
+# 잠금·복구 상태(로봇 실행 설계 §9.1, D1·D2; E 요청 EA-01). 위 4필드 뒤에 더함.
+bool e_stop_latched              # 비상 정지 잠금: 사용자 ~/e_stop, 또는 HOME에서 부품을 아직 쥐고 있음(어느 쪽인지는 lock_cause)
+bool recovery_required           # 로봇 정지·HOME 도착을 확인하지 못했거나 복구가 실패함
+bool locked                      # e_stop_latched 또는 recovery_required 또는 purge_required
+int64 lock_id                    # 잠금마다 새 번호(이 C 프로세스 안에서 1, 2, …, run_epoch와 짝으로 봄). 잠기지 않았으면 0
+string lock_cause                # USER_E_STOP | HOLDING_AT_HOME | PURGE_FAILED | STOP_UNCONFIRMED | HOME_FAILED | GRIPPER_JAMMED. 잠기지 않았으면 빈 문자열
+bool auto_recovery_allowed       # C의 판정(§5.2 표, 이 잠금의 시도 횟수 = 0). 자동 복구 스위치는 중앙 에이전트가 가짐
+int32 recovery_attempts          # 이 잠금에서 시작한 복구 횟수(사용자와 에이전트 합)
+bool in_handover_zone            # 가안: 진행 중인 목표가 없고 팔이 마지막으로 HOME에서 보였을 때만 거짓
+bool holding_part                # 실행기의 holding_object

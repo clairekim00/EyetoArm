@@ -1,0 +1,14 @@
+# 잠긴 분류 실행을 복구하면서 누가 시작했는지 남김. 근거: 로봇 실행 설계 §5.2·§9.2 (D3); E 요청 EA-02.
+# 서비스 이름은 아직 정하지 않음(예: c_sort_goal_receiver의 ~/recover_run). 기존 ~/recover
+# (std_srvs/Trigger)는 TCP 서버가 쓰도록 남고, 시작한 쪽 USER로 같은 경로를 탐.
+# 거부 사유 문자열은 아직 정하지 않음(예: LOCK_CHANGED, AUTO_RECOVERY_NOT_ALLOWED).
+
+string INITIATOR_USER = "USER"
+string INITIATOR_AGENT = "AGENT"
+
+int64 lock_id                    # 이 요청이 가리키는 잠금(GetSortRun의 lock_id). 잠금이 바뀌었으면 거부
+string initiator                 # INITIATOR_USER | INITIATOR_AGENT
+bool auto_recovery_switch        # initiator가 AGENT일 때 중앙 에이전트의 자동 복구 스위치 상태(기록용)
+---
+bool accepted
+string reason                    # ~/recover 응답과 같은 문자열, 또는 거부 사유
