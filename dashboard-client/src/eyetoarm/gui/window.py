@@ -1422,8 +1422,8 @@ class MainWindow(QMainWindow):
             if self._status["robot_ready"]:
                 self.chip_ready.set_state("ok", "준비됨")
             else:
-                reasons = ", ".join(self._status["not_ready_reasons"]) or "사유 없음"
-                self.chip_ready.set_state("warn", f"미준비 · {reasons}")
+                reasons = ", ".join(self._status["not_ready_reasons"])
+                self.chip_ready.set_state("warn", f"미준비 · {reasons}" if reasons else "미준비")
         age = link.status_age_ms()
         age_text = NO_VALUE if age is None else ("정상 · 단절 감시" if not link.is_stale() else f"{age // 1000}초 전")
         self.chip_age.set_state("idle" if age is None else "accent", age_text)

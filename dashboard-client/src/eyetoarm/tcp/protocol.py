@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,6 +123,26 @@ _ALLOWED = {"version", "type", "command_id", "state", "stage", "code", "detail",
             "active_command_id", "server_time_ms", "reach_error"}
 _REQUIRED = ("version", "type", "robot_ready", "not_ready_reasons", "active_command_id", "server_time_ms")
 
+_READY_REASONS = {
+    "COMMAND_ACTIVE", "ROS_DISCONNECTED", "SIM_PAUSED", "CONTROLLER_INACTIVE", "TRAJECTORY_ACTIVE",
+    "ACTION_STATUS_UNKNOWN", "FEEDBACK_STALE", "NOT_STOPPED", "SCENE_NOT_READY", "RECOVERING", "RECOVERY_FAILED",
+    "LOG_UNAVAILABLE", "SORT_RUN_ACTIVE", "RUN_LOCKED", "HOLDING_OBJECT", "HOLD_UNKNOWN", "RUN_STATE_UNKNOWN",
+}
+_REASON_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+
+
+def _check_readiness(message: dict[str, Any]) -> None:
+    ready = message.get("robot_ready")
+    reasons = message.get("not_ready_reasons")
+    if not isinstance(ready, bool) or not isinstance(reasons, list):
+        raise ProtocolError("robot_ready·not_ready_reasons 형식 오류")
+    if any(not isinstance(reason, str) or not _REASON_CODE.fullmatch(reason) for reason in reasons):
+        raise ProtocolError("not_ready_reasons 코드 형식 오류")
+    if len(set(reasons)) != len(reasons):
+        raise ProtocolError("not_ready_reasons 중복")
+    if ready == bool(reasons):
+        raise ProtocolError("robot_ready 와 not_ready_reasons 가 서로 맞지 않음")
+
 
 def _core_check(message: dict[str, Any]) -> None:
     """jsonschema 미설치 환경에서도 TCP 1.1 STATUS 핵심 스키마를 검사한다."""
@@ -133,20 +154,7 @@ def _core_check(message: dict[str, Any]) -> None:
         raise ProtocolError(f"필수 필드 없음 {missing}")
     if message["version"] != VERSION or message["type"] != "STATUS":
         raise ProtocolError("version·type 불일치")
-    if not isinstance(message["robot_ready"], bool) or not isinstance(message["not_ready_reasons"], list):
-        raise ProtocolError("robot_ready·not_ready_reasons 형식 오류")
-    reason_values = {
-        "COMMAND_ACTIVE", "ROS_DISCONNECTED", "SIM_PAUSED", "CONTROLLER_INACTIVE",
-        "TRAJECTORY_ACTIVE", "ACTION_STATUS_UNKNOWN", "FEEDBACK_STALE", "NOT_STOPPED",
-        "SCENE_NOT_READY", "RECOVERING", "RECOVERY_FAILED", "LOG_UNAVAILABLE",
-    }
     reasons = message["not_ready_reasons"]
-    if any(not isinstance(reason, str) or reason not in reason_values for reason in reasons):
-        raise ProtocolError("정의되지 않은 not_ready_reasons")
-    if len(set(reasons)) != len(reasons):
-        raise ProtocolError("not_ready_reasons 중복")
-    if message["robot_ready"] == bool(message["not_ready_reasons"]):
-        raise ProtocolError("robot_ready 와 not_ready_reasons 가 서로 맞지 않음")
     if isinstance(message["server_time_ms"], bool) or not isinstance(message["server_time_ms"], int):
         raise ProtocolError("server_time_ms 는 정수여야 함")
     if not 0 <= message["server_time_ms"] <= MAX_SAFE_INT:
@@ -219,8 +227,10 @@ def _core_check(message: dict[str, Any]) -> None:
             raise ProtocolError("BAD_FORMAT 외 거부에는 command_id가 필요함")
     if code == "NOT_READY" and message["robot_ready"]:
         raise ProtocolError("NOT_READY 응답은 robot_ready=false여야 함")
-    if code == "BUSY" and active_id is None:
-        raise ProtocolError("BUSY 응답에는 active_command_id가 필요함")
+    if code == "BUSY" and (message["robot_ready"] or (
+        active_id is None and not {"SORT_RUN_ACTIVE", "RUN_LOCKED"}.intersection(reasons)
+    )):
+        raise ProtocolError("BUSY 응답에는 MOVE 점유 또는 분류 실행 점유·잠금 사유가 필요함")
 
     reach_error = message.get("reach_error")
     needs_reach_error = state == "REACHED" or stage == "REACH_CHECK"
@@ -260,6 +270,9 @@ def _load_object(line: bytes) -> dict[str, Any]:
 def parse_status(line: bytes) -> dict[str, Any]:
     """LF 를 뗀 한 줄을 STATUS 로 해석한다. 위반이면 ProtocolError."""
     message = _load_object(line)
+    if message.get("version") != VERSION or message.get("type") != "STATUS":
+        raise ProtocolError("version·type 불일치")
+    _check_readiness(message)
     if _VALIDATOR is not None:
         errors = sorted(_VALIDATOR.iter_errors(message), key=lambda e: list(e.path))
         if errors:
@@ -269,6 +282,7 @@ def parse_status(line: bytes) -> dict[str, Any]:
     # 정수 필드는 소수점·지수 표기 없는 JSON 정수여야 한다(§2.3). jsonschema 는 1.0 을 정수로 받아들이므로 따로 본다
     if type(message.get("server_time_ms")) is not int:
         raise ProtocolError("server_time_ms 는 소수점 없는 정수여야 함")
+    message["not_ready_reasons"] = [reason for reason in message["not_ready_reasons"] if reason in _READY_REASONS]
     return message
 
 
@@ -280,7 +294,7 @@ def status_kind(message: dict[str, Any]) -> str:
 
 
 # ── TCP 1.2 후보(명세 부록 A.6, 미승인) ───────────────────────────────────
-# --tcp-version 1.2 로 고른 때만 쓴다. 현재 C 서버(1.1)는 "1.2" 를 BAD_FORMAT 으로 거부한다.
+# --tcp-version 1.2 로 고른 때 쓰는 분류 실행·상태 프로토콜이다.
 
 VERSION_12 = "1.2"
 RUN_ACTIONS = ("START", "STOP", "RECOVER")   # allowed 의 고정 순서(A.6.4)
@@ -299,14 +313,9 @@ RUN_CODES = {
                  "RECOVER_STARTED", "ALREADY_RECOVERING"},
     "REJECTED": {"STALE_REVISION", "BUSY", "NOT_APPLIED", "HOLDING_OBJECT", "HOLD_UNKNOWN", "RECOVERY_REQUIRED",
                  "RECOVER_NOT_APPLICABLE", "ID_CONFLICT", "RUN_SERVICE_UNAVAILABLE", "BAD_FORMAT", "BAD_VALUE",
-                 "NOT_READY"},
+                 "NOT_READY", "A_B_DISCARD_REQUIRED"},
     "UNKNOWN": {"RUN_SERVICE_TIMEOUT", "RUN_UNEXPECTED_REPLY"},
     "PENDING": {None},
-}
-READY_REASONS_12 = {
-    "COMMAND_ACTIVE", "ROS_DISCONNECTED", "SIM_PAUSED", "CONTROLLER_INACTIVE", "TRAJECTORY_ACTIVE",
-    "ACTION_STATUS_UNKNOWN", "FEEDBACK_STALE", "NOT_STOPPED", "SCENE_NOT_READY", "RECOVERING", "RECOVERY_FAILED",
-    "LOG_UNAVAILABLE", "HOLDING_OBJECT", "HOLD_UNKNOWN", "RUN_LOCKED", "RUN_STATE_UNKNOWN",
 }
 _SNAPSHOT_KEYS = {"c_session_id", "run_revision", "run_state", "sort_job_id", "run_epoch", "hold_state", "stop_cause",
                   "slot_owner", "allowed"}
@@ -454,12 +463,8 @@ def parse_v12(line: bytes) -> dict[str, Any]:
     _safe_nonneg(message["server_time_ms"], "server_time_ms")
     if "detail" in message and (not isinstance(message["detail"], str) or len(message["detail"]) > 256):
         raise ProtocolError("detail 형식 오류")   # 1.1 의미 그대로(null 불가)
+    _check_readiness(message)
     reasons = message["not_ready_reasons"]
-    if (not isinstance(message["robot_ready"], bool) or not isinstance(reasons, list)
-            or any(not isinstance(r, str) or r not in READY_REASONS_12 for r in reasons) or len(set(reasons)) != len(reasons)):
-        raise ProtocolError("robot_ready·not_ready_reasons 형식 오류")
-    if message["robot_ready"] == bool(reasons):
-        raise ProtocolError("robot_ready 와 not_ready_reasons 가 서로 맞지 않음")
     slot = message["slot_owner"]
     _check_slot_owner(slot)
     if (slot is not None) != ("COMMAND_ACTIVE" in reasons):
@@ -471,4 +476,5 @@ def parse_v12(line: bytes) -> dict[str, Any]:
     check_snapshot(message["run"], "run")
     if (message["run"] is None) != ("RUN_STATE_UNKNOWN" in reasons):
         raise ProtocolError("run=null 과 RUN_STATE_UNKNOWN 불일치")
+    message["not_ready_reasons"] = [reason for reason in reasons if reason in _READY_REASONS]
     return message

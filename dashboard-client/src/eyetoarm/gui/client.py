@@ -194,7 +194,7 @@ class StatusLink(QObject):
         super().__init__(parent)
         if version not in (protocol.VERSION, protocol.VERSION_12):
             raise ValueError(f"지원하지 않는 TCP 버전 {version!r}")
-        # "1.2" 는 부록 A.6 후보(미승인)를 고른 명시적 호환 모드. 현재 C 서버(1.1)는 이 줄을 거부한다
+        # "1.2" 는 TCP 명세서 §14의 분류 실행·상태 응답을 사용하는 명시적 모드다.
         self.version = version
         self.run_snapshot = None      # 마지막으로 반영한 유효 스냅샷(A.6.7 4). None = 유효 스냅샷 없음
         self._run_high = None         # 지금 연결에서 본 가장 높은 (c_session_id, run_revision)
@@ -747,7 +747,9 @@ class StatusLink(QObject):
         late = record.final
         record.outcome, record.code, record.detail, record.final = outcome, code, message["detail"], True
         text = f"{record.action} 요청 결과 {outcome} · {code}"
-        if record.action == "STOP" and outcome == "ACCEPTED":
+        if record.action == "START" and code == "A_B_DISCARD_REQUIRED":
+            text += " · 이전 A/B 자료를 비워야 시작할 수 있음"
+        elif record.action == "STOP" and outcome == "ACCEPTED":
             text += " · 정지 확인 아님(상태로 확인)"
         elif outcome == "UNKNOWN":
             text += " · 실행되지 않았다는 뜻 아님"
