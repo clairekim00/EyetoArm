@@ -10,7 +10,7 @@ uint32 auto_recovery_used        # auto recoveries used in this run
 AgentTask[] tasks                # open tasks + tasks finished in the last few seconds
 PalletInfo[] pallets
 ZoneLockState[] zone_locks
-uint64 place_table_generation
+PlaceTableEntry[] place_table    # current entries (per-class generation)
 # waiting for a user decision ("사용자 승인 대기" on the screen)
 string[] blocked_task_ids        # tasks in BLOCKED
 bool arm_lock_waiting_user       # arm is locked and auto recovery is not allowed / already used
