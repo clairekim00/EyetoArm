@@ -57,6 +57,7 @@ class AgentConfig:
     thresholds: dict[str, Threshold]
     slots: dict[str, SlotConfig]
     initial_pallets: tuple[PalletConfig, ...] = field(default_factory=tuple)
+    near_full_margin: int = 3   # 담당자 D 값이 없을 때 near_full = max - margin
 
     def summary(self) -> str:
         kinds = {k: sum(1 for s in self.slots.values() if s.kind == k) for k in SLOT_KINDS}
@@ -156,8 +157,10 @@ def load_config(config_dir: str | Path) -> AgentConfig:
     for key in ('tick_period_s', 'stale_after_s'):
         if float(agent.get(key, 0)) <= 0:
             raise ConfigError(f'agent.yaml: {key}는 0보다 커야 함')
-    thresholds = _thresholds(_read_yaml(d / 'thresholds.yaml'))
+    th_data = _read_yaml(d / 'thresholds.yaml')
+    thresholds = _thresholds(th_data)
     slots_data = _read_yaml(d / 'slots.yaml')
     slots = _slots(slots_data)
     pallets = _pallets(slots_data, slots)
-    return AgentConfig(agent=agent, thresholds=thresholds, slots=slots, initial_pallets=pallets)
+    return AgentConfig(agent=agent, thresholds=thresholds, slots=slots, initial_pallets=pallets,
+                       near_full_margin=int(th_data.get('near_full_margin', 3)))
