@@ -157,6 +157,7 @@ EyetoArm/
 
 - [시스템 아키텍처와 5주 계획](docs/architecture/시스템_아키텍처_및_프로젝트_계획.md)
 - [A 담당 비전 상세설계](docs/design/A담당_비전_상세설계.md)
+- [A 담당 로봇 실행 상세설계 (4~5주차 물류 연동)](docs/design/A담당_로봇실행_상세설계.md)
 - [B 담당 보정·좌표 상세설계](docs/design/B담당_보정_좌표_상세설계.md)
 - [C 담당 로봇 서버 상세설계](docs/design/C담당_로봇서버_상세설계.md)
 - [D 담당 GUI·TCP 상세설계](docs/design/D담당_GUI_TCP_상세설계.md)
