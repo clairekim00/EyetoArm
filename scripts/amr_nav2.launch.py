@@ -1,0 +1,98 @@
+"""이동 로봇(amr1)을 Gazebo에 띄우고 Nav2(지도·AMCL·경로·도킹)를 함께 켠다 (B파트 담당자, 인식·주행).
+
+지도(.yaml/.pgm)·창고 배치·도킹 자리는 D파트 담당자, 월드 파일 반영은 A파트 담당자 몫이라 이 launch는 기본 지도를
+갖지 않는다. map:= 은 반드시 넘긴다 (D 계획 위치: config/logistics/map/sort_warehouse_v1.yaml, 월드:
+simulation/worlds/sort_warehouse.sdf — D 상세설계 §9.1).
+
+    source /opt/ros/jazzy/setup.bash
+    # 월드 + 로봇 생성 + Nav2 (헤드리스)
+    ros2 launch scripts/amr_nav2.launch.py world:=<sdf> world_name:=<이름> map:=<지도.yaml> x:=0 y:=0 yaw:=0
+    # 로봇은 따로 띄워 두고 Nav2만
+    ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=<지도.yaml>
+    # 화면으로 보기 (다른 터미널, 실행 중인 시뮬레이션에 붙음)
+    gz sim -g
+
+로봇 생성은 scripts/amr_spawn.launch.py(A파트 담당자)를 그대로 쓴다. Nav2는 nav2_bringup의 bringup_launch.py를
+이름공간(기본 amr1)으로 켜며, 설정은 config/nav2/amr_nav2_params.yaml, 도킹 목록은 config/nav2/docks.yaml.
+AMCL 초기 위치와 dock_database 경로는 이 launch가 설정 사본에 채운다.
+
+시험 예:
+    ros2 action send_goal /amr1/navigate_to_pose nav2_msgs/action/NavigateToPose \
+      "{pose: {header: {frame_id: map}, pose: {position: {x: 1.70, y: -0.27}, orientation: {w: 1.0}}}}"
+    ros2 action send_goal /amr1/dock_robot nav2_msgs/action/DockRobot "{dock_id: CELL_BOLT_A, navigate_to_staging_pose: true}"
+"""
+import tempfile
+from pathlib import Path
+
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+
+ROOT = Path(__file__).resolve().parent.parent
+NAV2_CFG = ROOT / "config" / "nav2"
+
+
+def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: float) -> str:
+    """설정 사본에 AMCL 초기 위치와 dock_database 경로를 넣어 임시 파일로 쓴다."""
+    data = yaml.safe_load(params_file.read_text())
+    data["amcl"]["ros__parameters"]["initial_pose"] = {"x": x, "y": y, "z": 0.0, "yaw": yaw}
+    data["docking_server"]["ros__parameters"]["dock_database"] = str(docks_file)
+    fd, path = tempfile.mkstemp(prefix="amr_nav2_params_", suffix=".yaml")
+    with open(fd, "w") as f:
+        yaml.safe_dump(data, f, sort_keys=False)
+    return path
+
+
+def nav2(context):
+    lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
+    x, y, yaw = float(lc("x")), float(lc("y")), float(lc("yaw"))
+    params = _params_copy(Path(lc("params_file")), Path(lc("docks")), x, y, yaw)
+    bringup = Path(get_package_share_directory("nav2_bringup")) / "launch" / "bringup_launch.py"
+    return [IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(str(bringup)),
+        launch_arguments={
+            "namespace": lc("namespace"),
+            "use_namespace": "True",
+            "map": lc("map"),
+            "params_file": params,
+            "use_sim_time": "True",
+            "autostart": "True",
+            "use_composition": "False",
+        }.items(),
+    )]
+
+
+def generate_launch_description():
+    spawn = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(str(ROOT / "scripts" / "amr_spawn.launch.py")),
+        launch_arguments={
+            "namespace": LaunchConfiguration("namespace"),
+            "start_world": LaunchConfiguration("start_world"),
+            "world": LaunchConfiguration("world"),
+            "world_name": LaunchConfiguration("world_name"),
+            "x": LaunchConfiguration("x"),
+            "y": LaunchConfiguration("y"),
+            "yaw": LaunchConfiguration("yaw"),
+        }.items(),
+        condition=IfCondition(LaunchConfiguration("spawn")),
+    )
+    return LaunchDescription([
+        DeclareLaunchArgument("namespace", default_value="amr1"),
+        DeclareLaunchArgument("spawn", default_value="true", description="true면 amr_spawn.launch.py로 로봇 생성"),
+        DeclareLaunchArgument("start_world", default_value="true", description="true면 월드도 새로 띄움(헤드리스)"),
+        DeclareLaunchArgument("world", default_value=str(ROOT / "simulation" / "worlds" / "amr_empty.sdf")),
+        DeclareLaunchArgument("world_name", default_value="amr_empty"),
+        DeclareLaunchArgument("map", description="D파트 담당자 저장 지도 .yaml (필수, 기본값 없음)"),
+        DeclareLaunchArgument("params_file", default_value=str(NAV2_CFG / "amr_nav2_params.yaml")),
+        DeclareLaunchArgument("docks", default_value=str(NAV2_CFG / "docks.yaml")),
+        DeclareLaunchArgument("x", default_value="0.0"),
+        DeclareLaunchArgument("y", default_value="0.0"),
+        DeclareLaunchArgument("yaw", default_value="0.0"),
+        DeclareLaunchArgument("nav2_delay_s", default_value="5.0", description="로봇·브리지가 뜬 뒤 Nav2를 켜기까지 기다림"),
+        spawn,
+        TimerAction(period=LaunchConfiguration("nav2_delay_s"), actions=[OpaqueFunction(function=nav2)]),
+    ])
