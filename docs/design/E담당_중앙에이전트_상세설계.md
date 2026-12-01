@@ -8,6 +8,7 @@
 |---|---|---|
 | 0.1 | 2026-12-01 | 첫 초안. 4주차 「조사와 기반」(11/30~12/2) E 항목 중 **상태·작업 모델 설계**와 **규칙 기반 배정 설계** 초안(§4~§7). 계획 문서 v2.4 기준. 이 문서의 내용은 모두 **제안**이며, 계획 문서에서 이미 확정된 것은 「확정」과 근거 절을 함께 적음 |
 | 0.1 (코드 확인) | 2026-12-01 | main `9077f8a`의 C 실행 관리자 코드 확인 반영: §4.2에 `get_run` 지금 모습과 `e_stop_latched`·`recovery_required` 필드, §4.4에 개수 발행 코드가 없음과 **너트에는 C 상자 도착 확인이 없음**(근거 결정은 협업 요청 EA-03), 팀 회의 결정 너트 개수 기본값 10개, §11 담당자 A 줄 |
+| 0.1 (메시지 초안) | 2026-12-01 | §3.1 E가 내는 메시지·서비스 초안 추가(`eyetoarm_interfaces`에 9개 파일, 빌드 확인). 이름·필드는 §4·§5, 협업 요청 EX-01·EC-01·EC-03 그대로이고 `BinInfo.msg` 하나를 더함 |
 
 기준 문서: [시스템 계획](../architecture/시스템_아키텍처_및_프로젝트_계획.md) §2.1(분류 팔 상태의 주인·복구 승인 규칙), §2.8~§2.8.3, §3 「4~5주차 담당 확정」, §8·§9, §10.6.
 
@@ -49,6 +50,24 @@
 - **노드 하나, 판단은 한 스레드.** 입력은 콜백에서 세계 상태에 반영만 하고, 판단은 주기 tick(제안 1 s, 시뮬 시계)과 중요한 사건(작업 완료·실패, 개수 변화, 잠금 요청) 때 실행합니다. 같은 세계 상태에 두 판단이 동시에 돌지 않게 하기 위함입니다.
 - **판단은 순수 함수** `decide(world, now) -> list[Decision]`로 둡니다. ROS·MQTT 없이 단위 시험으로 시나리오(상자 참, 로봇 끊김, 충전 등)를 검사할 수 있습니다.
 - 위치(제안): ROS 패키지 `robot_ws/src/central_agent/`(노드·어댑터), 판단·모델은 ROS 의존 없는 파이썬 모듈로 같은 패키지 안에 둡니다. 이동 로봇 패키지(`amr_*`, 담당자 A)와 분리합니다.
+
+### 3.1 E가 내는 메시지·서비스 (초안)
+
+파일은 `robot_ws/src/eyetoarm_interfaces/`에 두었습니다(빌드 확인 2026-12-01). 이 패키지는 분류 팔 쪽과 같이 쓰므로, 여기에 둘지 담당자 A에게 확인합니다(협업 요청 EA-06). 안 되면 `central_agent_interfaces` 패키지를 따로 만듭니다. 이름은 모두 제안입니다.
+
+| 이름(제안) | 형식 | 방향 | 내용 | 근거 |
+|---|---|---|---|---|
+| `/central_agent/place_table` | `msg/PlaceTable` (`PlaceTableEntry[]`) | E → 담당자 A·B·D | 세대 번호, 부품 종류별 상자(`active=false`면 교체 중). 1 s마다 다시 발행, 3 s 못 받으면 오래됨 | §4.7, EX-01 |
+| `/central_agent/zone_lock` | `srv/ZoneLock` | 분류 팔·이동 로봇 연결부 → E | `ACQUIRE`/`RELEASE`. 같은 `lease_id`로 `ACQUIRE`하면 임대 연장. 거절 사유 `QUEUED`·`HELD_BY_OTHER`·`UNKNOWN_ZONE`·`LEASE_MISMATCH`·`AGENT_OFF` | §4.6·§7, EX-01 |
+| `/central_agent/zone_lock_state` | `msg/ZoneLockState` | E → 모두 | 보유자·임대 끝·우선 쪽·대기 줄 | §4.6 |
+| `/central_agent/command` | `srv/AgentCommand` | 화면 → E | `START`·`PAUSE`·`RESUME`·`STOP`·`SET_AUTO_RECOVERY`·`RETRY`·`CANCEL`. 응답에 바뀐 `mode`·`run_id` | §4.1, EC-01 |
+| `/central_agent/status` | `msg/AgentStatus` (`AgentTask[]`·`PalletInfo[]`(`BinInfo[]`)·`ZoneLockState[]`) | E → 화면 | 운전 상태, 작업 목록, 파레트 등록부와 상자별 개수·채움 정도, 잠금, 사용자 결정 대기(`blocked_task_ids`·`arm_lock_waiting_user`·`arm_lock_cause`) | §4·§5·§10, EC-03 |
+
+- **시각:** 모든 `*_stamp_ns`·`lease_until_ns`는 SIM_TIME ns입니다(기존 `SortPart`와 같음). 시뮬이 멈추면 임대도 멈춥니다. `AgentStatus`에만 평가용 `wall_ns`를 더 둡니다.
+- **문자열 상수:** 상태·종류 값은 기존 메시지처럼 문자열로 둡니다. 서비스 명령 이름은 상수(`AgentCommand.START` 등)로도 넣었습니다.
+- **QoS 제안:** 놓을 상자 표와 잠금 상태는 reliable·transient local·depth 1입니다. 늦게 켜진 쪽도 마지막 값을 바로 받습니다.
+- **`BinInfo.msg`를 더한 이유:** 상자별 개수·기준값·채움 정도를 파레트 안에 담기 위해서입니다. 너트 `full_count` 기본값 10(팀 회의 2026-12-01)도 여기로 나갑니다.
+- **아직 넣지 않은 것:** 이동 로봇 요약(위치·배터리·이용 가능 상태)입니다. 화면이 VDA `state`를 직접 읽을지 E가 요약해 줄지는 EC-03 회신을 보고 정합니다. E가 **받는** 것(개수 토픽, `get_run` 확장, 복구·계획 수정 서비스)은 담당자 A의 몫이라 만들지 않았습니다.
 
 ## 4. 상태 모델 (세계 상태)
 
