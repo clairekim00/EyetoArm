@@ -70,9 +70,22 @@ def test_seq_shared_across_bins(world):
     assert cnt(world, 'P2', 1, 2).reason == CountReason.OLD_SEQ
 
 
-def test_new_run_resets_seq(world):
+def test_new_run_continues_seq(world):
+    # A 결정(E-08): C가 다시 시작해도 count·seq를 이어서 냄 → 실행이 바뀌어도 seq를 되돌리지 않음
     cnt(world, 'P1', 3, 10, epoch=1)
-    assert cnt(world, 'P1', 4, 1, epoch=2).applied   # C 재시작으로 seq가 1부터
+    assert cnt(world, 'P1', 4, 11, epoch=2).applied
+    assert cnt(world, 'P1', 5, 1, epoch=3).reason == CountReason.OLD_SEQ
+
+
+def test_late_message_from_old_run_is_dropped(world):
+    # A 요청 E-01 재현: run_epoch 2의 seq 1·2 뒤 run_epoch 1의 seq 10·count 9 → 버림
+    assert cnt(world, 'P1', 1, 1, epoch=2).applied
+    assert cnt(world, 'P1', 2, 2, epoch=2).applied
+    r = cnt(world, 'P1', 9, 10, epoch=1)
+    assert not r.applied and r.reason == CountReason.OLD_RUN and r.anomaly
+    assert world.pallets['P1'].bin.count == 2
+    assert world.last_count_seq == 2                 # 옛 실행 메시지는 seq도 건드리지 않음
+    assert cnt(world, 'P1', 3, 3, epoch=2).applied
 
 
 def test_count_for_inactive_bin_is_anomaly(world):
@@ -183,7 +196,7 @@ def test_invalid_transition_raises(world, pallet, new):
 
 
 def test_activate_rules(world):
-    with pytest.raises(RegistryError, match='CELL 자리에서만'):
+    with pytest.raises(RegistryError, match=r'STORE_1\(STORE\) 자리에 둘 수 없음'):
         set_state(world, 'P4', S.ACTIVE)                 # STORE 자리
     cnt(world, 'P1', 3, 1)
     set_state(world, 'P1', S.FULL_WAITING)
@@ -250,3 +263,64 @@ def test_views_stale():
     assert arm.is_stale(4_000_000_001, 3_000_000_000)
     amr = AmrView('amr_1', last_seen_ns=0)
     assert not amr.is_stale(3_000_000_000, 3_000_000_000)
+
+
+# ---- 담당자 A 코드 검토 요청 (A 협업 요청 §9 E-02~E-05) ----
+
+def test_failed_drop_keeps_reservation(world):
+    # E-02 재현: T1이 예약한 자리에 내리다 상태 단계에서 실패 → 예약은 T1로 남아야 함
+    reserve_slot(world, 'STAGE_BOLT_A', 'T1')
+    cnt(world, 'P1', 3, 1)
+    set_state(world, 'P1', S.FULL_WAITING)
+    take_onto_robot(world, 'P1', 'amr_1')            # 찬 파레트(개수 3)
+    with pytest.raises(RegistryError):
+        drop_from_robot(world, 'P1', 'STAGE_BOLT_A', S.STAGED, task_id='T1')
+    s = world.slots['STAGE_BOLT_A']
+    assert (s.reserved_by, s.occupied_by) == ('T1', None)
+    p = world.pallets['P1']
+    assert (p.on_robot, p.slot_id, p.state) == ('amr_1', None, S.IN_TRANSIT)   # 아무것도 안 바뀜
+
+
+def test_full_pallet_cannot_become_empty_state(world):
+    # E-03 재현: 개수 10인 파레트를 CELL 자리에 EMPTY_READY로 내리기 → 거부
+    cnt(world, 'P1', 10, 1)
+    set_state(world, 'P1', S.FULL_WAITING)
+    take_onto_robot(world, 'P1', 'amr_1')
+    with pytest.raises(RegistryError, match='둘 수 없음'):
+        drop_from_robot(world, 'P1', 'CELL_BOLT_A', S.EMPTY_READY)
+    world.slots['STORE_4'] = world.slots['STORE_1'].__class__(
+        'STORE_4', 'STORE', None, 'n_store_4', False)
+    with pytest.raises(RegistryError, match='빈 상자만'):
+        drop_from_robot(world, 'P1', 'STORE_4', S.EMPTY_READY)        # 자리는 맞아도 찬 상자
+
+
+@pytest.mark.parametrize('slot,state', [('STORE_2', S.AT_DRAIN), ('DRAIN', S.STAGED),
+                                        ('STAGE_BOLT_A', S.ACTIVE), ('DRAIN', S.FULL_WAITING)])
+def test_state_must_match_slot_kind(world, slot, state):
+    # E-03: 상태별 자리 종류 표(AT_DRAIN은 DRAIN, STAGED는 STAGE, ACTIVE·FULL_WAITING은 CELL)
+    if world.slots[slot].occupied_by:
+        world.slots[slot].occupied_by = None
+        world.pallets['P5'].slot_id = None
+    take_onto_robot(world, 'P4', 'amr_1')
+    with pytest.raises(RegistryError, match='둘 수 없음'):
+        drop_from_robot(world, 'P4', slot, state)
+    assert world.pallets['P4'].on_robot == 'amr_1'
+
+
+def test_max_count_change_keeps_d_value(world):
+    # E-04 재현: D 값 7·최대 10 → 최대 5 → 다시 10 → 7로 돌아와야 함
+    th = world.thresholds['NUT']
+    th.d_near_full, th.near_full_from_d, th.near_full_count = 7, True, 7
+    set_max_count(world, 'NUT', 5)
+    assert th.near_full_count == 5
+    set_max_count(world, 'NUT', 10)
+    assert th.near_full_count == 7
+
+
+def test_small_max_count_keeps_empty_bin_normal(world):
+    # E-05 재현: 너트 최대 3 → 빈 파레트 P3는 NORMAL
+    set_max_count(world, 'NUT', 3)
+    assert world.thresholds['NUT'].near_full_count == 1
+    assert pallet_fill(world, 'P3') == Fill.NORMAL
+    cnt(world, 'P3', 1, 1)
+    assert pallet_fill(world, 'P3') == Fill.NEAR_FULL
