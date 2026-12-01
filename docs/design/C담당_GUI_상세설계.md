@@ -181,9 +181,7 @@ GUI는 Windows의 `dashboard-client/`에서 개발하고 실행합니다. 기존
 
 | 날짜 | 항목 | 상태·근거 |
 |---|---|---|
-| 12/1 (화) | 담당 범위 확인 | 확인. 담당자 C가 기존 D의 GUI를 인계받아 통신·화면 업무를 맡습니다. |
-| 12/1 (화) | 기존 Windows 대시보드 구성 확인 | 문서·코드 확인. 기존 GUI 진입점, 클라이언트 및 설정 경로를 §4에 기록했습니다. |
-| 12/1 (화) | 물류 연동 설계와 계약 정리 | 설계 초안. 화면과 중앙 에이전트의 연결, 복구 승인, 개수 출처 및 VDA 메시지 세부는 §11에서 협의합니다. 신규 구현·연동 결과는 검증 증거가 생기면 이 표에 기록합니다. |
+| 12/1 (화) | 1. 담당 범위 확인<br>2. 기존 Windows 대시보드 구성 확인<br>3. 물류 연동 설계와 계약 정리<br>4. WSL 로컬 MQTT 송수신<br>5. VDA 5050 3.0.0 예제 작성<br>6. Windows에서 WSL MQTT 브로커 포트 연결 확인 | 1. 확인. 담당자 C가 기존 D의 GUI를 인계받아 통신·화면 업무를 맡습니다.<br>2. 문서·코드 확인. 기존 GUI 진입점, 클라이언트 및 설정 경로를 §4에 기록했습니다.<br>3. 설계 초안. 화면과 중앙 에이전트의 연결, 복구 승인, 개수 출처 및 VDA 메시지 세부는 §11에서 협의합니다. 신규 구현·연동 결과는 검증 증거가 생기면 이 표에 기록합니다.<br>4. 확인 완료(사용자 확인). 로컬 Mosquitto에서 테스트 JSON을 발행하고 구독 터미널에서 `eyetoarm/test/order`와 `eyetoarm/test/state`를 각각 1건 수신했습니다.<br>5. 완료(예제 작성). [order.json](../protocol/examples/vda5050/order.json)과 [state.json](../protocol/examples/vda5050/state.json)은 동일한 모의 로봇·주문을 사용합니다. 현재 위치의 노드 한 개를 담고 주행 경로와 동작은 비워 둔 예제입니다. WSL 로컬 Mosquitto에서 예제 파일을 발행해 order와 state를 각각 1건 수신했습니다(사용자 터미널 출력 확인). 두 메시지의 주문 ID는 demo-001, 갱신 번호는 0입니다. 공식 VDA 5050 JSON Schema 검증 완료. order.json과 state.json 모두 필수 필드·자료형·허용값 오류 없이 통과했습니다. 단, 공식 3.0.0 태그의 order.schema는 JSON 구문 오류가 있어 공식 저장소의 수정본(main)으로 order를 검증하고, 3.0.0 state.schema로 state를 검증했습니다([공식 이슈 #660](https://github.com/VDA5050/VDA5050/issues/660)). 실제 로봇 연동은 예정입니다.<br>6. 확인 완료. Windows PowerShell에서 `Test-NetConnection 127.0.0.1 -Port 1883` 실행 결과 `TcpTestSucceeded : True`를 확인했습니다. Windows에서 WSL 브로커의 TCP 포트 1883에 연결할 수 있습니다. 이 결과는 포트 연결 확인이며, Windows PowerShell 소켓 MQTT 구독 확인 완료. WSL에서 예제 파일을 발행해 `eyetoarm/test/order`(438바이트)와 `eyetoarm/test/state`(696바이트)를 각각 수신했고, 두 메시지 모두 `orderId=demo-001`, `version=3.0.0`임을 확인했습니다. Windows에 `mosquitto_sub`가 없어 PowerShell 소켓으로 확인했습니다. |
 
 ## 11. 구현 전 결정·확인 목록
 

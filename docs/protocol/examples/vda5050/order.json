@@ -1,0 +1,23 @@
+{
+  "headerId": 1,
+  "timestamp": "2026-12-01T03:00:00.000Z",
+  "version": "3.0.0",
+  "manufacturer": "EYETOARM-DEMO",
+  "serialNumber": "DEMO-0001",
+  "orderId": "demo-001",
+  "orderUpdateId": 0,
+  "nodes": [
+    {
+      "nodeId": "demo-start",
+      "sequenceId": 0,
+      "released": true,
+      "nodePosition": {
+        "x": 1.25,
+        "y": 0.5,
+        "mapId": "demo-map"
+      },
+      "actions": []
+    }
+  ],
+  "edges": []
+}
