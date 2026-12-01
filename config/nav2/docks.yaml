@@ -1,0 +1,18 @@
+# 도킹 목표 목록 (opennav_docking dock_database) — B파트 담당자(인식·주행).
+# 값은 D파트 담당자 지도·좌표 상세설계 v0.1 §4.5 자리 표 가안 [제안, 측정 전]을 옮긴 것.
+# D의 config/logistics/layout.yaml(§9.2)이 나오면 그 값으로 바꾸거나 거기서 읽도록 바꿈.
+# pose = 도킹이 끝났을 때 로봇 base_link의 위치·방향 [x, y, yaw] (map 프레임, 숫자는 world와 같음, D §5.1·§6.3).
+# 준비 자세(staging)는 pose 뒤로 staging_x_offset(amr_nav2_params.yaml, 지금 0.7 m; D 안의 접근점 거리는 0.65 m).
+docks:
+  CELL_BOLT_A:
+    type: pallet_dock
+    frame: map
+    pose: [0.90, -0.27, 3.1416]
+  CELL_BOLT_B:
+    type: pallet_dock
+    frame: map
+    pose: [0.90, 0.25, 3.1416]
+  CHARGER_1:          # 충전소 모델은 A파트 담당자
+    type: charger_dock
+    frame: map
+    pose: [0.90, -2.07, 3.1416]

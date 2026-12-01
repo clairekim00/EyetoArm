@@ -475,6 +475,7 @@ D 확인(DB-01 미회신 ①②)과 C 요청 CB-05, B→C 제안 1에 맞춰 B �
 | A §8 | A | 도킹 완료 신호와 판정 기준 | `opennav_docking`의 `dock_robot` 액션 결과를 그대로 신호로 씀(별도 토픽 없음). 성공 = 허용 오차 이내 정지, 실패 = 파레트 안 든 상태라 자동 재시도 1회 대상 (상세설계 §4.2) |
 | A §8 | A | 들기 뒤 Nav2 외곽 바꾸는 시점 | A의 들기 완료 직후. 외곽 0.40 × 0.30 m → 0.48 × 0.48 m. 방법은 확인 중 (상세설계 §3.3) |
 | C GUI §11 | C | 지도·로봇 좌표계·경로 자료 형식 | AMCL 위치와 Nav2 경로(`nav_msgs/Path`)를 `map` 프레임으로 냄. 화면 쪽 변환 방식은 C와 정함 |
+| CB-07 | C | 주행 위치·경로 토픽명·`frame_id`·샘플 (C 협업 요청 CB-07, 2026-12-01) | 아래 §9.3 (2026-12-02, Nav2 실행으로 받은 실제 메시지) |
 
 ### 9.1 B파트 담당자가 요청하는 것
 
@@ -489,6 +490,7 @@ D 확인(DB-01 미회신 ①②)과 C 요청 CB-05, B→C 제안 1에 맞춰 B �
 | BD-04 | D | 색 상자 관측 결과(상세설계 §5.3)를 놓는 목표 계산에 쓰는 형식 | B 출력 → D 입력 | 12/6 |
 | BE-01 | E | `PlaceTable` 재발행 주기와 「오래됨」 기준 확인 | 옛 표로 관측하지 않으려고 | 12/2 |
 | BC-01 | C | 화면에 필요한 주행 정보(위치·경로·도킹 상태)와 받는 방법 | 화면 표시 | 12/6 |
+| BA-04 | A | **`dock_id`는 파레트 이름이 아니라 자리(VDA node) 이름으로.** A 연결부는 `dock_ids` 표가 비어 있으면 파레트 이름(`pallet_bolt_a`)을 `dock_id`로 보냄(`robot_ws/src/eyetoarm_amr/config/vda_connector.yaml` 13~15행). B 도킹 목록 `config/nav2/docks.yaml`은 D 자리 이름(`CELL_BOLT_A`·`CELL_BOLT_B`·`CHARGER_1`, D §4.5)을 씀. 파레트는 자리를 옮겨 다니므로 도킹 위치는 자리마다 고정이고, 파레트 이름 → 자리 표는 파레트가 옮겨지면 틀림. 제안: `dock_robot`의 `dock_id` = 그 `pick` 차례의 node 이름(D `layout.yaml`의 `vda_node_id`) | 이대로면 `dock_robot`이 「dock_id 없음」으로 실패 | 12/3 |
 
 ### 9.2 회신 기록
 
@@ -497,3 +499,50 @@ D 확인(DB-01 미회신 ①②)과 C 요청 CB-05, B→C 제안 1에 맞춰 B �
 | 2026-12-01 | 담당자 A | BA-01 | **동의(A 결정).** 지점 이동은 A 연결부(`eyetoarm_amr` 패키지 `vda_connector` 노드)가 Nav2 `navigate_to_pose`(`nav2_msgs/NavigateToPose`) 액션을 부릅니다(지금 구현). `dock_robot`·`undock_robot` 호출은 아직 없어 B 안대로 넣습니다(A 일정 12/3~12/6). `dock_robot` 성공 결과를 들기 노드의 도킹 확인으로 씁니다. 지금은 Gazebo 자세로 본 로봇-파레트 수평 거리 0.10 m 이하(가안) 또는 도킹 토픽 입력으로 확인합니다. 도킹 실패는 붙이기 전 실패라 자동 재시도 1회 대상입니다. 액션 이름은 로봇 이름공간을 붙인 `/amr1/…`입니다. 근거: [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §5.2 D8·§6, `robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py`·`lift_node.py` |
 | 2026-12-01 | 담당자 A | BA-02 | 들기 노드가 `/amr1/lift/load_state`(`std_msgs/String`, JSON `{"attached", "pallet_id"}`, TRANSIENT_LOCAL)를 냅니다. 지금은 파레트가 **붙었음을 확인한 때** `attached: true`가 되고, 들기 판 0.03 m(±5 mm) 올림 확인은 그 뒤 `pick` 동작 성공으로 끝납니다. 내려놓고 뗀 뒤에는 `attached: false`입니다. 외곽을 바꿀 신호로 쓰도록 올림 확인 뒤를 이 토픽에서 알 수 있게(예: 필드 `lifted` 추가) 12/6까지 맞춥니다. JSON 문자열 형식을 바꿔야 하면 같이 맞춥니다. 근거: [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §4.3, `robot_ws/src/eyetoarm_amr/eyetoarm_amr/lift_node.py`·`lift_sequence.py` |
 | 2026-12-01 | 담당자 A | BA-03 | **동의(A 결정).** 지금 파레트 치수(가안, A 작업 기록 #470): 윗판 0.48 × 0.48 × 0.02 m, 윗판 밑면 높이 0.20 m(윗면 0.22 m), 다리 0.03 × 0.03 m 네 귀퉁이, 다리 중심 x·y ±0.225 m(다리 안쪽 간격 0.42 m). 치수가 바뀌면 이 표에 회신 행을 더해 알립니다. 파레트 크기는 담당자 D와 12/2에 정합니다([D 지도·좌표 상세설계](D담당_지도_좌표_상세설계.md) §12). 근거: [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §4.2, `simulation/models/pallet/model.sdf`, `scripts/pallet_sdf.py` |
+| 2026-12-02 | B → D | D 12/2 넘김: `BinObservation` 필드(D §7.3) | **동의.** `scripts/b_color_bin_observer.py`가 D 안과 같은 이름으로 냄: `stamp_ns`(SIM_TIME), `frame_id`=`world`, `camera`=`overview_cam`, `color`, `part_class`, `slot_id`, `generation`, `center_m`. `top_z_m`·`yaw_rad`는 아직 재지 않아 `null`(D 「모르면 NaN」), `confidence`는 지금 찾음 1·못 찾음 0. B가 더 넣은 것: `found`, `bin_id`, `plane_z_m`(중심을 내린 평면 = 상자 바닥 높이). 메시지 파일을 `eyetoarm_interfaces/msg/BinObservation.msg`로 둘지 D와 정할 때까지 `/b/bin_observations`에 `std_msgs/String` JSON으로 냄 |
+| 2026-12-02 | B → D | 관측 정확도 (측정) | sort_cell 관전 카메라 실제 영상 1장, Gazebo 상자 자리(`frames.yaml` `bins`)와 비교. 평면 z 0.00: 볼트 A **1.1 cm**, 볼트 B **0.4 cm**, 너트 6.3 cm. 평면 z 0.04: 2.5·2.6·2.9 cm. 놓는 목표는 볼트만(D §7)이라 기본 평면 = 상자 바닥(0.00). 모두 D `r_match` 0.10 m 안. 파레트 위 상자는 `--plane-z`로 바닥 높이(약 0.22, D §4.2)를 줌. 한 장·고정 자리 측정이라 12/8 실측에서 다시 잼 |
+| 2026-12-02 | B → D·A | 벨트 색 (발견) | **컨베이어 벨트가 초록**(HSV H 68~69, S 151~156)이라 볼트 B 상자 초록(H 74~75, S 100~108)과 가까움. 처음 색 구간으로는 벨트를 상자로 잡아 오차 0.26~0.30 m. 초록 구간을 H 72~80·S 85~130으로 좁혀 벨트 픽셀 0개 확인. 조명·월드가 바뀌면 다시 재야 함. 상자 색이나 벨트 색을 바꿀 때는 B에 알려 주세요(A 월드 소유) |
+| 2026-12-02 | B → D | `T_obs_ttl` | 카메라는 40 Hz(`overview_camera/model.sdf` 19행)지만 B 노드의 실제 발행 주기는 **아직 재지 않음**. D 안(B 주기의 3배)에는 동의하고, 값은 발행 주기를 잰 뒤 답함 |
+| 2026-12-02 | B → D | 지도 해상도 0.05 m | **동의.** 파레트는 지도에서 빠지고(D §5.2) 도킹 마지막 정렬은 B 인식이 맡으므로 지도 해상도가 다리 간격(0.42 m)을 풀 필요가 없음. 12/7 위치 찾기 시험에서 모자라면 0.025 m로 |
+| 2026-12-02 | B → D | 도킹 방식(D §6.4 ①·②) | **① 파레트 인식 기준 정렬에 동의**(B 상세설계 §4.1 2번 라이다 다리 인식과 같음). 지금 Nav2 설정(`config/nav2/amr_nav2_params.yaml`)은 `use_external_detection_pose: false`라 기준 자세로만 들어가는 상태이므로, 12/3~12/6에 다리 인식 자세를 넣는 쪽으로 바꿈. 도킹 목록 `config/nav2/docks.yaml`은 D §4.5 자리 가안(`CELL_BOLT_A`·`CELL_BOLT_B`·`CHARGER_1`)으로 바꿔 둠 |
+| 2026-12-02 | B (정리) | — | B가 임시로 만든 시험 월드·지도(`b_nav_test`)는 지움. 창고 배치·지도는 D, 월드 파일 반영은 A 몫(D §2.1). `scripts/amr_nav2.launch.py`는 이제 `map:=`(D 저장 지도)을 꼭 받음 |
+| 2026-12-02 | B (A 회신 받음) | BA-01·BA-02 | 확인. ① 들기 완료 신호: main에 `/amr1/lift/load_state` JSON `lifted` 필드가 들어옴(`lift_node.py` 11행). **B는 `lifted: true`를 외곽 바꿈(0.40 × 0.30 → 0.48 × 0.48 m) 신호로, `lifted: false`를 되돌림 신호로 씀.** ② 도킹 호출: A `dock_mode: nav2`(기본 `none`)에서 `dock_robot`을 `navigate_to_staging_pose: false`로 부름 → 준비 자세까지는 A가 `navigate_to_pose`로 데려온다는 뜻으로 받음. `dock_id`는 BA-04 |
+| 2026-12-02 | B → E | 놓을 상자 표 형식(E 상세설계 §4.7 「B 회신 대기」) | **동의.** B 관측은 표 항목(`PlaceTableEntry`)의 그 종류 `generation`을 그대로 붙여 냄(`b_color_bin_observer.py` `on_table`). 표가 바뀌면 다음 영상부터 새 세대로 내고 옛 세대 관측은 내지 않음. E 12/2 회의 #22(`BinObservation`, 종류별 세대)와 같음 |
+| 2026-12-02 | B (D 받음) | D §4.4·§5.4·§10 | B 할 일로 받음: ① 파레트 위로 높아진 상자가 링크 카메라의 벨트 시야를 가리는지 확인(D §4.4, 측정 전) ② 12/7 D 지도로 Nav2·AMCL 띄우고 위치 찾기 정확도(기준 안 0.03 m·2°)·수렴 시간 함께 잼 ③ 12/8 도킹 허용 오차 실측 |
+
+### 9.3 CB-07 회신 — 주행 위치와 경로 (B → C, 2026-12-02)
+
+Nav2 Jazzy 기본 토픽이며 이름공간 `amr1`이 붙습니다. 아래 값은 `scripts/amr_nav2.launch.py`로 Nav2를 띄우고 이동 목표 하나(결과 SUCCEEDED)를 보내며 받은 **실제 메시지**입니다(B 임시 시험 지도, 2026-12-02). D 저장 지도로 바뀌어도 토픽·형식은 같습니다.
+
+| 값 | 토픽 | 형식 | `frame_id` | 언제 나오나 |
+|---|---|---|---|---|
+| 로봇 위치(AMCL) | `/amr1/amcl_pose` | `geometry_msgs/PoseWithCovarianceStamped` | `map` | AMCL이 갱신할 때만(로봇이 움직일 때). 멈춰 있으면 안 나올 수 있음 → 화면은 마지막 값 유지 |
+| 계획 경로 | `/amr1/plan` | `nav_msgs/Path` | `map` | 경로를 새로 계획할 때마다(목표당 여러 번). 받은 예: 점 98개 |
+| 다음 목표 지점 | `/amr1/navigate_to_pose` 액션의 목표 | `nav2_msgs/action/NavigateToPose` | `map` | B가 내지 않음. 목표를 보내는 쪽은 A 연결부(BA-01)이고 목표 지점(node)은 E `order`에 있음 → 화면은 E/VDA `order`에서 읽는 것을 제안 |
+| 남은 거리·현재 자세 | 같은 액션의 피드백(`current_pose`, `distance_remaining` 등) | — | `map` | 액션을 부른 쪽(A)만 받음. 필요하면 A와 정함 |
+| 도킹 상태 | `/amr1/dock_robot` 액션 결과 | `nav2_msgs/action/DockRobot` | — | 부른 쪽(A)만 받음. A가 VDA `state`로 보고 |
+
+샘플(`/amr1/amcl_pose`, 공분산 36개 중 앞부분만):
+
+```yaml
+header: {stamp: {sec: 12, nanosec: 400000000}, frame_id: map}
+pose:
+  pose:
+    position: {x: 1.0753, y: -0.1876, z: 0.0}
+    orientation: {x: 0.0, y: 0.0, z: -0.1365, w: 0.9906}
+  covariance: [0.0411, -0.0072, 0.0, 0.0, 0.0, 0.0, -0.0072, 0.0158, ...]
+```
+
+샘플(`/amr1/plan`, 첫 점):
+
+```yaml
+header: {stamp: {sec: 10, nanosec: 115000000}, frame_id: map}
+poses:
+- header: {stamp: {sec: 10, nanosec: 115000000}, frame_id: map}
+  pose: {position: {x: 0.175, y: -0.025, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}
+# … 98개
+```
+
+- 시각은 SIM_TIME(`use_sim_time: true`)입니다.
+- `map` 숫자는 `world`와 같게 D가 맞춥니다(D §5.1·§5.3). 화면은 `map` 좌표를 그대로 그리면 됩니다.
+- 제공 시점: 토픽은 지금 나옵니다. D 저장 지도 위 실제 값은 12/7(D·B 연동) 이후입니다. Windows 화면까지 보내는 경로는 C와 정합니다.
