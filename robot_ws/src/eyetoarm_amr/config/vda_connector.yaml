@@ -10,3 +10,12 @@ action_map:
   drop: lift/{loadId}/drop
   startCharging: battery/start_charging
   stopCharging: battery/stop_charging
+# dock_ids: loadId → Nav2 도킹 서버의 dock_id(dock_mode nav2일 때, #522). 표에 없으면 loadId(파레트 이름) 그대로(가안).
+# 도킹 서버의 도킹 자리 목록은 인식·주행 기능(담당자 B)이 정한다.
+dock_ids: {}
+# zone_lock: 교대 구역 잠금(§6.3). zone_lock_enabled 매개변수를 켰을 때만 쓴다(기본 꺼짐).
+# zones: zone_id(E agent.yaml zone_lock.zones와 같은 이름) → 그 구역 안 nodeId 목록. 가안: 교대 구역 node는
+# 담당자 D 자리 목록(ED-01) 전까지 설정값이고, 12/2 안건 23(자리마다 구역)에 따라 구역 하나에 node 하나가 될 수 있다.
+zone_lock:
+  zones:
+    HANDOVER: [STAGE_TEST_A]

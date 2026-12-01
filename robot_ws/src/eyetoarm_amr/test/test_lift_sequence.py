@@ -19,9 +19,15 @@ class FakeGazebo:
         self.log = []
         self.attach_ok, self.detach_ok, self.lift_ok, self.add_ok, self.docked = attach_ok, detach_ok, lift_ok, add_ok, docked
         self.loads = []
+        self.states = []
         self.loaded_height = loaded_height
         io = LiftIO(self.first_attach, self.attach, self.detach, self.lift, self.dock_check)
-        self.seq = LiftSequencer(FAST, io, on_load_change=self.loads.append)
+        self.seq = LiftSequencer(FAST, io, on_load_change=self.on_load)
+
+    def on_load(self, pallet):
+        """알림마다 붙은 파레트와 그때의 load_state JSON을 남긴다."""
+        self.loads.append(pallet)
+        self.states.append(json.loads(self.seq.load_state_json()))
 
     def first_attach(self, p):
         """system/add 기록, 설정이면 더하는 순간 붙음."""
@@ -61,7 +67,7 @@ def test_first_pick_uses_system_add_then_lifts():
     res = g.seq.pick(P)
     assert res.ok, res.detail
     assert g.log == [('add', P), ('lift', 0.03)]
-    assert g.seq.holding == P and g.loads == [P]
+    assert g.seq.holding == P and g.loads[0] == P
 
 
 def test_second_pick_uses_attach_topic():
@@ -205,11 +211,40 @@ def test_concurrent_call_rejected():
 
 
 def test_load_state_json():
-    """lift/load_state JSON에 attached·pallet_id(붙은 파레트)."""
+    """lift/load_state JSON에 attached·pallet_id(붙은 파레트)·lifted(올림 확인)."""
     g = FakeGazebo()
-    assert json.loads(g.seq.load_state_json()) == {'attached': False, 'pallet_id': None}
+    assert json.loads(g.seq.load_state_json()) == {'attached': False, 'pallet_id': None, 'lifted': False}
     g.seq.pick(P)
-    assert json.loads(g.seq.load_state_json()) == {'attached': True, 'pallet_id': P}
+    assert json.loads(g.seq.load_state_json()) == {'attached': True, 'pallet_id': P, 'lifted': True}
+
+
+def test_lifted_follows_attach_lift_lower_detach():
+    """붙음 → 올림 확인 → 내리기 시작 → 떼기 차례로 lifted·attached 알림이 나간다(BA-02)."""
+    g = FakeGazebo()
+    assert g.seq.pick(P).ok
+    assert g.seq.drop(P).ok
+
+    up = {'attached': True, 'pallet_id': P, 'lifted': False}
+    lifted = {'attached': True, 'pallet_id': P, 'lifted': True}
+    down = {'attached': False, 'pallet_id': None, 'lifted': False}
+    assert g.states == [up, lifted, up, down]
+
+
+def test_lifted_stays_false_when_lift_not_confirmed():
+    """올림 확인에 실패하면 붙은 채 lifted는 false로 남는다(외곽을 바꾸지 않게)."""
+    g = FakeGazebo(loaded_height=0.016)
+    assert not g.seq.pick(P).ok
+    assert json.loads(g.seq.load_state_json()) == {'attached': True, 'pallet_id': P, 'lifted': False}
+    assert all(not s['lifted'] for s in g.states)
+
+
+def test_lifted_cleared_when_pallet_detaches_unexpectedly():
+    """들린 채 파레트가 떨어졌다는 상태가 오면 lifted도 false로 알린다."""
+    g = FakeGazebo()
+    g.seq.pick(P)
+
+    g.seq.on_pallet_state(P, 'detached')
+    assert g.states[-1] == {'attached': False, 'pallet_id': None, 'lifted': False}
 
 
 def test_low_lift_fails_without_gain_fix():

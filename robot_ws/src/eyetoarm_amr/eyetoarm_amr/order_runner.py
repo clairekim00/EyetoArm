@@ -55,13 +55,13 @@ class Outcome:
 
 
 class ZoneLock(Protocol):
-    """교대 구역 잠금(E의 ZoneLock 서비스가 생기면 이 자리에 끼움, §6.3)."""
+    """교대 구역 잠금(§6.3). 실제 클라이언트는 zone_lock_client.ZoneLockClient(E ZoneLock 서비스)."""
 
     def acquire(self, node_id: str) -> bool:
-        """node로 들어가기 전에 잠금을 얻는다. 못 얻으면 False."""
+        """node로 가기 전에 잠금을 얻는다(필요하면 기다림). 못 얻으면 False."""
 
     def release(self, node_id: str) -> None:
-        """node를 떠난 뒤 잠금을 반납한다."""
+        """node를 떠나 다음 node에 도착한 뒤 부른다. 다음 node가 같은 구역이면 쥔 채 둔다."""
 
 
 class NoZoneLock:
@@ -96,6 +96,7 @@ class OrderRunner:
         self._on_change = on_change
         self._drive_to_first_node = drive_to_first_node
         self._lock = threading.Lock()
+        self._held_node: str | None = None         # 마지막으로 도착한 node(order가 바뀌어도 이어짐, 잠금 반납용)
 
         # state에 실리는 값(VDA 필드 이름 그대로)
         self._order_id = ''
@@ -239,7 +240,6 @@ class OrderRunner:
                 return self._result
             plan = list(self._plan)
 
-        held_node = None
         failure = None
         first_node = True
 
@@ -252,17 +252,17 @@ class OrderRunner:
                 continue
 
             # 2) node: 교대 구역 잠금 → 주행 → 도착 기록 → node action
+            #    잠금 반납은 다음 node에 도착한 뒤(구역을 실제로 벗어난 뒤). 주행 실패 때는 쥔 채 둔다
+            #    (로봇이 구역 안에 있을 수 있음, E가 임대 끝·위치로 판단 — E 상세설계 §4.6).
             node_id = item['nodeId']
             if first_node and not self._drive_to_first_node:
                 self._arrive(item)
             else:
                 if not self._ports.zone_lock.acquire(node_id):
-                    failure = vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL', f'교대 구역 잠금을 얻지 못함 {node_id}',
-                                            [('nodeId', node_id)])
+                    why = getattr(self._ports.zone_lock, 'last_failure', '') or '거절'
+                    failure = vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
+                                            f'교대 구역 잠금을 얻지 못함 {node_id}: {why}', [('nodeId', node_id)])
                     break
-                if held_node is not None:
-                    self._ports.zone_lock.release(held_node)
-                held_node = node_id
 
                 outcome = self._drive(node_id, self._target_of(item))
                 if not outcome.ok:
@@ -270,6 +270,7 @@ class OrderRunner:
                                             [('nodeId', node_id)])
                     break
                 self._arrive(item)
+            self._left_previous_node(node_id)
 
             first_node = False
             failure = self._run_actions(item['actions'])
@@ -277,6 +278,12 @@ class OrderRunner:
                 break
 
         return self._finish(failure)
+
+    def _left_previous_node(self, node_id: str) -> None:
+        """node에 도착함: 앞 node의 잠금을 반납하게 알리고 지금 node를 기억한다."""
+        previous, self._held_node = self._held_node, node_id
+        if previous is not None and previous != node_id:
+            self._ports.zone_lock.release(previous)
 
     def _target_of(self, node: dict) -> NavTarget:
         """node 좌표: nodePosition이 있으면 그것, 없으면 설정 표."""

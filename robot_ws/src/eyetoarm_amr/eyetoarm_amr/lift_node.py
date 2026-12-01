@@ -8,7 +8,7 @@
 구독    pallet/<p>/state   std_msgs/String (DetachableJoint output_topic: attached·detached)
 공통:
 발행    lift/cmd_pos       std_msgs/Float64 (0~0.03 m)
-        lift/load_state    std_msgs/String JSON {"attached", "pallet_id"} (TRANSIENT_LOCAL)
+        lift/load_state    std_msgs/String JSON {"attached", "pallet_id", "lifted"} (TRANSIENT_LOCAL, lifted = 올림 확인 뒤 true)
 구독    joint_states       sensor_msgs/JointState (lift_joint 위치)
 
 처음 붙이기는 Gazebo `entity/system/add`(gz_attach.first_attach, `gz model`·`gz service` 명령).
@@ -16,6 +16,8 @@
 - `dock_check: distance`(기본, 가안): Gazebo 실제 자세로 로봇-파레트 수평 거리 ≤ `dock_tolerance_m`.
   도킹 완료 신호 형식이 정해지기 전(12/2 계약)까지의 대신 확인. 시뮬에서만 쓸 수 있다.
 - `dock_check: topic`: `dock_topic`(std_msgs/String, 도킹된 파레트 이름, 가안 형식)이 그 파레트일 때만.
+  연결부가 `dock_mode: nav2`로 `dock_robot` 성공 뒤 이 토픽에 파레트 이름을 낸다(#522).
+- `dock_mode: nav2`인데 `dock_check`가 `topic`이 아니면 시작하지 않는다(거리 가안으로 조용히 돌지 않게).
 확인 없이 붙이는 방식은 두지 않는다.
 새 메시지 정의에 기대지 않으려고 표준 메시지만 쓴다(#507 지시).
 """
@@ -33,6 +35,7 @@ from std_msgs.msg import Empty, Float64, String
 from std_srvs.srv import Trigger
 
 from eyetoarm_amr import gz_attach
+from eyetoarm_amr.docking import check_lift_dock_mode
 from eyetoarm_amr.lift_sequence import LiftConfig, LiftIO, LiftSequencer
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -51,7 +54,8 @@ class LiftNode(Node):
         extra = {'lift_joint_name': 'lift_joint', 'world_name': 'sort_cell',   # 가안: amr_spawn 기본 월드
                  'robot_model': '', 'gz_timeout_s': 5.0,
                  'dock_check': 'distance', 'dock_tolerance_m': gz_attach.DOCK_TOLERANCE_M,   # 가안
-                 'dock_topic': 'dock/state'}                                                  # 가안(형식 미정)
+                 'dock_topic': 'dock/state',                                                  # 가안(형식 미정)
+                 'dock_mode': 'none'}                                  # #522: nav2이면 dock_check는 topic이어야 함
         for name, value in extra.items():
             self.declare_parameter(name, value)
         values = {k: self.get_parameter(k).value for k in defaults.__dict__}
@@ -80,6 +84,7 @@ class LiftNode(Node):
         inputs = ReentrantCallbackGroup()
 
         mode = g('dock_check')
+        check_lift_dock_mode(g('dock_mode'), mode)
         if mode == 'distance':
             self._poses = gz_attach.GzPoseWatcher(self._world)
             dock_check = self._dock_by_distance
