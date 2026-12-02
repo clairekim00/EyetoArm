@@ -13,7 +13,7 @@ ALLOWED = {
     T.PENDING: {T.ASSIGNED, T.CANCELED},
     T.ASSIGNED: {T.WAIT_LOCK, T.DISPATCHED, T.PENDING, T.CANCELED},  # PENDING: 로봇이 못 쓰게 됨
     T.WAIT_LOCK: {T.DISPATCHED, T.PENDING, T.CANCELED},
-    T.DISPATCHED: {T.RUNNING, T.FAILED},
+    T.DISPATCHED: {T.RUNNING, T.FAILED, T.ASSIGNED, T.WAIT_LOCK},  # 뒤 둘: 못 보냄(#265)
     T.RUNNING: {T.SUCCEEDED, T.FAILED},
     T.FAILED: {T.PENDING, T.BLOCKED, T.CANCELED},                # CANCELED: 정지(STOPPING)
     T.BLOCKED: {T.PENDING, T.CANCELED},
@@ -74,6 +74,20 @@ def dispatch(task: Task, now_ns: int) -> None:
     _move(task, T.DISPATCHED, now_ns)
 
 
+def undispatch(task: Task, now_ns: int) -> None:
+    """order를 실제로 보내지 못함(MQTT 연결 없음, #265): 보내기 전 상태로 되돌린다.
+
+    로봇·예약·잠금은 그대로 두고, 시도 횟수와 orderId도 되돌린다 — 다음 tick에 같은 orderId로
+    다시 보낸다. 「못 보냄」은 실패가 아니므로 자동 재시도 1회(§8.2)를 쓰지 않는다.
+    """
+    if task.state != T.DISPATCHED:
+        raise TaskError(f'{task.task_id}: {task.state}는 보내기 전으로 되돌릴 수 없음')
+    _move(task, T.WAIT_LOCK if task.needs_zone_lock else T.ASSIGNED, now_ns)
+    task.attempts = max(0, task.attempts - 1)
+    task.order_id = f'{task.task_id}#{task.attempts}' if task.attempts else ''
+    task.dispatched_ns = 0
+
+
 def mark_running(task: Task, now_ns: int) -> None:
     """state.orderId가 내 order와 같아짐."""
     _move(task, T.RUNNING, now_ns)
@@ -117,11 +131,14 @@ def retry(world: World, task: Task, now_ns: int) -> None:
     """FAILED·BLOCKED → PENDING(자동 재시도 또는 사용자 RETRY).
 
     붙인 뒤 실패한 작업은 출발 자리가 이미 비었으므로 그대로 다시 할 수 없다 → 사용자 복구.
+    CHARGE·GO_TO는 그 로봇을 위한 작업이라 로봇을 그대로 둔다(비우면 그 로봇에 CHARGE가 하나
+    더 생기고, 남은 작업이 다른 로봇에게 갈 수 있음, #267). MOVE_PALLET만 아무 로봇이나 맡게 비운다.
     """
     if task.attached:
         raise TaskError(f'{task.task_id}: 파레트를 붙인 뒤 실패한 작업은 다시 할 수 없음(사용자 복구)')
     _move(task, T.PENDING, now_ns)
-    task.robot = ''
+    if task.kind == TaskKind.MOVE_PALLET:
+        task.robot = ''
 
 
 def cancel(world: World, task: Task, now_ns: int, reason: str = '') -> None:

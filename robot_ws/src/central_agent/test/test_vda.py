@@ -279,3 +279,39 @@ def test_connection_lost_while_running(robot_world):
     events = update_tasks(w, SEC + GRACE_NS + 1, ACCEPT_NS, GRACE_NS)
     assert [(e.kind, e.reason) for e in events] == [('FAILED', 'CONNECTION_LOST')]
     assert t.state == T.FAILED
+
+
+# ---- #262: 형식이 틀린 state·connection 한 건에 노드가 죽지 않음 ----
+
+def _break_refs(m):
+    m['errors'] = [{'errorType': 'X', 'errorLevel': 'WARNING', 'errorReferences': ['orderId']}]
+
+
+@pytest.mark.parametrize('name,breaks', [
+    ('loads 원소가 문자열', lambda m: m.__setitem__('loads', ['pallet_bolt_a'])),
+    ('orderUpdateId null', lambda m: m.__setitem__('orderUpdateId', None)),
+    ('mobileRobotPosition에 x 없음', lambda m: m['mobileRobotPosition'].pop('x')),
+    ('errorReferences가 문자열 목록', _break_refs),
+    ('serialNumber가 목록', lambda m: m.__setitem__('serialNumber', ['amr_1'])),
+    ('orderId가 목록', lambda m: m.__setitem__('orderId', ['T1#1'])),
+])
+def test_issue_262_bad_state_is_dropped_and_view_unchanged(robot_world, name, breaks):
+    import dataclasses
+    from central_agent.core import AgentCore
+    core = AgentCore(load_config(CONFIG_DIR), robot_world)
+    apply_state(robot_world, state('T0#1', 'n_park'), 1)          # 정상 사본 하나
+    before = dataclasses.asdict(robot_world.amrs['amr_1'])
+    msg = state('T1#1', 'n_drain', {'T1#1/pick': 'FINISHED'}, loads=['pallet_bolt_a'])
+    breaks(msg)
+    problem = core.on_vda('vda5050/v3/eyetoarm/amr_1/state', msg, 2)  # 예외가 밖으로 안 나감
+    assert problem.startswith('VDA 메시지 버림: state: 형식이 틀림'), name
+    assert dataclasses.asdict(robot_world.amrs['amr_1']) == before, name   # 일부도 안 바뀜
+
+
+@pytest.mark.parametrize('value', [['ONLINE'], 7, 'SOMETHING'])
+def test_issue_262_bad_connection_is_dropped(robot_world, value):
+    msg = amr_vm.build_connection(0, TS, BASE, 'ONLINE')
+    msg['connectionState'] = value
+    with pytest.raises(StateError, match='connection'):
+        apply_connection(robot_world, msg, 1)
+    assert robot_world.amrs['amr_1'].connection == 'OFFLINE'

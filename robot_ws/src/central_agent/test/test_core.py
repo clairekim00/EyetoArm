@@ -1,6 +1,8 @@
 """노드 핵심(core.py) 시험: 화면 명령, VDA·C 입력, tick 출력, 상태 스냅샷 (작업계획 12/5)."""
 
+import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -67,7 +69,8 @@ def count(core, pallet_id, n, seq):
 
 def test_mode_commands_and_bad_state(core):
     r = cmd(core, 'START', rid='a')
-    assert (r['accepted'], r['mode'], r['run_id']) == (True, M.RUNNING, 'RUN-20261202-01')
+    assert (r['accepted'], r['mode']) == (True, M.RUNNING)
+    assert r['run_id'] == 'RUN-' + dt.datetime.fromtimestamp(WALL).strftime('%Y%m%d-%H%M%S')
     assert cmd(core, 'START')['reason'] == 'BAD_STATE'
     assert cmd(core, 'PAUSE')['mode'] == M.PAUSED
     assert cmd(core, 'PAUSE')['reason'] == 'BAD_STATE'
@@ -207,3 +210,142 @@ def test_status_snapshot_matches_published_example(core):
     same_shape(snap, example)
     assert snap['status_seq'] == 1 and core.status(5 * SEC, 0)['status_seq'] == 2
     json.dumps(snap)                                  # JSON으로 보낼 수 있음
+
+
+# ---- #263: 문자열이 아닌 request_id·task_id 등은 BAD_COMMAND(노드가 죽지 않음) ----
+
+@pytest.mark.parametrize('msg', [
+    {'request_id': ['a'], 'command': 'START'},
+    {'request_id': 'r2', 'command': 'RETRY', 'task_id': ['T1']},
+    {'request_id': {'x': 1}, 'command': 'PAUSE'},
+    {'request_id': 'r3', 'command': ['START']},
+    {'request_id': 'r4', 'command': 'SET_MAX_COUNT', 'part_class': ['NUT'], 'max_count': 5},
+    {'request_id': 'r5', 'command': 'START', 'requester': 7},
+])
+def test_issue_263_non_string_fields_are_bad_command(core, msg):
+    reply = core.on_command(msg, 0, WALL)                 # 예외가 밖으로 안 나감
+    assert (reply['accepted'], reply['reason']) == (False, 'BAD_COMMAND')
+    assert core.world.agent.mode == M.OFF
+    json.dumps(reply)                                     # 응답은 그대로 보낼 수 있음
+
+
+def test_issue_263_bad_request_is_not_remembered(core):
+    bad = core.on_command({'request_id': 'r2', 'command': 'START', 'requester': ['GUI']},
+                          0, WALL)
+    assert bad['reason'] == 'BAD_COMMAND'
+    good = core.on_command({'request_id': 'r2', 'command': 'START'}, 0, WALL)   # 고쳐 다시 보냄
+    assert good['accepted'] and core.world.agent.mode == M.RUNNING
+
+
+# ---- #265: MQTT로 실제로 못 보낸 order·stopCharging을 잃지 않음 ----
+
+class FakeClient:
+    def __init__(self, connected=True, rc=0):
+        self.connected, self.rc, self.sent = connected, rc, []
+
+    def is_connected(self):
+        return self.connected
+
+    def publish(self, topic, text, qos=0, retain=False):
+        self.sent.append((topic, json.loads(text), qos, retain))
+        return type('Info', (), {'rc': self.rc})()
+
+
+def test_issue_265_publish_reports_not_sent():
+    from central_agent.mqtt_send import publish
+    assert publish(None, 't', {}) is False                        # paho 없음 → 보내지 않음
+    off = FakeClient(connected=False)
+    assert publish(off, 't', {'a': 1}) is False and off.sent == []
+    assert publish(FakeClient(rc=4), 't', {'a': 1}) is False      # MQTT_ERR_NO_CONN
+    ok = FakeClient()
+    assert publish(ok, 't', {'a': 1}, qos=1) is True and ok.sent == [('t', {'a': 1}, 1, False)]
+
+
+def _first_order(core):
+    cmd(core, 'START')
+    alive(core, SEC)
+    count(core, 'P1', 10, 1)
+    for i in range(2, 8):
+        alive(core, i * SEC)
+        orders = [m for t, m in core.tick(i * SEC, WALL + i).mqtt if t == ORDER_TOPIC]
+        if orders:
+            return i, orders[0]
+    raise AssertionError('order가 나오지 않음')
+
+
+def test_issue_265_unsent_order_goes_back_and_is_resent_with_same_order_id(core):
+    i, order = _first_order(core)
+    task = core.world.tasks[order['orderId'].split('#')[0]]
+    reserved = core.world.slots[task.to_slot].reserved_by
+    note = core.on_unsent(ORDER_TOPIC, order, i * SEC)            # 연결이 없어 못 보냄
+    assert '다시 보냄' in note
+    assert task.state in (T.ASSIGNED, T.WAIT_LOCK) and (task.attempts, task.order_id) == (0, '')
+    assert core.world.slots[task.to_slot].reserved_by == reserved == task.task_id
+    alive(core, (i + 1) * SEC)
+    again = [m for t, m in core.tick((i + 1) * SEC, WALL + i + 1).mqtt if t == ORDER_TOPIC]
+    assert [m['orderId'] for m in again] == [order['orderId']]  # 같은 orderId로 다시
+    assert again[0]['headerId'] == order['headerId'] + 1
+    assert task.state == T.DISPATCHED and task.attempts == 1
+    assert core.world.agent.auto_recovery_used == 0 and not task.fail_reason
+
+
+def test_issue_265_lost_order_after_reconnect_swap_finishes_without_user():
+    """이슈 재현을 메모리 루프로: 첫 order가 연결 없음으로 사라짐 → 다음 tick 다시 → 교체 끝까지."""
+    from test_fakes import Loop
+    loop = Loop()
+    loop.cmd('START')
+    dropped = []
+    real_on_order = loop.amr.on_order
+
+    def flaky(msg):                                    # 첫 order만 「연결 없음」으로 못 보냄
+        if not dropped:
+            dropped.append(msg['orderId'])
+            loop.core.on_unsent(ORDER_TOPIC, msg, loop.t * SEC)
+            return
+        real_on_order(msg)
+    loop.amr.on_order = flaky
+    loop.run(150, until=lambda lp: lp.world.place_table['BOLT_A'].pallet_id == 'P4'
+             and lp.world.pallets['P1'].state == 'EMPTY_READY'
+             and (lp.world.pallets['P1'].slot_id or '').startswith('STORE'))
+    assert dropped and loop.world.place_table['BOLT_A'].pallet_id == 'P4'
+    assert not [t for t in loop.world.tasks.values() if t.state == T.BLOCKED]
+    assert all(t.attempts == 1 for t in loop.world.tasks.values() if t.state == T.SUCCEEDED)
+
+
+def test_issue_265_unsent_stop_charging_is_resent_next_tick(core):
+    cmd(core, 'START')
+    core.world.amr_low['amr_1'] = True
+    count(core, 'P1', 10, 1)
+    sent = []
+    for i in range(1, 5):
+        alive(core, i * SEC, soc=0.45, charging=True, last_node='n_charger_1')
+        for t, m in core.tick(i * SEC, WALL + i).mqtt:
+            if t.endswith('/instantActions'):
+                sent.append(i)
+                core.on_unsent(t, m, i * SEC)                  # 연결이 없어 못 보냄
+    assert sent == [3, 4]                                      # 3 s 막음 없이 다음 tick에 다시
+
+
+# ---- #269: 다시 켜도(상태 파일 없이) run_id가 겹치지 않음 ----
+
+def _start(core, wall):
+    core._n = getattr(core, '_n', 0) + 1                  # 요청마다 새 request_id
+    return core.on_command({'request_id': f'start-{core._n}', 'command': 'START'}, 0,
+                           wall)['run_id']
+
+
+def test_issue_269_restart_without_state_gives_new_run_id():
+    cfg = load_config(CONFIG_DIR)
+    first = _start(AgentCore(cfg, build_world(cfg)), WALL)
+    again = _start(AgentCore(cfg, build_world(cfg)), WALL + 3600)      # 같은 날 다시 켬
+    assert first != again
+    assert all(re.fullmatch(r'RUN-\d{8}-\d{6}', x) for x in (first, again))
+
+
+def test_issue_269_same_second_starts_get_suffix(core):
+    ids = []
+    for _ in range(3):
+        ids.append(_start(core, WALL))
+        cmd(core, 'STOP')
+        core.world.agent.mode = M.OFF
+    assert ids[1:] == [ids[0] + '-2', ids[0] + '-3'] and len(set(ids)) == 3

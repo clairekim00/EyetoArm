@@ -403,36 +403,52 @@ def _swap_fits_low(world: World, serial: str, t: Task, prm: Params) -> bool:
 
 def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
             skip: set[str] = frozenset()) -> list[Decision]:
-    """로봇마다 한 tick에 새 작업 최대 1건. 순위 → 생긴 순서. §6.1 ③④, §6.3."""
+    """로봇마다 한 tick에 새 작업 최대 1건. 순위 → 생긴 순서. §6.1 ③④, §6.3.
+
+    1) 충전 중이 아닌 로봇부터 배정한다. 이번 tick에 맡긴 작업은 다른 로봇에 또 주지 않는다
+       (로봇 2대가 같은 작업을 받아 TaskError로 노드가 죽던 것).
+    2) 그 뒤에도 아무도 맡지 않은 「꽉 참」 운반이 남을 때만 충전 중 로봇의 충전을 멈춘다
+       (놀던 다른 로봇이 맡는데도 충전을 멈추던 것, #266). 남은 운반 하나에 한 대만 멈춘다.
+    """
     out: list[Decision] = []
     pending = sorted((t for t in world.open_tasks()
                       if t.state == T.PENDING and t.task_id not in skip),
                      key=lambda t: (t.priority, t.created_ns, int(t.task_id[1:])))
     blocked_robots = {t.robot for t in world.open_tasks() if t.state == T.BLOCKED and t.robot}
+    taken: set[str] = set()
+    charging = []
     for serial in sorted(world.amrs):
         a = avail[serial]
         if serial in blocked_robots:
             continue
         if a == Avail.CHARGING:
-            # 「꽉 참」 운반이 기다리면 충전을 멈춘다. 멈춘 뒤에는 LOW_BATTERY(회복 전)로
-            # 아래에서 그 운반을 맡는다. 회복 기준을 넘었으면 decide 처음에 이미 멈춤.
-            v = world.amrs[serial]
-            if v.soc < prm.battery_recover and any(
-                    _can_take(world, serial, t, prm) and _swap_fits_low(world, serial, t, prm)
-                    for t in pending):
-                out.append(Decision(D.STOP_CHARGING, serial=serial, value='SWAP_WAITING'))
+            charging.append(serial)
             continue
         if a not in (Avail.IDLE, Avail.LOW_BATTERY):
             continue
         if any(p.on_robot == serial for p in world.pallets.values()):
             continue
         for t in pending:
+            if t.task_id in taken:
+                continue
             if a == Avail.LOW_BATTERY and t.kind != TaskKind.CHARGE \
                     and not _swap_fits_low(world, serial, t, prm):
                 continue
             if _can_take(world, serial, t, prm):
                 out.append(Decision(D.ASSIGN, task_id=t.task_id, serial=serial))
+                taken.add(t.task_id)
                 break
+    # 「꽉 참」 운반이 남아 기다리면 충전을 멈춘다. 멈춘 뒤에는 LOW_BATTERY(회복 전)로 다음
+    # tick에 그 운반을 맡는다. 회복 기준을 넘었으면 decide 처음에 이미 멈춤.
+    for serial in charging:
+        if world.amrs[serial].soc >= prm.battery_recover:
+            continue
+        t = next((t for t in pending if t.task_id not in taken
+                  and _can_take(world, serial, t, prm) and _swap_fits_low(world, serial, t, prm)),
+                 None)
+        if t is not None:
+            out.append(Decision(D.STOP_CHARGING, serial=serial, value='SWAP_WAITING'))
+            taken.add(t.task_id)                 # 다른 충전 중 로봇은 이 운반 때문에 멈추지 않음
     return out
 
 

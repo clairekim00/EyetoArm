@@ -32,6 +32,8 @@ MAX_ATTEMPTS = 2                 # 첫 시도 + 자동 재시도 1회(계획 §2
 RECENT_DONE_NS = 10 * 10**9      # 상태 스냅샷에 끝난 작업을 남겨 두는 시간
 STOP_CHARGING_RESEND_NS = 3 * 10**9
 REPLY_CACHE = 200                # 같은 request_id 응답을 기억하는 개수
+# 화면 명령에서 문자열이어야 하는 필드(#263). 목록·객체가 오면 BAD_COMMAND.
+COMMAND_STR_FIELDS = ('request_id', 'command', 'task_id', 'part_class', 'requester')
 
 # C get_run 응답 필드 → ArmView 필드(이름이 같음, EA-01)
 GET_RUN_FIELDS = ('active', 'sort_job_id', 'run_epoch', 'purge_required', 'e_stop_latched',
@@ -66,7 +68,7 @@ class AgentCore:
         self.headers = vda.HeaderIds()
         self.status_seq = 0
         self._replies: OrderedDict[str, dict] = OrderedDict()
-        self._runs_today: dict[str, int] = {}
+        self._last_run_id = ''
         self._stop_sent_ns: dict[str, int] = {}
         self._stop_seq = 0
 
@@ -84,12 +86,14 @@ class AgentCore:
     def on_command(self, msg, now_ns: int, wall_s: float) -> dict:
         """명령 JSON 하나 → 응답 JSON. 같은 request_id는 다시 실행하지 않고 처음 응답을 돌려준다."""
         rid = msg.get('request_id', '') if isinstance(msg, dict) else ''
-        if rid and rid in self._replies:
+        well_formed = isinstance(msg, dict) and all(
+            isinstance(msg[k], str) for k in COMMAND_STR_FIELDS if k in msg)
+        if well_formed and rid and rid in self._replies:
             return self._replies[rid]
-        reason = self._run_command(msg, now_ns, wall_s) if isinstance(msg, dict) else 'BAD_COMMAND'
+        reason = self._run_command(msg, now_ns, wall_s) if well_formed else 'BAD_COMMAND'
         reply = {'request_id': rid, 'accepted': not reason, 'reason': reason,
                  'mode': self.world.agent.mode, 'run_id': self.world.agent.run_id}
-        if rid:
+        if well_formed and rid:                       # 문자열 request_id만 기억(#263)
             self._replies[rid] = reply
             while len(self._replies) > REPLY_CACHE:
                 self._replies.popitem(last=False)
@@ -145,9 +149,21 @@ class AgentCore:
         return ''
 
     def _new_run_id(self, wall_s: float) -> str:
-        day = dt.datetime.fromtimestamp(wall_s, tz=dt.timezone.utc).strftime('%Y%m%d')
-        self._runs_today[day] = self._runs_today.get(day, 0) + 1
-        return f'RUN-{day}-{self._runs_today[day]:02d}'
+        """시작 시각을 붙인 실행 번호(이 컴퓨터 시계). 상태 파일 없이 다시 켜도 겹치지 않음(#269).
+
+        같은 초에 다시 시작하면 -2, -3을 붙인다.
+        """
+        base = 'RUN-' + dt.datetime.fromtimestamp(wall_s).strftime('%Y%m%d-%H%M%S')
+        prev = self._last_run_id or self.world.agent.run_id
+        tail = prev[len(base) + 1:] if prev.startswith(base + '-') else ''
+        if prev == base:
+            rid = f'{base}-2'
+        elif tail.isdigit():
+            rid = f'{base}-{int(tail) + 1}'
+        else:
+            rid = base
+        self._last_run_id = rid
+        return rid
 
     # ---- 입력: VDA·C ----
 
@@ -177,6 +193,26 @@ class AgentCore:
             if name in resp:
                 setattr(arm, name, resp[name])
         arm.last_seen_ns = now_ns
+
+    def on_unsent(self, topic: str, payload: dict, now_ns: int) -> str:
+        """노드가 MQTT로 실제로 보내지 못한 메시지(#265). 로그용 한 줄을 돌려준다.
+
+        order: 그 작업을 보내기 전으로 되돌려 다음 tick에 같은 orderId로 다시 보낸다.
+        instantActions(stopCharging): 다시 보내기 막음을 풀어 다음 tick에 다시 보낸다.
+        """
+        if topic.endswith('/order'):
+            oid = payload.get('orderId', '')
+            task = next((t for t in self.world.tasks.values()
+                         if t.order_id == oid and t.state == T.DISPATCHED), None)
+            if task is None:
+                return f'보내지 못한 order {oid}: 해당 작업 없음'
+            tasks.undispatch(task, now_ns)
+            return f'order {oid}를 보내지 못함(MQTT 연결 없음) → {task.task_id} {task.state}, 다시 보냄'
+        if topic.endswith('/instantActions'):
+            serial = topic.split('/')[-2]
+            self._stop_sent_ns.pop(serial, None)
+            return f'{serial} stopCharging을 보내지 못함(MQTT 연결 없음) → 다음 tick에 다시'
+        return f'보내지 못함 {topic}'
 
     def on_zone_lock(self, req: dict, now_ns: int) -> zonelock.LockReply:
         zone, who, serial = req.get('zone_id', ''), req.get('requester', ''), req.get('serial', '')

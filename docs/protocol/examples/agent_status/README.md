@@ -5,6 +5,7 @@
 - **형식:** 필드 이름과 구조는 [`AgentStatus.msg`](../../../../robot_ws/src/eyetoarm_interfaces/msg/AgentStatus.msg)(안의 `AgentTask`·`PalletInfo`·`BinInfo`·`ZoneLockState`·`PlaceTableEntry` 포함)와 같습니다. JSON 키는 msg 필드 이름 그대로입니다.
 - **발행:** 바뀔 때 + 1 s마다 **전체 스냅샷**, QoS 1, retained. 변경 이벤트는 따로 없습니다.
 - **순서:** `status_seq`가 지금까지 받은 값보다 작거나 같으면 버립니다.
+- **`run_id`:** `START`할 때 정해지는 실행 번호로, 형식은 `RUN-<날짜>-<시각>`(예 `RUN-20261202-140000`, E 컴퓨터 시계)입니다. 같은 초에 다시 시작하면 `-2`가 붙습니다. 화면은 같은지만 비교하고 안의 숫자는 해석하지 않아도 됩니다(2026-12-02에 `RUN-<날짜>-01` 형식에서 바뀜: E를 다시 켜면 번호가 겹치던 것, 이슈 #269).
 - **시간:** `*_stamp_ns`는 시뮬레이션 시간(ns), `wall_ns`만 벽시계 시간(Unix ns)입니다. 값 `0`은 「아직 없음」입니다.
 - **이름:** 자리·파레트·구역 이름은 [`slots.yaml`](../../../../robot_ws/src/central_agent/config/slots.yaml)의 임시값이며, 12/2 계약 뒤 바뀔 수 있습니다.
 

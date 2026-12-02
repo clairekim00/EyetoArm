@@ -29,8 +29,10 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
+from central_agent.calls import Calls
 from central_agent.config import AgentConfig, ConfigError, load_config
 from central_agent.core import AgentCore
+from central_agent.mqtt_send import publish
 from central_agent.registry import build_world
 
 try:
@@ -71,7 +73,8 @@ class CentralAgentNode(Node):
                                  _latched(int(r['bin_count_depth'])))
         self._get_run = self.create_client(GetSortRun, r['get_run_service'])
         self._set_plan = self.create_client(SetSortPlan, r['set_sort_plan_service'])
-        self._get_run_pending = False
+        # 보낸 서비스 요청: 시간 안에 응답이 없으면 잃은 것으로 처리(#264)
+        self._calls = Calls(float(r.get('service_timeout_s', 2.0)))
         self.create_service(ZoneLock, r['zone_lock_service'], self._on_zone_lock)
         # ROS 출력
         self._pub_table = self.create_publisher(PlaceTable, r['place_table_topic'], _latched())
@@ -110,10 +113,9 @@ class CentralAgentNode(Node):
             client.subscribe(t, qos=1 if t == self.core.command_topic else 0)
         self.get_logger().info(f'MQTT 연결됨, 구독 {topics}')
 
-    def _mqtt_publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> None:
-        if self._mqtt is not None:
-            self._mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos,
-                               retain=retain)
+    def _mqtt_publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> bool:
+        """실제로 보냈으면 True. 연결이 없거나 paho가 없으면 False(#265)."""
+        return publish(self._mqtt, topic, payload, qos=qos, retain=retain)
 
     def _drain_inbox(self) -> None:
         """paho가 받아 둔 메시지를 실행기 스레드에서 처리한다(명령은 바로 응답)."""
@@ -146,16 +148,28 @@ class CentralAgentNode(Node):
             self.get_logger().warn(f'개수 이상 {msg.bin_id} seq={msg.seq}: {res.reason}')
 
     def _poll_get_run(self) -> None:
-        if self._get_run_pending or not self._get_run.service_is_ready():
+        self._expire_calls()
+        if self._calls.busy('get_run') or not self._get_run.service_is_ready():
             return
-        self._get_run_pending = True
-        self._get_run.call_async(GetSortRun.Request()).add_done_callback(self._on_get_run)
+        token = self._calls.start('get_run')
+        self._get_run.call_async(GetSortRun.Request()).add_done_callback(
+            lambda f: self._on_get_run(f, token))
 
-    def _on_get_run(self, future) -> None:
-        self._get_run_pending = False
+    def _on_get_run(self, future, token: int) -> None:
+        waiting, _ = self._calls.finish(token)
         resp = future.result()
-        if resp is not None:
-            self.core.on_get_run(ros_to_dict(resp), self._now())
+        if not waiting or resp is None:
+            return                          # 시간 초과로 이미 버린 요청의 늦은 응답은 쓰지 않음
+        self.core.on_get_run(ros_to_dict(resp), self._now())
+
+    def _expire_calls(self) -> None:
+        """응답이 시간 안에 오지 않은 요청(상대가 다시 켜짐 등)을 잃은 것으로 처리(#264)."""
+        for name, payload in self._calls.expired():
+            if name == 'get_run':
+                self.get_logger().warn('C get_run 응답 없음(시간 초과) → 다시 조회')
+            elif name == 'set_sort_plan':
+                self.get_logger().warn(f'set_sort_plan 응답 없음 {payload} → 다음 tick에 다시')
+                self._forget_sort_plan(payload)
 
     def _on_zone_lock(self, req, resp):
         r = self.core.on_zone_lock(ros_to_dict(req), self._now())
@@ -169,9 +183,11 @@ class CentralAgentNode(Node):
     def _on_tick(self) -> None:
         self._ticks += 1
         now = self._now()
+        self._expire_calls()
         out = self.core.tick(now, time.time())
         for topic, payload in out.mqtt:
-            self._mqtt_publish(topic, payload)
+            if not self._mqtt_publish(topic, payload):     # order·stopCharging을 잃지 않게(#265)
+                self.get_logger().warn(self.core.on_unsent(topic, payload, now))
         if out.sort_plan:
             self._send_sort_plan(out.sort_plan)
         for line in out.events:
@@ -193,10 +209,14 @@ class CentralAgentNode(Node):
             SortPlanEntry(part_class=e['part_class'], action=e['action'],
                           place_table_generation=e['place_table_generation'])
             for e in entries])
+        token = self._calls.start('set_sort_plan', entries)
         fut = self._set_plan.call_async(req)
-        fut.add_done_callback(lambda f: self._on_sort_plan(f, entries))
+        fut.add_done_callback(lambda f: self._on_sort_plan(f, token, entries))
 
-    def _on_sort_plan(self, future, entries: list[dict]) -> None:
+    def _on_sort_plan(self, future, token: int, entries: list[dict]) -> None:
+        waiting, _ = self._calls.finish(token)
+        if not waiting:
+            return                          # 이미 시간 초과로 다시 보내기로 함
         resp = future.result()
         if resp is None or not resp.accepted:
             reason = resp.reason if resp is not None else '응답 없음'
