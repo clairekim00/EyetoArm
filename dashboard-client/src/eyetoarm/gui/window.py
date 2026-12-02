@@ -571,17 +571,21 @@ class MainWindow(QMainWindow):
 
         content = QGridLayout()
         content.setSpacing(10)
-        map_card = Card("창고 지도", "표시 영역")
-        map_placeholder = QFrame()
-        map_placeholder.setObjectName("Card")
-        map_placeholder.setMinimumHeight(300)
-        map_layout = QVBoxLayout(map_placeholder)
-        map_layout.addStretch(1)
-        map_message = label("지도 데이터가 연결되면 이 영역에 로봇 위치와 경로를 표시합니다.", "Caption", wrap=True)
-        map_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        map_layout.addWidget(map_message)
-        map_layout.addStretch(1)
-        map_card.body.addWidget(map_placeholder, 1)
+        map_card = Card("창고 지도", "모의 경로" if local_demo else "표시 영역")
+        if local_demo:
+            from eyetoarm.gui.route_demo import RouteDemo
+            map_card.body.addWidget(RouteDemo(), 1)
+        else:
+            map_placeholder = QFrame()
+            map_placeholder.setObjectName("Card")
+            map_placeholder.setMinimumHeight(300)
+            map_layout = QVBoxLayout(map_placeholder)
+            map_layout.addStretch(1)
+            map_message = label("지도 데이터가 연결되면 이 영역에 로봇 위치와 경로를 표시합니다.", "Caption", wrap=True)
+            map_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            map_layout.addWidget(map_message)
+            map_layout.addStretch(1)
+            map_card.body.addWidget(map_placeholder, 1)
 
         tasks_card = Card("작업 목록", data_tag)
         self.logistics_tasks = label("작업 정보 연결 후 목록을 표시합니다.", "Caption", wrap=True)
