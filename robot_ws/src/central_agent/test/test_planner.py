@@ -15,7 +15,7 @@ from central_agent.model import (
     TaskState as T,
 )
 from central_agent.planner import NUT_NEEDS_USER, D, Params, apply, decide
-from central_agent.registry import apply_count, build_world
+from central_agent.registry import apply_count, build_world, set_state
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
 SEC = 1_000_000_000
@@ -511,3 +511,37 @@ def test_full_swap_does_not_interrupt_charging_without_battery(soc, prm):
     sim.count('P1', 10)
     sim.tick(3, prm=prm)
     assert not sim.kinds(D.STOP_CHARGING)
+
+
+# ---- #261: 같은 tick에 취소한 작업을 다시 배정하지 않음(로봇 2대) ----
+
+def test_issue_261_canceled_stage_task_is_not_reassigned_same_tick():
+    """amr_2가 꽉 찬 P1을 들고 가는 중(셀 빔), P4 → STAGE 대기, amr_1은 놂(A 재현 그대로)."""
+    sim = Sim()
+    w = sim.world
+    park = w.slots['PARK']
+    w.amrs['amr_2'] = AmrView('amr_2', connection='ONLINE', localized=True, soc=90.0,
+                              x=park.x, y=park.y, last_node_id=park.vda_node_id,
+                              last_seen_ns=sim.now)
+    set_state(w, 'P1', P.FULL_WAITING)
+    drain = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now, pallet_id='P1',
+                           from_slot='CELL_BOLT_A', to_slot='DRAIN', target_state=P.AT_DRAIN,
+                           zone_id='HANDOVER')
+    tasks.assign(w, drain, 'amr_2', sim.now)
+    tasks.dispatch(drain, sim.now)
+    tasks.mark_running(drain, sim.now)
+    tasks.mark_attached(w, drain)
+    stage = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now,
+                           pallet_id='P4', from_slot='STORE_1', to_slot='STAGE_BOLT_A',
+                           target_state=P.STAGED)
+    ds = decide(w, sim.now, PRM)
+    assert [d.kind for d in ds if d.task_id == stage.task_id] == [D.CANCEL_TASK]
+    apply(w, ds, sim.now, PRM)                                # 예외 없음
+    assert stage.state == T.CANCELED and w.slots['STAGE_BOLT_A'].reserved_by is None
+    # 다음 tick: 셀로 바로 가는 새 작업(P4 → CELL)을 놀던 amr_1이 맡음
+    w.amrs['amr_1'].last_seen_ns = w.amrs['amr_2'].last_seen_ns = sim.now + SEC
+    w.arm.last_seen_ns = sim.now + SEC
+    ds = decide(w, sim.now + SEC, PRM)
+    to_cell = next(t for t in w.tasks.values() if t.to_slot == 'CELL_BOLT_A')
+    assert [(d.task_id, d.serial) for d in ds if d.kind == D.ASSIGN] == \
+        [(to_cell.task_id, 'amr_1')]
