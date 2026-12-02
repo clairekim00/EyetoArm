@@ -49,8 +49,9 @@
 
 `tasks[]`의 `state`와 `fail_reason`입니다.
 
-- 실패하면 먼저 `FAILED`가 되고, 운전 중(`RUNNING`)이면 다음 판단 주기에 `BLOCKED`로 바뀌어 `blocked_task_ids`에 들어갑니다(12/6 자동 복구 전까지는 모두 사용자 결정).
-- `PAUSED` 중에 실패한 작업은 다시 `RUNNING`이 될 때까지 `FAILED`로 남고 `blocked_task_ids`에는 아직 없습니다. 화면은 `FAILED`도 「확인 필요」로 표시해 주세요.
+- 실패하면 먼저 `FAILED`가 되고, 다음 판단 주기(1 s)에 `BLOCKED`로 바뀌어 `blocked_task_ids`에 들어갑니다(12/6 자동 복구 전까지는 모두 사용자 결정). `PAUSED` 중이어도 같습니다(2026-12-03 고침, 전에는 `RUNNING`이 될 때까지 `FAILED`로 남았음).
+- `STOPPING` 중에는 파레트를 붙이기 전에 실패한 작업은 `CANCELED`, 파레트를 든 채 실패한 작업은 `BLOCKED`(사용자 복구)가 됩니다.
+- `FAILED`는 한 주기만 보일 수 있으니 화면은 `FAILED`도 「확인 필요」로 표시해 주세요.
 - `attempts`/`max_attempts`로 몇 번째 시도인지, `order_id`(`task_id#시도`)로 VDA `orderId`를 알 수 있습니다.
 - `tasks`에는 열린 작업과 최근 몇 초 안에 끝난 작업만 들어 있습니다. 실패 이력을 오래 보여 주려면 화면이 따로 쌓아 두어야 합니다.
 
