@@ -375,7 +375,10 @@ docking_server:
       use_collision_detection: false
       costmap_topic: local_costmap/costmap_raw
       footprint_topic: local_costmap/published_footprint
-      transform_tolerance: 0.1
+      # 매 주기 지금 시각의 odom←base_link를 이만큼 기다려 찾음(충돌 검사를 꺼도 궤적 표시에 씀, opennav_docking
+      # 1.3.14 controller.cpp 161~173행). 0.1이면 부하 때 TF가 늦어 빠져나오기가 「Failed to get control」로 실패함
+      # (B 실측 2026-12-02: 시계 대비 TF 지연 평소 최대 0.04 s, Nav2 켜질 때 0.142 s). 늦을 때 최대 0.3 s 직전 속도 유지
+      transform_tolerance: 0.3
       projection_time: 5.0
       simulation_step: 0.1
       dock_collision_threshold: 0.3
@@ -395,10 +398,13 @@ docking_server:
       external_detection_rotation_roll: 0.0
       external_detection_rotation_pitch: 0.0
       external_detection_rotation_yaw: 0.0
-    # 충전소: 인식 없이 D 자리 표 자세로. docking_threshold 0.10 = D 충전소 허용(§6.4)
+    # 충전소: 인식 없이 D 자리 표 자세로. D 충전소 허용은 ±0.10 m·±10°(§6.4).
+    # docking_threshold = 목표까지 이 거리 안이면 도킹 끝. 0.10(허용과 같음)이면 경계에서 서서 앞뒤 −143~−185 mm·
+    # 방향 4.7~12.7°로 6/6 허용 밖, 0.03이면 앞뒤 평균 −73 mm·방향 2.0~5.6°, 3/6 허용 안(B 시험 2026-12-02, 각 6회).
+    # 남는 옆 약 −100 mm는 AMCL 위치 오차(충전소에서 잰 TF 오차 94 mm) — 충전소 인식 없이는 못 줄임(B 상세설계 §7.1)
     charger_dock:
       plugin: opennav_docking::SimpleChargingDock
-      docking_threshold: 0.10
+      docking_threshold: 0.03
       staging_x_offset: -0.65
       use_external_detection_pose: false
       use_battery_status: false

@@ -1,12 +1,17 @@
 """이동 로봇(amr1)을 Gazebo에 띄우고 Nav2(지도·AMCL·경로·도킹)를 함께 켠다 (B파트 담당자, 인식·주행).
 
 지도(.yaml/.pgm)·창고 배치·도킹 자리는 D파트 담당자, 월드 파일 반영은 A파트 담당자 몫이라 이 launch는 기본 지도를
-갖지 않는다. map:= 은 반드시 넘긴다 (D 계획 위치: config/logistics/map/sort_warehouse_v1.yaml, 월드:
-simulation/worlds/sort_warehouse.sdf — D 상세설계 §9.1).
+갖지 않는다. map:= 은 반드시 넘긴다. D 지도는 config/logistics/map/sort_classroom_v<n>.yaml(12/3 첫 매핑),
+월드는 simulation/worlds/sort_classroom.sdf(world 이름 sort_cell). 12/2 sort_warehouse_v0는 쓰지 않음(D 요청 DB-07).
+시작 자세는 D 매핑 시작 자세와 같게 world (−2.975, 1.65, 0)(layout.yaml mapping_start_pose, DB-07).
+x·y·yaw는 로봇 생성 위치와 AMCL 초기 위치에 함께 쓰인다. 기본값 (0, 0)은 강의실 월드에서 팔 받침 자리라 쓰지 않는다.
 
     source /opt/ros/jazzy/setup.bash
     # 월드 + 로봇 생성 + Nav2 (헤드리스)
     ros2 launch scripts/amr_nav2.launch.py world:=<sdf> world_name:=<이름> map:=<지도.yaml> x:=0 y:=0 yaw:=0
+    # 강의실 월드 + D 지도 (D 시작 자세)
+    ros2 launch scripts/amr_nav2.launch.py world:=simulation/worlds/sort_classroom.sdf world_name:=sort_cell \
+      map:=config/logistics/map/sort_classroom_v0.yaml x:=-2.975 y:=1.65 yaw:=0.0
     # 파레트 다리 인식기(b_pallet_dock_detector.py)·외곽 전환(b_footprint_switcher.py)은 기본으로 함께 뜸.
     # 끄려면 dock_detector:=false / footprint_switcher:=false
     # 로봇은 따로 띄워 두고 Nav2만
@@ -20,8 +25,8 @@ AMCL 초기 위치와 dock_database 경로는 이 launch가 설정 사본에 채
 
 시험 예:
     ros2 action send_goal /amr1/navigate_to_pose nav2_msgs/action/NavigateToPose \
-      "{pose: {header: {frame_id: map}, pose: {position: {x: 1.70, y: -0.27}, orientation: {w: 1.0}}}}"
-    ros2 action send_goal /amr1/dock_robot nav2_msgs/action/DockRobot "{dock_id: CELL_BOLT_A, navigate_to_staging_pose: true}"
+      "{pose: {header: {frame_id: map}, pose: {position: {x: 0.19, y: -1.15}, orientation: {z: 0.7071, w: 0.7071}}}}"
+    ros2 action send_goal /amr1/dock_robot nav2_msgs/action/DockRobot "{dock_id: CELL_1, navigate_to_staging_pose: true}"
 """
 import tempfile
 from pathlib import Path
