@@ -18,12 +18,20 @@
     camera_link → 광학   : overview_camera/model.sdf 31행 rpy(-π/2, 0, -π/2)
     K                    : 960x720, horizontal_fov 1.0034063702 (model.sdf 24~25행), 왜곡 0
 
+자리별 찾기 (D 요청 DB-05, --layout):
+  D config/logistics/layout.yaml의 slots[].bins[] = (slot_id, 종류)별 상자 기준 가운데. 셀에 같은 색 상자가 둘이라
+  (slot_id, 종류)마다 그 색 영역 중 기준에서 R_MATCH_M(0.10 m, D §7.2) 안의 가장 가까운 것을 고름.
+  평면 높이 = 기준 가운데 z − 상자 높이 반(BIN_HALF_H_M) = 상자 바닥(파레트 위면 0.22 m).
+  - 표(E PlaceTable)가 있으면 그 항목의 slot_id로, 없으면 layout의 모든 (자리, 종류)를 냄
+  - 기준이 카메라 화면 밖이면 found=false, in_view=false (강의실 월드 너트 상자 (0.55, 4.87)는 overview_cam 밖)
+  - layout에 없는 slot_id(옛 이름 등)는 예전처럼 그 색의 가장 큰 영역
+
 아직 안 한 것(TODO)
-  - slot_id 근처만 보기(같은 색 상자가 둘일 때): D layout.yaml 자리 좌표·r_match 0.10 m(D §7.2)가 나오면 붙임
   - 상자 윗면 높이·yaw 측정
 
     source /opt/ros/jazzy/setup.bash && source robot_ws/install/setup.bash   # PlaceTable을 쓰려면
     python3 scripts/b_color_bin_observer.py [--plane-z 0.22]      # 상자 바닥 높이(기본 0, 파레트 위면 약 0.22)
+    python3 scripts/b_color_bin_observer.py --layout config/logistics/layout.yaml   # 자리별 찾기(DB-05)
     python3 scripts/b_color_bin_observer.py --image <저장 영상.png>  # ROS 없이 영상 한 장
     python3 scripts/b_color_bin_observer.py --selftest   # ROS 없이 투영 영상으로 색 찾기·좌표 확인
 """
@@ -63,6 +71,49 @@ DEFAULT_TABLE = {  # 표가 없을 때: 부품 종류 → (색, bin_id, 세대, 
     "NUT": ("orange", "sort_bin_nut", 0, ""),
 }
 MIN_AREA_PX = 200
+R_MATCH_M = 0.10         # 기준 가운데에서 이 거리 안만 같은 상자로 봄 (D §7.2 r_match)
+BIN_HALF_H_M = 0.04      # 상자 높이 0.08의 반 (D layout.yaml bin_size_m)
+PART_COLOR = {"BOLT_A": "blue", "BOLT_B": "green", "NUT": "orange"}   # 계획 §2.8.3
+
+
+def load_refs(path):
+    """layout.yaml → {(slot_id, part_class): (x, y, z)} 상자 기준 가운데(world)."""
+    import yaml
+    d = yaml.safe_load(Path(path).read_text())
+    refs = {}
+    for slot in d.get("slots", []):
+        for b in slot.get("bins", []) or []:
+            refs[(slot["slot_id"], b["part_class"])] = tuple(float(v) for v in b["ref_center_m"])
+    return refs
+
+
+def table_from_refs(refs):
+    """표가 없을 때: layout의 모든 (자리, 종류) → [(종류, 색, bin_id, 세대, slot_id)]."""
+    return [(pc, PART_COLOR.get(pc, ""), "", 0, slot) for (slot, pc) in sorted(refs)]
+
+
+def find_blobs(bgr: np.ndarray, color: str):
+    """해당 색 영역들의 (u, v, 넓이), 넓이 큰 순. MIN_AREA_PX 미만은 뺌."""
+    lo, hi = COLOR_HSV[color]
+    mask = cv2.inRange(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV), np.array(lo), np.array(hi))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for c in contours:
+        area = cv2.contourArea(c)
+        if area >= MIN_AREA_PX:
+            m = cv2.moments(c)
+            out.append((m["m10"] / m["m00"], m["m01"] / m["m00"], area))
+    return sorted(out, key=lambda b: -b[2])
+
+
+def in_view(point):
+    """world 점이 카메라 앞·화면 안인지."""
+    pc = np.linalg.inv(T_W_C) @ np.array([*point, 1.0])
+    if pc[2] <= 0:
+        return False
+    u, v = w_to_image([point], PROFILE.K, PROFILE.dist, T_W_C)[0]
+    return 0 <= u < PROFILE.width and 0 <= v < PROFILE.height
 
 
 def find_color(bgr: np.ndarray, color: str):
@@ -81,20 +132,37 @@ def find_color(bgr: np.ndarray, color: str):
     return m["m10"] / m["m00"], m["m01"] / m["m00"], area
 
 
-def observe(bgr, table, stamp_ns=0, plane_z=PLANE_Z_M):
+def observe(bgr, table, stamp_ns=0, plane_z=PLANE_Z_M, refs=None):
+    """table: {종류: (색, bin_id, 세대, slot_id)} 또는 [(종류, 색, bin_id, 세대, slot_id)]. refs: load_refs 결과."""
+    rows = [(k, *v) for k, v in table.items()] if isinstance(table, dict) else list(table)
+    refs = refs or {}
     out = []
-    for part_class, (color, bin_id, generation, slot_id) in table.items():
-        hit = find_color(bgr, color) if color in COLOR_HSV else None
-        center = None
-        if hit is not None:
-            x, y = pixels_to_w([[hit[0], hit[1]]], PROFILE.K, PROFILE.dist, T_W_C, plane_z)[0]
-            center = [round(float(x), 4), round(float(y), 4), plane_z]
+    for part_class, color, bin_id, generation, slot_id in rows:
+        ref = refs.get((slot_id, part_class))
+        z = plane_z if ref is None else round(ref[2] - BIN_HALF_H_M, 4)
+        visible = True if ref is None else in_view(ref)
+        hit, center = None, None
+        if color in COLOR_HSV and visible:
+            if ref is None:
+                hit = find_color(bgr, color)
+                if hit is not None:
+                    x, y = pixels_to_w([[hit[0], hit[1]]], PROFILE.K, PROFILE.dist, T_W_C, z)[0]
+                    center = [round(float(x), 4), round(float(y), 4), z]
+            else:
+                best = None
+                for b in find_blobs(bgr, color):
+                    x, y = pixels_to_w([[b[0], b[1]]], PROFILE.K, PROFILE.dist, T_W_C, z)[0]
+                    d = float(np.hypot(x - ref[0], y - ref[1]))
+                    if d <= R_MATCH_M and (best is None or d < best[0]):
+                        best = (d, b, [round(float(x), 4), round(float(y), 4), z])
+                if best is not None:
+                    hit, center = best[1], best[2]
         out.append({
             "stamp_ns": stamp_ns, "frame_id": FRAME_ID, "camera": CAMERA, "color": color,
             "part_class": part_class, "slot_id": slot_id, "generation": int(generation),
             "center_m": center, "top_z_m": None, "yaw_rad": None,
             "confidence": 0.0 if hit is None else 1.0,  # 아직 이진값(찾음/못 찾음)
-            "found": hit is not None, "bin_id": bin_id, "plane_z_m": plane_z,
+            "found": hit is not None, "bin_id": bin_id, "plane_z_m": z, "in_view": visible,
             "u": None if hit is None else round(hit[0], 1),
             "v": None if hit is None else round(hit[1], 1),
             "area_px": None if hit is None else int(hit[2]),
@@ -126,7 +194,7 @@ def selftest():
     return 0 if ok else 1
 
 
-def run_ros(plane_z):
+def run_ros(plane_z, refs=None):
     import rclpy
     from cv_bridge import CvBridge
     from rclpy.node import Node
@@ -143,7 +211,7 @@ def run_ros(plane_z):
         def __init__(self):
             super().__init__("b_color_bin_observer")
             self.bridge = CvBridge()
-            self.table = dict(DEFAULT_TABLE)
+            self.table = table_from_refs(refs) if refs else dict(DEFAULT_TABLE)
             self.pub = self.create_publisher(String, "/b/bin_observations", 10)
             self.create_subscription(Image, "/overview_cam/image", self.on_image, 1)
             if PlaceTable is not None:
@@ -153,13 +221,13 @@ def run_ros(plane_z):
 
         def on_table(self, msg):
             # 활성 상자만, 종류별 세대 그대로. 표가 바뀌면 다음 영상부터 새 세대로 냄(옛 세대 관측은 내지 않음).
-            self.table = {e.part_class: (e.color, e.bin_id, e.generation, e.slot_id) for e in msg.entries if e.active}
+            self.table = [(e.part_class, e.color, e.bin_id, e.generation, e.slot_id) for e in msg.entries if e.active]
 
         def on_image(self, msg):
             bgr = self.bridge.imgmsg_to_cv2(msg, "bgr8")
             stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
             self.pub.publish(String(data=json.dumps(
-                {"stamp_ns": stamp_ns, "observations": observe(bgr, self.table, stamp_ns, PLANE_Z)},
+                {"stamp_ns": stamp_ns, "observations": observe(bgr, self.table, stamp_ns, PLANE_Z, refs)},
                 ensure_ascii=False)))
 
     rclpy.init()
@@ -179,10 +247,13 @@ if __name__ == "__main__":
     ap.add_argument("--selftest", action="store_true", help="ROS 없이 투영 영상으로 색 찾기·좌표 확인")
     ap.add_argument("--plane-z", type=float, default=PLANE_Z_M, help="색 영역 중심을 내릴 world 평면 높이(m)")
     ap.add_argument("--image", help="ROS 없이 저장한 영상 한 장을 관측해 JSON 출력")
+    ap.add_argument("--layout", help="D layout.yaml — (자리, 종류)별 상자 기준 가운데로 찾음(DB-05)")
     a = ap.parse_args()
+    refs = load_refs(a.layout) if a.layout else None
     if a.selftest:
         sys.exit(selftest())
     if a.image:
-        print(json.dumps(observe(cv2.imread(a.image), DEFAULT_TABLE, 0, a.plane_z), ensure_ascii=False, indent=1))
+        table = table_from_refs(refs) if refs else DEFAULT_TABLE
+        print(json.dumps(observe(cv2.imread(a.image), table, 0, a.plane_z, refs), ensure_ascii=False, indent=1))
         sys.exit(0)
-    sys.exit(run_ros(a.plane_z))
+    sys.exit(run_ros(a.plane_z, refs))
