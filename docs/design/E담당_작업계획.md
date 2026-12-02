@@ -100,7 +100,7 @@
      2026-12-02 회의 전 기준. 8건 모두 내용은 확정이고, 「바뀐 점」 칸의 이름·값만 회의(§8 안건 번호)에서 정합니다. 16시까지 결론이 안 나면 그 칸에 「임시안으로 진행」을 적습니다.
 
    - 같은 내용을 협업 요청 초안 각 항목 아래에 「회신」으로 붙이고 버전 0.2로.
-2. [x] **메시지 정의 확정과 PR** (1.5시간) — 완료(2026-12-01, 앞당김): 담당자 A가 `eyetoarm_interfaces`에 넣는 데 동의(EA-06), PR #221·#227(`request_id`·`status_seq`). 세대 `int64` 변경은 12/2 계약 뒤
+2. [x] **메시지 정의 확정과 PR** (1.5시간) — 완료(2026-12-01, 앞당김): 담당자 A가 `eyetoarm_interfaces`에 넣는 데 동의(EA-06), PR #221·#227(`request_id`·`status_seq`). 세대 `int64` 변경도 완료(2026-12-02: `PlaceTableEntry.generation`, `BinInfo.place_table_generation`·`count_seq`)
    - 회신 반영해 12/1 초안을 고침. `colcon build --packages-select eyetoarm_interfaces` 성공 확인.
    - `eyetoarm_interfaces`는 분류 팔 쪽과 같이 쓰는 패키지이므로, 파일을 더하기 전에 담당자 A에게 이 패키지에 넣어도 되는지 확인(안 되면 `central_agent_interfaces` 패키지를 따로 만듦).
    - PR 올림(문서와 분리, 메시지 파일만).

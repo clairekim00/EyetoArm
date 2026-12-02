@@ -64,4 +64,3 @@
 ## 아직 정하지 않은 것
 
 - 계획 경로·다음 지점: VDA `order`에서 읽을지, E 상태에 넣을지(EC-03, C와 협의).
-- 세대(`generation`·`place_table_generation`)·`count_seq` 자료형: msg에는 `uint64`로 되어 있으나 12/2 안건 6에서 `int64`로 바꿀 예정. JSON에서는 둘 다 정수라 화면 쪽 영향은 없습니다.

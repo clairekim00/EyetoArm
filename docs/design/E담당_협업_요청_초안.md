@@ -532,7 +532,7 @@ VDA 5050 3.0.0 기준 `order.json`과 `state.json` 예제를 작성했습니다.
 | 3 | 거부 사유 이름, 넘김 요청 필드 이름 | `LOCK_CHANGED`·`AUTO_RECOVERY_NOT_ALLOWED`, `handover_requested` | EA-02·EX-01 | |
 | 4 | 놓을 상자 표 재발행·「오래됨」, 기준 시계 | 1 s·3 s, SIM_TIME | EX-01, ED 회신 3 | |
 | 5 | 교대 구역 잠금 임대 시간 | 20 s(임시, 분류 한 건 시간을 잰 뒤 고침) | EX-01 | |
-| 6 | 세대 번호 형식 | E 메시지도 `int64`로 통일 | ED 회신 4 | |
+| 6 | 세대 번호 형식 | E 메시지도 `int64`로 통일 | ED 회신 4 | **확정.** A는 `BinCount`·`SortPlanEntry`를 `int64`로 냄(#237·#238), E도 `PlaceTableEntry`·`BinInfo`를 `int64`로 바꿈(12/2) |
 | 7 | **너트 안**(N1 벨트 높이 / N2 낮은 파레트 / N3 운반 안 함) | D 추천 N3을 12/6까지 기본값으로 | D 상세설계 §4.3, ED 회신 7 | |
 | 8 | 너트 `HOLD`일 때 벨트를 멈출지 | 멈추기 전까지는 사용자 확인 뒤 교체 | EA-02 | |
 | 9 | `BinCount` 보관 깊이(TRANSIENT_LOCAL), C 재시작 때 개수·`seq` 복원 확인 | 깊이 1, 복원 필수(복원하지 않으면 E가 개수를 옛 메시지로 버림) | EA-03, A 요청 E-08 | |
