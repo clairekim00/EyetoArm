@@ -1,0 +1,58 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- conveyor_belt 사본, 길이만 9.60 m(벨트 판 x −4.80~4.80)로 늘림(D, 2026-12-02 강의실 배치).
+       원점=바닥 중심, 진행 방향 +X, 벨트 윗면 Z 0.100 m(임시값). TrackController 구동.
+       바꾼 값: 벨트 판 충돌 길이 1.26 → 9.60. 겉모양 mesh 3개는 끝 모양(롤러·벨트 감김·받침 끝)을 그대로 두고
+       x>0 꼭짓점을 +4.17, x<0 꼭짓점을 −4.17 옮겨 늘린 사본(받침 ±0.65 → ±4.82, 롤러 ±0.63 → ±4.80, 벨트 ±0.634 → ±4.804).
+       받침 다리는 원본처럼 양 끝에만 있음(겉모양만). 마찰·재질·플러그인 값은 원본과 같음(길이에 묶인 값 없음). -->
+  <model name="conveyor_belt_long">
+    <static>true</static>
+    <link name="link">
+      <collision name="belt_top">
+        <pose>0 0 0.090 0 0 0</pose>
+        <geometry><box><size>9.60 0.20 0.020</size></box></geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.7</mu>
+              <mu2>150</mu2>
+              <fdir1>0 1 0</fdir1>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <visual name="frame">
+        <geometry><mesh><uri>model://conveyor_belt_long/meshes/frame.stl</uri></mesh></geometry>
+        <material>
+          <ambient>0.444 0.456 0.474 1</ambient>
+          <diffuse>0.74 0.76 0.79 1</diffuse>
+          <specular>0.3 0.3 0.3 1</specular>
+          <pbr><metal><metalness>0.3</metalness><roughness>0.5</roughness></metal></pbr>
+        </material>
+      </visual>
+      <visual name="rollers">
+        <geometry><mesh><uri>model://conveyor_belt_long/meshes/rollers.stl</uri></mesh></geometry>
+        <material>
+          <ambient>0.360 0.366 0.378 1</ambient>
+          <diffuse>0.6 0.61 0.63 1</diffuse>
+          <specular>0.3 0.3 0.3 1</specular>
+          <pbr><metal><metalness>0.4</metalness><roughness>0.4</roughness></metal></pbr>
+        </material>
+      </visual>
+      <visual name="belt">
+        <geometry><mesh><uri>model://conveyor_belt_long/meshes/belt.stl</uri></mesh></geometry>
+        <material>
+          <ambient>0.036 0.240 0.072 1</ambient>
+          <diffuse>0.06 0.40 0.12 1</diffuse>
+          <specular>0.3 0.3 0.3 1</specular>
+          <pbr><metal><metalness>0.0</metalness><roughness>0.9</roughness></metal></pbr>
+        </material>
+      </visual>
+    </link>
+    <plugin filename="gz-sim-track-controller-system"
+            name="gz::sim::systems::TrackController">
+      <link>link</link>
+      <odometry_publish_frequency>1</odometry_publish_frequency>
+    </plugin>
+  </model>
+</sdf>

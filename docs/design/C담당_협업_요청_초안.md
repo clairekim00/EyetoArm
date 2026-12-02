@@ -332,6 +332,8 @@ C가 제안한 무효화와 2초 화면 만료 기준에 동의하는 방향을 
 - 대시보드에 사용할 지도 이미지·YAML 경로와 제공 예정일을 알려 주세요. 지도 원점·해상도·축 방향과 `mapId` 규칙(`sort_warehouse_v<n>` 제안)을 12/2 협의에서 맞추고 싶습니다.
 - 대시보드 최대 개수 입력에 적용할 BOLT_A·BOLT_B·NUT별 상한과 설정 경로를 공유해 주세요. 상세설계에 적힌 12/6 제공 일정도 확인 부탁드립니다.
 
+**D 답신(2026-12-02, 문서 반영, 발송 대기).** 강의실 점유 지도는 12/3 첫 매핑 후 D 상세설계 §5.4를 통과한 판을 `config/logistics/map/sort_classroom_v<n>.pgm`·`.yaml`로 전달합니다. 화면 `mapId`는 `sort_classroom_v<n>`을 제안합니다(DC-07). 해상도는 0.05 m, 원점은 YAML의 `origin`이며 지도 좌표와 축은 `world`에 맞춥니다. x·y는 m, θ는 rad입니다. 자리는 `CELL_1`·`CELL_2`·`CELL_NUT`(`transport: false`)·`CHARGER_1`·`PARK`(같은 위치)·`SHIP_1`·`SHIP_2`입니다. `STAGE`·`STORE` 위치는 결정 대기입니다. BOLT_A·BOLT_B·NUT별 상한은 12/6에 `config/logistics/bin_thresholds.yaml`의 `max_count_cap`으로 제공하며, 측정하지 못한 종류는 `null`과 사유를 기록합니다.
+
 #### CD-06 D에게 회신 요청 — EAV1 단일 영상 경로 사용 여부
 
 **요청일 2026-12-02** · **회신 대상 D(기존 GUI 작성자)** · **상태 회신 대기**
