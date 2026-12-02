@@ -44,6 +44,7 @@ ros:                               # 이름은 임시(12/2 안건 #2, 담당자 
   zone_lock_service: /central_agent/zone_lock
   zone_lock_state_topic: /central_agent/zone_lock_state
   bin_count_depth: 3               # A 값 「상자 수 이상」(안건 #9)
+  service_timeout_s: 2.0           # C 서비스 응답을 기다리는 시간. 넘으면 잃은 것으로(#264)
 
 state_file: data/central_agent/state.json   # §9
 event_log_dir: data/central_agent/logs      # §10
