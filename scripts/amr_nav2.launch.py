@@ -7,6 +7,8 @@ simulation/worlds/sort_warehouse.sdf — D 상세설계 §9.1).
     source /opt/ros/jazzy/setup.bash
     # 월드 + 로봇 생성 + Nav2 (헤드리스)
     ros2 launch scripts/amr_nav2.launch.py world:=<sdf> world_name:=<이름> map:=<지도.yaml> x:=0 y:=0 yaw:=0
+    # 파레트 다리 인식기(b_pallet_dock_detector.py)·외곽 전환(b_footprint_switcher.py)은 기본으로 함께 뜸.
+    # 끄려면 dock_detector:=false / footprint_switcher:=false
     # 로봇은 따로 띄워 두고 Nav2만
     ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=<지도.yaml>
     # 화면으로 보기 (다른 터미널, 실행 중인 시뮬레이션에 붙음)
@@ -27,7 +29,7 @@ from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, TimerAction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -92,7 +94,17 @@ def generate_launch_description():
         DeclareLaunchArgument("x", default_value="0.0"),
         DeclareLaunchArgument("y", default_value="0.0"),
         DeclareLaunchArgument("yaw", default_value="0.0"),
+        DeclareLaunchArgument("dock_detector", default_value="true",
+                              description="true면 파레트 다리 인식기(detected_dock_pose)를 함께 띄움"),
+        DeclareLaunchArgument("footprint_switcher", default_value="true",
+                              description="true면 들기 상태(lift/load_state lifted)에 따라 Nav2 외곽을 바꾸는 노드를 띄움"),
         DeclareLaunchArgument("nav2_delay_s", default_value="5.0", description="로봇·브리지가 뜬 뒤 Nav2를 켜기까지 기다림"),
         spawn,
+        ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_pallet_dock_detector.py"),
+                            "--ns", LaunchConfiguration("namespace")],
+                       output="screen", condition=IfCondition(LaunchConfiguration("dock_detector"))),
+        ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_footprint_switcher.py"),
+                            "--ns", LaunchConfiguration("namespace")],
+                       output="screen", condition=IfCondition(LaunchConfiguration("footprint_switcher"))),
         TimerAction(period=LaunchConfiguration("nav2_delay_s"), actions=[OpaqueFunction(function=nav2)]),
     ])
