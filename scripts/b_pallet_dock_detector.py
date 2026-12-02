@@ -12,7 +12,8 @@ opennav_docking의 SimpleNonChargingDock이 `use_external_detection_pose: true`�
   2. 두 후보 사이가 다리 중심 간격 0.45 m(A 파레트: 다리 중심 ±0.225 m, BA-03)에 가까운 짝을 찾음
   3. 짝의 가운데에서 로봇 앞쪽 법선 방향으로 ±0.225 m → 앞 다리 짝이면 +, 뒤 다리 짝이면 − 가 파레트 가운데
      (로봇은 파레트에 앞으로만 들어감, D §6.1. 「로봇에서 먼 쪽」으로 정하면 뒤 다리가 라이다 바로 앞일 때 뒤집힘 — #275)
-  4. 처음에는 법선이 로봇 앞 방향과 가장 가깝고 가까운 짝의 「앞 다리」 가설, 그 뒤로는 직전 추정에 위치·방향이 가까운 가설
+  4. 처음에는 「앞 다리」 가설 중 로봇 정면 직선에서 옆으로 가장 덜 벗어난 파레트의 가장 가까운 짝(#274: 방향으로 먼저
+     줄 세우면 0.52 m 옆 파레트나 목표의 뒤 다리 짝(→ 0.45 m 착각)을 잡음 섞여 고름). 방향 35°·앞 거리 FIRST_MIN_X~FIRST_MAX_X는 거르는 한계로만. 그 뒤로는 직전 추정에 위치·방향이 가까운 가설
      (들어가는 동안 앞 다리가 옆으로 빠져 안 보여도 뒤 다리 짝으로 이어짐)
   5. 직전 추정은 odom 기준으로 들고 있다가 오도메트리로 옮겨 비교함. 몇 스캔 놓쳐도 지우지 않음(#275):
      로봇이 파레트 밑(가운데에서 UNDER_PALLET_M 안)이면 계속 유지, 밖이면 TRACK_HOLD_S 동안 못 보면 지움.
@@ -42,7 +43,12 @@ LEG_MAX_WIDTH_M = 0.08       # 다리 후보 덩어리 최대 폭(가안)
 LEG_HALF_WIDTH_M = 0.015     # 라이다는 다리 앞면만 봄 → 덩어리 중심을 광선 방향으로 다리 반 폭만큼 밀어 다리 중심으로
 CLUSTER_GAP_M = 0.05         # 이웃 점을 한 덩어리로 묶는 거리(가안)
 MAX_RANGE_M = 2.0            # 이보다 먼 점은 보지 않음(준비 자세 0.65 m 앞이면 충분, 가안)
-MAX_FIRST_ANGLE_RAD = math.radians(35)   # 첫 추정: 파레트 방향이 로봇 앞에서 이 각도 안(가안)
+MAX_FIRST_ANGLE_RAD = math.radians(35)   # 첫 추정: 파레트 방향이 로봇 앞에서 이 각도 안(가안, 거르기만)
+FIRST_MIN_X_M = 0.2          # 첫 추정: 파레트 가운데가 라이다 앞 이 거리~FIRST_MAX_X_M 안(가안). 멀리서 미리 잡지 않게(#274)
+STILL_V_MPS = 0.01           # 첫 추정은 로봇이 멈춰 있을 때만(준비 자세 도착 뒤). 이동 중에 옆 파레트를 미리 잡아
+STILL_W_RPS = 0.02           # 끝까지 따라가던 문제(#274, Gazebo에서 확인)
+FIRST_MAX_X_M = 0.75         # 준비 자세(가운데 0.65 m 앞)에서 라이다 기준 가운데는 0.65 − 0.19 = 0.46 m (Nav2 도착 허용 0.25 m 포함)
+FIRST_LATERAL_TIE_M = 0.10   # 첫 추정: 옆 벗어남이 최소+이 안이면 같은 파레트 줄로 보고 가장 가까운 짝을 고름(가안, 이웃 간격 0.52 m보다 충분히 작게)
 TRACK_GATE_M = 0.15          # 그 뒤: 직전 추정에서 이 거리 안의 가설만(가안, 10 Hz·저속이면 한 번에 수 cm)
 LIDAR_X_M = 0.19             # base_link → lidar_link (A amr_lowdeck, B 상세설계 §2.1)
 TRACK_HOLD_S = 3.0           # 파레트 밖에서 이만큼 못 보면 추정을 지움(가안). 도킹 서버 시간 제한 1.0 s보다 길게 → 서버가 먼저 멈춤
@@ -52,19 +58,25 @@ TRACK_GATE_YAW_RAD = math.radians(20)    # 그 뒤: 방향도 이 안. 파레트
 
 
 def scan_points(ranges, angle_min, angle_inc, range_min, range_max):
+    """유효한 스캔 점 (N, 3): x, y, 광선 번호. 광선 번호는 사이에 빈 광선이 있는지 알려고 둠(#274)."""
     r = np.asarray(ranges, dtype=float)
-    a = angle_min + angle_inc * np.arange(r.size)
+    k = np.arange(r.size)
+    a = angle_min + angle_inc * k
     ok = np.isfinite(r) & (r >= range_min) & (r <= min(range_max, MAX_RANGE_M))
-    return np.column_stack([r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])])
+    return np.column_stack([r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), k[ok]])
 
 
 def leg_candidates(pts):
-    """스캔 순서대로 이웃 점을 묶어 폭이 좁은 덩어리의 중심을 돌려준다."""
+    """스캔 순서대로 이웃 점을 묶어 폭이 좁은 덩어리의 중심을 돌려준다.
+    사이에 빈 광선이 있으면 가까워도 나눔(#274: 이웃 파레트 다리가 약 4 cm 옆이라 한 덩어리로 묶여 둘 다 빠졌음)."""
     if len(pts) == 0:
         return []
+    pts = np.asarray(pts, dtype=float)
+    if pts.shape[1] == 2:
+        pts = np.column_stack([pts, np.arange(len(pts))])
     groups, cur = [], [pts[0]]
     for p in pts[1:]:
-        if np.hypot(*(p - cur[-1])) <= CLUSTER_GAP_M:
+        if p[2] - cur[-1][2] <= 1 and np.hypot(*(p[:2] - cur[-1][:2])) <= CLUSTER_GAP_M:
             cur.append(p)
         else:
             groups.append(cur)
@@ -72,7 +84,7 @@ def leg_candidates(pts):
     groups.append(cur)
     out = []
     for g in groups:
-        g = np.asarray(g)
+        g = np.asarray(g)[:, :2]
         if np.hypot(*(g[-1] - g[0])) <= LEG_MAX_WIDTH_M:
             c = g.mean(axis=0)
             out.append(c + LEG_HALF_WIDTH_M * c / np.hypot(*c))
@@ -107,8 +119,14 @@ def _dyaw(a, b):
 def choose(hyps, last):
     """직전 추정(last = (x, y, yaw) 또는 None)에 맞는 가설 하나. 없으면 None."""
     if last is None:
-        firsts = [h for h in hyps if h[3] and abs(h[2]) <= MAX_FIRST_ANGLE_RAD]
-        return min(firsts, key=lambda h: (abs(h[2]), h[4]), default=None)
+        firsts = [h for h in hyps if h[3] and abs(h[2]) <= MAX_FIRST_ANGLE_RAD
+                  and FIRST_MIN_X_M <= h[0] <= FIRST_MAX_X_M]
+        if not firsts:
+            return None
+        # 정면에서 옆으로 가장 덜 벗어난 파레트(#274) → 그 파레트의 짝 중 가장 가까운 짝 = 앞 다리
+        # (준비 자세에서 뒤 다리 짝도 보여 그 짝의 「앞 다리」 가설이 0.45 m 뒤 정면에 생김 — 합성 시험에서 확인)
+        lat = min(abs(h[1]) for h in firsts)
+        return min((h for h in firsts if abs(h[1]) <= lat + FIRST_LATERAL_TIE_M), key=lambda h: h[4])
     near = [h for h in hyps if math.hypot(h[0] - last[0], h[1] - last[1]) <= TRACK_GATE_M
             and _dyaw(h[2], last[2]) <= TRACK_GATE_YAW_RAD]
     return min(near, key=lambda h: math.hypot(h[0] - last[0], h[1] - last[1]), default=None)
@@ -147,9 +165,10 @@ class Tracker:
         if not self.is_under(odom):
             self.reset()
 
-    def update(self, pts, odom, t, carrying=False):
+    def update(self, pts, odom, t, carrying=False, moving=False):
         """pts: 라이다 기준 점들, odom: base_link의 odom 자세(없으면 None → 움직임 없다고 봄), t: 시각(s),
-        carrying: 파레트를 들고 있음(A attached) → 추정 = 로봇 가운데로 옮겨 두고 None(#277)."""
+        carrying: 파레트를 들고 있음(A attached) → 추정 = 로봇 가운데로 옮겨 두고 None(#277).
+        moving: 로봇이 움직이는 중 → 추정이 없으면 새로 잡지 않음(#274). 이미 잡은 것은 계속 따라감."""
         base = odom or (0.0, 0.0, 0.0)
         if carrying:
             self.est, self.seen_t = base, t
@@ -162,6 +181,8 @@ class Tracker:
                 self.reset()
             else:
                 last = _compose(_inverse(lidar), self.est)
+        if last is None and moving:
+            return None
         h = choose(hypotheses(leg_candidates(pts)), last)
         if h is not None:
             self.est, self.seen_t = _compose(lidar, h[:3]), t
@@ -230,6 +251,7 @@ def selftest():
         print(f"[{name}] detected {n_ok}/{n}, worst {worst * 1000:.1f} mm, {math.degrees(wyaw):.2f} deg",
               "OK" if good else "FAIL")
     ok &= _selftest_277()
+    ok &= _selftest_274()
     print("selftest", "OK" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -279,6 +301,43 @@ def _selftest_277():
     return ok
 
 
+def _selftest_274(trials=200):
+    """#274: 준비 자세에서 목표 양옆 0.52 m(D CELL_BOLT_A·B 간격)에 파레트가 있고 스캔 잡음 5 mm일 때 언제나 목표를 고름.
+    로봇은 준비 자세에서 옆 ±0.10 m·방향 ±5° 틀어짐까지 섞음."""
+    target = (1.0, 0.0, 0.0)
+    pallets = [target, (1.0, 0.52, 0.0), (1.0, -0.52, 0.0)]
+    wrong = 0
+    for seed in range(trials):
+        rng = np.random.default_rng(seed)
+        robot = (1.0 - 0.65, rng.uniform(-0.10, 0.10), math.radians(rng.uniform(-5, 5)))
+        scans = [synth_scan(*robot, *p) for p in pallets]
+        ranges = np.minimum.reduce([sc[0] for sc in scans]) + rng.normal(0, 0.005, scans[0][0].size)
+        h = choose(hypotheses(leg_candidates(scan_points(ranges, scans[0][1], scans[0][2], 0.05, 8.0))), None)
+        if h is None:
+            wrong += 1
+            continue
+        w = _compose(_compose(robot, (LIDAR_X_M, 0.0, 0.0)), h[:3])
+        if math.hypot(w[0] - target[0], w[1] - target[1]) > 0.02:
+            wrong += 1
+    good = wrong == 0
+    print(f"[#274 neighbours at ±0.52 m, noise 5 mm] wrong or none {wrong}/{trials}", "OK" if good else "FAIL")
+    # Gazebo에서 본 경우: 멀리 옆에서(옆 파레트 쪽) 출발해 준비 자세로 움직이는 동안 잡지 않고, 멈춘 뒤 목표를 잡음
+    tr = Tracker()
+    early = []
+    for k, f in enumerate(np.linspace(0.0, 1.0, 16)):
+        robot = (-0.40 + f * 0.75, -0.40 + f * 0.40, 0.0)          # (−0.40, −0.40) → 준비 자세 (0.35, 0)
+        scans = [synth_scan(*robot, *p) for p in pallets]
+        r = np.minimum.reduce([sc[0] for sc in scans])
+        pts = scan_points(r, scans[0][1], scans[0][2], 0.05, 8.0)
+        early.append(tr.update(pts, robot, k * 0.1, moving=(f < 1.0)))
+    h = early[-1]
+    w = None if h is None else _compose(_compose((0.35, 0.0, 0.0), (LIDAR_X_M, 0.0, 0.0)), h[:3])
+    good2 = all(e is None for e in early[:-1]) and w is not None and math.hypot(w[0] - 1.0, w[1]) < 0.02
+    print(f"[#274 approach while moving] picked while moving: {sum(e is not None for e in early[:-1])},"
+          f" at staging -> {None if w is None else (round(w[0], 3), round(w[1], 3))}", "OK" if good2 else "FAIL")
+    return good and good2
+
+
 def run_ros(ns):
     import rclpy
     from geometry_msgs.msg import PoseStamped
@@ -298,6 +357,7 @@ def run_ros(ns):
             super().__init__("b_pallet_dock_detector", namespace=ns)
             self.tracker = Tracker()
             self.odom = None
+            self.moving = False
             self.carrying = False
             self.dock_goals = set()
             self.pub = self.create_publisher(PoseStamped, "detected_dock_pose", 10)
@@ -311,6 +371,8 @@ def run_ros(ns):
             q = msg.pose.pose.orientation
             yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
             self.odom = (msg.pose.pose.position.x, msg.pose.pose.position.y, yaw)
+            tw = msg.twist.twist
+            self.moving = math.hypot(tw.linear.x, tw.linear.y) > STILL_V_MPS or abs(tw.angular.z) > STILL_W_RPS
 
         def on_load_state(self, msg):
             try:
@@ -335,9 +397,15 @@ def run_ros(ns):
                     self.get_logger().info("새 도킹 요청 → " + ("파레트 밑이라 추정 유지" if under else "옛 추정 지움"))
 
         def on_scan(self, msg):
+            if self.odom is None:
+                return                    # 오도메트리를 받기 전에는 잡지 않음(odom 기준 추정이 원점 기준으로 틀어짐)
             pts = scan_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max)
             t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-            h = self.tracker.update(pts, self.odom, t, carrying=self.carrying)
+            had = self.tracker.est is not None
+            h = self.tracker.update(pts, self.odom, t, carrying=self.carrying, moving=self.moving)
+            if h is not None and not had:
+                e = self.tracker.est
+                self.get_logger().info(f"파레트 새로 잡음: 라이다 기준 ({h[0]:.2f}, {h[1]:.2f}) m, odom 기준 ({e[0]:.2f}, {e[1]:.2f}) m")
             if h is None:
                 return                    # 놓쳤거나 들고 있는 중: 내지 않음(#275·#277)
             out = PoseStamped()
