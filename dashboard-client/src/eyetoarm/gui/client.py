@@ -25,7 +25,7 @@ DEFAULTS = {"host": "127.0.0.1", "port": 47090, "max_line_bytes": 4096, "readine
             "status_watchdog_ms": 2000, "connect_timeout_ms": 2000, "reconnect_ms": 1500,
             "readiness_timeout_ms": 1000, "ack_timeout_ms": 1000, "max_resend": 2, "target_validity_ms": 5000,
             # TCP 1.2 후보(부록 A.6.11 후보값, C 미확정). --tcp-version 1.2 에서만 쓴다
-            "run_reply_timeout_ms": 3000, "run_max_resend": 2,
+            "run_reply_timeout_ms": 3000, "run_max_resend": 2, "two_stage_results": False,
             # E-STOP 응용 요청(D 제안). 보낸 뒤 이 시간 안에 C 최종 보고가 없으면 미확인으로 닫는다. 자동 재전송 없음
             "e_stop_timeout_ms": 10000}
 
@@ -45,8 +45,8 @@ def load_tcp_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
         return config
     for key, default in DEFAULTS.items():
         if type(loaded.get(key)) is type(default):
-            if isinstance(default, int) and (loaded[key] < (0 if key.endswith("max_resend") else 1)
-                                             or key == "port" and loaded[key] > 65535):
+            if type(default) is int and (loaded[key] < (0 if key.endswith("max_resend") else 1)
+                                         or key == "port" and loaded[key] > 65535):
                 continue
             config[key] = loaded[key]
     return config
@@ -124,12 +124,13 @@ class SortRequest:
     conn_id: int
     base: tuple | None            # 보낼 때 반영 중이던 (c_session_id, run_revision). 없으면 None
     attempts: int = 0
-    deadline_ms: int = 0
+    deadline_ms: int | None = None  # None이면 최종 알림 대기 중으로 접수 재전송 기한이 없다.
     outcome: str | None = None    # 서버가 확정한 ACCEPTED·REJECTED·UNKNOWN, 또는 PENDING
     code: str | None = None
     detail: str | None = None
     final: bool = False           # 더 기다리지 않음(서버 확정 또는 D 가 미확인으로 닫음)
     result: str = "응답 대기"
+    final_notice_received: bool = False
 
 
 HISTORY = "이전 연결 기록(현재 상태 아님) · "
@@ -635,8 +636,11 @@ class StatusLink(QObject):
                            else "1.2 후보 응답 확인 전")
         snapshot = None if self.is_stale() else self.run_snapshot
         if action == "STOP":
-            if any(r.action == "STOP" and not r.final for r in self.sort_requests.values()):
-                return False, "앞선 STOP 응답 대기 중 · 같은 바이트 재전송만 함"
+            for record in self.sort_requests.values():
+                if record.action == "STOP" and not record.final:
+                    if record.deadline_ms is None:
+                        return False, "앞선 STOP 정지 확인 중"
+                    return False, "앞선 STOP 응답 대기 중 · 같은 바이트 재전송만 함"
             if snapshot is None:
                 return True, "유효 스냅샷 없음 · 연결 중 STOP 예외"
         elif snapshot is None:
@@ -729,28 +733,44 @@ class StatusLink(QObject):
             self._log("EV", "대응 요청 없음", "이전 연결이나 다른 클라이언트의 요청 · 요청 결과에 반영 안 함", request_id=request_id)
         elif record is not None:
             self._apply_outcome(record, message)
+        notice = message.get("last_request")
+        if notice is not None:
+            record = self.sort_requests.get(notice["request_id"])
+            if record is not None and record.conn_id == self._conn_id and record.action == notice["type"]:
+                self._apply_outcome(record, notice, final_notice=True)
         self._apply_snapshot(message["snapshot"])
         self._update_run_timer()
         self.run_changed.emit()
 
-    def _apply_outcome(self, record, message):
+    def _apply_outcome(self, record, message, *, final_notice=False):
         outcome, code = message["outcome"], message["code"]
-        if outcome == "PENDING":   # 서버 기록만 있음. 기한·재전송은 그대로
+        if outcome == "PENDING":
             if record.outcome is None and not record.final:
                 record.outcome, record.result = "PENDING", f"{record.action} 서버 기록됨 · 결과 대기(PENDING)"
+                if self.config["two_stage_results"]:
+                    record.deadline_ms = None
             return
-        if record.outcome in ("ACCEPTED", "REJECTED", "UNKNOWN"):   # 처음 확정한 값은 바뀌지 않는다
+        stop_receipt = (final_notice and not record.final_notice_received and record.action == "STOP"
+                        and (record.outcome, record.code) == ("ACCEPTED", "STOP_REQUESTED"))
+        if record.outcome in ("ACCEPTED", "REJECTED", "UNKNOWN") and not stop_receipt:
             if (record.outcome, record.code) != (outcome, code):
                 self._log("EV", "요청 결과 불일치", f"기존 {record.outcome}/{record.code} 유지 · 받은 {outcome}/{code}",
                           request_id=record.request_id)
             return
-        late = record.final
+        late = record.final and not stop_receipt
         record.outcome, record.code, record.detail, record.final = outcome, code, message["detail"], True
+        record.final_notice_received = final_notice
         text = f"{record.action} 요청 결과 {outcome} · {code}"
         if record.action == "START" and code == "A_B_DISCARD_REQUIRED":
             text += " · 이전 A/B 자료를 비워야 시작할 수 있음"
         elif record.action == "STOP" and outcome == "ACCEPTED":
-            text += " · 정지 확인 아님(상태로 확인)"
+            if code == "STOP_REQUESTED" and not final_notice:
+                text += " · 정지 확인 중(접수는 정지 확인 아님)"
+                if self.config["two_stage_results"]:
+                    record.final = False
+                    record.deadline_ms = None
+            else:
+                text += " · 정지 여부는 실행 상태에서 확인"
         elif outcome == "UNKNOWN":
             text += " · 실행되지 않았다는 뜻 아님"
         record.result = text + (" · 늦은 응답" if late else "")
@@ -816,7 +836,8 @@ class StatusLink(QObject):
         self.run_changed.emit()
 
     def _update_run_timer(self):
-        if any(not r.final for r in self.sort_requests.values()) or (self.e_stop is not None and not self.e_stop.final):
+        if (any(not r.final and r.deadline_ms is not None for r in self.sort_requests.values())
+                or (self.e_stop is not None and not self.e_stop.final)):
             if not self._run_timer.isActive():
                 self._run_timer.start()
         else:
@@ -825,7 +846,8 @@ class StatusLink(QObject):
     def _run_tick(self):
         now = _now_ms()
         for record in list(self.sort_requests.values()):
-            if record.final or now < record.deadline_ms or record.request_id not in self.sort_requests:
+            if (record.final or record.deadline_ms is None or now < record.deadline_ms
+                    or record.request_id not in self.sort_requests):
                 continue
             if (self.state == "connected" and record.conn_id == self._conn_id
                     and record.attempts < 1 + self.config["run_max_resend"]):
