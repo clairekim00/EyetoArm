@@ -288,7 +288,8 @@ class TaskEvent:
 
 
 def update_tasks(world: World, now_ns: int, accept_timeout_ns: int,
-                 offline_grace_ns: int) -> list[TaskEvent]:
+                 offline_grace_ns: int, skip_robots: frozenset[str] = frozenset()
+                 ) -> list[TaskEvent]:
     """로봇에 보낸 작업(DISPATCHED·RUNNING)을 사본으로 판정해 상태를 바꾼다(§5.4).
 
     - 받음: state.orderId가 이 order → RUNNING
@@ -299,8 +300,8 @@ def update_tasks(world: World, now_ns: int, accept_timeout_ns: int,
     """
     out: list[TaskEvent] = []
     for task in sorted(world.tasks.values(), key=lambda t: int(t.task_id[1:])):
-        if task.state not in (T.DISPATCHED, T.RUNNING):
-            continue
+        if task.state not in (T.DISPATCHED, T.RUNNING) or task.robot in skip_robots:
+            continue                     # skip_robots: 재시작 뒤 아직 맞춰 보지 않은 로봇
         view = world.amrs.get(task.robot)
         if view is None:
             continue

@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from central_agent import registry, tasks, zonelock
+from central_agent import recovery, registry, tasks, zonelock
 from central_agent.config import AgentConfig
 from central_agent.model import (
     PART_CLASSES, AgentMode, Fill, Holder, Pallet, PalletState as P, Priority, SlotKind, SortPlan,
@@ -34,6 +34,7 @@ class Params:
     idle_pct_per_s: float = 0.01
     speed_mps: float = 0.3
     handling_s: float = 30.0
+    auto_recovery_limit: int = 3          # 실행 전체 자동 복구 상한(분류 팔·이동 로봇 함께)
 
     @classmethod
     def from_config(cls, cfg: AgentConfig) -> 'Params':
@@ -48,6 +49,7 @@ class Params:
             idle_pct_per_s=float(b.get('idle_percent_per_s', 0.01)),
             speed_mps=float(b.get('est_speed_mps', 0.3)),
             handling_s=float(b.get('est_handling_s', 30.0)),
+            auto_recovery_limit=int(a.get('recovery', {}).get('run_auto_recovery_limit', 3)),
         )
 
 
@@ -63,6 +65,7 @@ class Decision:
     zone_id: str = ''
     value: str = ''              # 결정마다 뜻이 다름(정렬 처리, 우선 쪽, 이유 등)
     generation: int = 0
+    note: str = ''               # 기록용 덧말(예: 사용자에게 넘긴 이유)
     task: Task | None = field(default=None, compare=False)
 
 
@@ -73,6 +76,8 @@ class D:
     UNASSIGN = 'UNASSIGN'
     DISPATCH = 'DISPATCH'                    # ★ VDA order
     BLOCK_TASK = 'BLOCK_TASK'                # ★ 화면 「사용자 승인 대기」
+    AUTO_RETRY = 'AUTO_RETRY'                # 자동 복구: 실패 작업 재시도 1회(§8.2)
+    RECOVER_ARM = 'RECOVER_ARM'              # ★ C ~/recover_run(initiator AGENT, §8.1)
     CANCEL_TASK = 'CANCEL_TASK'
     DEACTIVATE = 'DEACTIVATE'                # 표에서 내림(ACTIVE → FULL_WAITING)
     SET_SORT_PLAN = 'SET_SORT_PLAN'          # ★ C ~/set_sort_plan
@@ -152,26 +157,43 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
                 out.append(Decision(D.CANCEL_TASK, task_id=t.task_id, value='STOPPING'))
             elif t.state == T.FAILED:      # 파레트를 든 채 실패: 취소할 수 없음 → 사용자 복구
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason))
+        out += _lock_decisions(world, now_ns, active=False)
         if not any(t.state in T.ON_ROBOT for t in world.tasks.values()):
             out.append(Decision(D.SET_MODE, value=AgentMode.OFF))
         return out
 
-    # 실패한 작업: 복구 판단(§8)은 12/6 recovery 모듈. 그 전까지는 사용자 결정 대기.
-    # 새 작업을 내는 것이 아니므로 PAUSED·분류 팔 사본 오래됨에도 한다(화면 blocked_task_ids).
+    # 실패한 작업: 자동 재시도 1회 또는 사용자 결정 대기(§8.2, recovery). 새 작업을 내는 것이
+    # 아니므로 PAUSED·분류 팔 사본 오래됨에도 한다(화면 blocked_task_ids). PAUSED면 사용자.
     if mode in (AgentMode.RUNNING, AgentMode.PAUSED):
         for t in world.open_tasks():
-            if t.state == T.FAILED:
-                out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason))
+            if t.state != T.FAILED:
+                continue
+            why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns,
+                                           prm.auto_recovery_limit)
+            if why:
+                out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason,
+                                    note=why))
+            else:
+                out.append(Decision(D.AUTO_RETRY, task_id=t.task_id, value=t.fail_reason))
 
     # §6.1 ① 운전 중이 아님 ② 분류 팔 사본 오래됨 → 새 작업·잠금 허가 없음
+    if mode == AgentMode.PAUSED:
+        # 새로 허가·넘김 요청은 안 하지만, 로봇이 구역 일을 마쳤으면 잠금을 풀고 넘김 요청을
+        # 내려 분류 팔이 일시정지 동안에도 구역을 쓰게 한다.
+        return out + _lock_decisions(world, now_ns, active=False)
     if mode != AgentMode.RUNNING or world.arm.is_stale(now_ns, prm.stale_ns):
         return out
 
     avail = {s: availability(world, s, now_ns, prm) for s in world.amrs}
 
+    # 분류 팔 잠금 자동 복구(§8.1): 스위치·C 판정·잠금당 1회·상한·교대 구역에 로봇 없음
+    if recovery.arm_should_recover(world, prm.auto_recovery_limit):
+        out.append(Decision(D.RECOVER_ARM, value=recovery.arm_lock_key(world),
+                            generation=world.arm.lock_id))
+
     for t in world.open_tasks():
-        if t.state in (T.ASSIGNED, T.WAIT_LOCK) and avail.get(t.robot) in (Avail.OFFLINE,
-                                                                            Avail.FAULT):
+        if t.state in (T.ASSIGNED, T.WAIT_LOCK) and avail.get(t.robot) in (
+                Avail.OFFLINE, Avail.FAULT):
             out.append(Decision(D.UNASSIGN, task_id=t.task_id, value=avail[t.robot]))
 
     # 배터리 낮음 히스테리시스 갱신
@@ -345,13 +367,18 @@ def _park_tasks(world: World, avail: dict[str, str]) -> list[Decision]:
     return out
 
 
-def _lock_decisions(world: World, now_ns: int) -> list[Decision]:
+def _lock_decisions(world: World, now_ns: int, active: bool = True) -> list[Decision]:
     """§7: 우선 쪽, 넘김 요청, 이동 로봇에 미리 주기, 반납 확인.
 
     이동 로봇 우선은 어떤 파레트라도 FULL이 되거나 그 구역을 지나는 작업이 실제로 생길 때부터
     (§7 규칙 1, D 회신 8). NEAR_FULL의 미리 가져다 두기는 구역 밖이라 분류 팔 우선을 유지한다.
     사용자 결정 대기(BLOCKED·FAILED) 작업은 언제 움직일지 모르므로 세지 않는다.
+
+    active=False(PAUSED·STOPPING): 새 작업을 보내지 않으므로 허가·넘김 요청은 하지 않고,
+    로봇에 보낸(DISPATCHED·RUNNING) 구역 작업만 구역 일로 본다. 반납·넘김 요청 내리기는 한다.
     """
+    if not active:
+        return _lock_housekeeping(world, now_ns)
     out: list[Decision] = []
     user_wait = {t.pallet_id for t in world.open_tasks() if t.state in (T.BLOCKED, T.FAILED)}
     any_full = any(
@@ -390,6 +417,31 @@ def _lock_decisions(world: World, now_ns: int) -> list[Decision]:
         # 넘김이 끝났으면(이동 로봇 일 없음) 넘김 요청을 내림 → 분류 팔이 다시 받음
         if lock.handover_requested and not waiting and lock.holder != Holder.AMR and not any(
                 t.zone_id == zid and t.state in T.ON_ROBOT for t in world.tasks.values()):
+            out.append(Decision(D.CLEAR_HANDOVER, zone_id=zid))
+    return out
+
+
+def _lock_housekeeping(world: World, now_ns: int) -> list[Decision]:
+    """운전 중이 아닐 때의 잠금 정리: 분류 팔 우선, 일 마친 로봇의 잠금 반납, 넘김 요청 내림."""
+    out: list[Decision] = []
+    sent = (T.DISPATCHED, T.RUNNING)
+    zone_nodes = {s.vda_node_id for s in world.slots.values() if s.in_handover_zone}
+    for zid, lock in world.zone_locks.items():
+        moving = any(t.zone_id == zid and t.state in sent for t in world.tasks.values())
+        want = Holder.AMR if moving else Holder.ARM
+        if lock.priority != want:
+            out.append(Decision(D.SET_LOCK_PRIORITY, zone_id=zid, value=want))
+        if lock.holder == Holder.AMR:
+            r = lock.holder_serial
+            busy = any(t.robot == r and t.zone_id == zid and t.state in sent
+                       for t in world.tasks.values())
+            v = world.amrs.get(r)
+            if not busy and v is not None and v.last_node_id not in zone_nodes:
+                out.append(Decision(D.RELEASE_LOCK, zone_id=zid, value='AMR_DONE'))
+        if lock.holder == Holder.ARM and zonelock.lease_expired(lock, now_ns) \
+                and not world.arm.in_handover_zone and not world.arm.holding_part:
+            out.append(Decision(D.RELEASE_LOCK, zone_id=zid, value='LEASE_EXPIRED'))
+        if lock.handover_requested and lock.holder != Holder.AMR and not moving:
             out.append(Decision(D.CLEAR_HANDOVER, zone_id=zid))
     return out
 
@@ -504,6 +556,13 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
             tasks.dispatch(world.tasks[d.task_id], now_ns)
         elif k == D.BLOCK_TASK:
             tasks.block(world.tasks[d.task_id], now_ns, d.value)
+        elif k == D.AUTO_RETRY:
+            tasks.retry(world, world.tasks[d.task_id], now_ns)
+            world.agent.auto_recovery_used += 1
+        elif k == D.RECOVER_ARM:
+            world.arm_recovery_tried.add(d.value)
+            world.arm_recovery_pending = d.value
+            world.agent.auto_recovery_used += 1
         elif k == D.CANCEL_TASK:
             tasks.cancel(world, world.tasks[d.task_id], now_ns, d.value)
         elif k == D.DEACTIVATE:
@@ -529,5 +588,10 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
             world.amr_low[d.serial] = bool(d.value)
         elif k == D.SET_MODE:
             world.agent.mode = d.value
+            if d.value == AgentMode.OFF:              # 물류 연동 꺼짐: 구역은 분류 팔 단독(§2.8)
+                for lock in world.zone_locks.values():
+                    zonelock.force_release(lock)
+                    lock.handover_requested, lock.handover_to = False, ''
+                    lock.priority, lock.waiting = Holder.ARM, []
         # STOP_CHARGING, NOTIFY: 밖으로만 보냄
     return created

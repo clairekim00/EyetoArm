@@ -97,12 +97,12 @@ E가 들고 있는 모든 상태입니다. **E가 주인인 것**과 **남의 �
 
 | 필드 | 값 | 설명 |
 |---|---|---|
-| `mode` | `OFF` / `RUNNING` / `PAUSED` / `STOPPING` | `OFF`: 물류 연동 꺼짐(분류 팔은 교대 구역 단독 사용, §2.8 「중앙 에이전트가 없을 때」). `RUNNING`: 사용자 시작 승인 상태. `PAUSED`: 새 작업을 내지 않고 진행 중 작업은 끝냄. `STOPPING`: 진행 중 작업 취소 요청 뒤 `OFF`로 |
+| `mode` | `OFF` / `RUNNING` / `PAUSED` / `STOPPING` | `OFF`: 물류 연동 꺼짐(분류 팔은 교대 구역 단독 사용, §2.8 「중앙 에이전트가 없을 때」). `RUNNING`: 사용자 시작 승인 상태. `PAUSED`: 새 작업을 내지 않고 진행 중 작업은 끝냄. `STOPPING`: 대기·실패 작업(붙이기 전)을 취소하고, 로봇에 보낸 작업이 끝나면 `OFF`로. **로봇 위 작업은 취소하지 않고 끝까지 기다림**(VDA `cancelOrder`가 `instantActions`라 A 연결부가 받을 수 있게 된 뒤 정할 것, 2026-12-02). 파레트를 든 채 실패한 작업은 사용자 복구(`BLOCKED`). `OFF`가 되면 교대 구역 잠금을 모두 풀고 분류 팔 우선으로 되돌림(분류 팔 단독 사용) |
 | `auto_recovery` | bool, 기본 `false` | 자동 복구 스위치(§2.1) |
 | `auto_recovery_used` | int | 이번 실행에서 쓴 자동 복구 수. 상한은 정할 것 |
 | `run_id` | 문자열 | 사용자 시작마다 새로. 기록·평가 묶음 단위 |
 
-`mode` 전이: `OFF —시작→ RUNNING —일시정지→ PAUSED —재개→ RUNNING`, `RUNNING|PAUSED —정지→ STOPPING —진행 작업 없음→ OFF`. 시작·정지 명령 형식은 담당자 C와 정할 계약(§2.8 계약 미결 「물류 연동 시작·정지 명령과 상태」).
+`mode` 전이: `OFF —시작→ RUNNING —일시정지→ PAUSED —재개→ RUNNING`, `RUNNING|PAUSED —정지→ STOPPING —진행 작업 없음→ OFF`. `PAUSED`·`STOPPING` 동안에도 교대 구역 잠금 정리는 합니다: 새 허가·넘김 요청은 하지 않고, 로봇이 구역 일을 마치고 나가면 잠금을 풀고 넘김 요청을 내려 분류 팔이 계속 구역을 쓰게 합니다(2026-12-02, 하네스 S7). 시작·정지 명령 형식은 담당자 C와 정할 계약(§2.8 계약 미결 「물류 연동 시작·정지 명령과 상태」).
 
 ### 4.2 분류 팔 사본 (읽기 전용)
 
@@ -402,9 +402,17 @@ E 제안 표가 계획 문서 §2.1에 그대로 들어갔습니다(협업 요�
 
 모든 자동 시도는 §8.1과 같은 「자동 복구 스위치」와 「실행 전체 상한」(분류 팔·이동 로봇 함께)을 씁니다. 실행 전체 상한 값과 자동 복구 뒤 재시작을 사용자 「시작」으로 할지는 계획 §2.8 「값 미결」에 남아 있으므로, 상한은 설정값(기본 3)으로 둡니다. 잠금당 1회 규칙만으로도 무한 재시도는 없습니다.
 
+### 8.3 구현 (2026-12-02, `central_agent/recovery.py`)
+
+- **이동 로봇 자동 재시도 대상:** 붙이지 않았고(`loads`에 없음) 실패 이유가 `NODE_UNREACHABLE`(붙이기 전 주행)·`ACTION_FAILED`(`pick` 실패, 들지 않음 확인)이고, 로봇이 정상(연결·위치 앎·비상 정지 없음·`FATAL` 없음)이며 운전 중(`RUNNING`)일 때만. 거부(`NO_ROUTE_TO_TARGET`·`INVALID_ORDER_ACTION` 등), `ACCEPT_TIMEOUT`, `CONNECTION_LOST`는 같은 order를 다시 보내도 소용없어 사용자. 「1회」는 작업당(시도 2회째 실패면 사용자).
+- **분류 팔 복구 전 교대 구역:** 계약 미결 「동시 복구」 전까지, 이동 로봇이 구역 잠금을 쥐었거나 구역 작업이 로봇 위에 있으면 **기다림**(E가 분류 팔 대신 잠금을 잡지는 않음). A와 확인할 것.
+- **응답 처리:** 거부(`AUTO_RECOVERY_NOT_ALLOWED`·`RECOVERY_FAILED`·서비스 없음)면 그 잠금은 해 본 것으로 두어 사용자에게. `LOCK_CHANGED`는 시도로 세지 않고 새 잠금으로 다시 판단. 받아들임이면 다음 `get_run`을 받은 뒤 판단(직전 사본은 아직 「잠김」이라 화면 「사용자 승인 대기」가 잠깐 켜지지 않게).
+- **화면:** 사용자에게 넘긴 이유는 결정 기록(`BLOCK_TASK`의 `note`: `SWITCH_OFF`·`PALLET_ON_ROBOT`·`NOT_AUTO_REASON`·`SECOND_FAILURE`·`ROBOT_NOT_OK`·`RUN_LIMIT_REACHED`·`NOT_RUNNING`)에 남고, 상태 스냅샷의 `fail_reason`은 로봇 오류 이름 그대로.
+
 ## 9. 끊김·재시작
 
 - **E가 꺼졌다 켜지면:** 등록부·자리 표·작업 목록·잠금·놓을 상자 표 세대를 바뀔 때마다 파일로 저장(제안: `data/central_agent/state.json`, 원자적 쓰기)하고, 켜질 때 읽은 뒤 VDA `state`·C 조회와 맞춰 봅니다. 맞지 않으면(예: 저장은 `RUNNING`인데 로봇은 order 없음) 그 작업을 `BLOCKED`로 두고 사용자에게 묻습니다. 종류별 세대 번호는 재시작해도 줄이지 않습니다.
+- **구현(2026-12-02, `central_agent/persistence.py`):** 파일은 `outputs/central_agent/state.json`(저장소 최상위 기준, git 무시). 내용이 바뀔 때만 같은 폴더 임시 파일 → fsync → 이름 바꾸기. E가 주인인 것만 저장하고 사본(분류 팔·이동 로봇)은 켠 뒤 새로 받습니다. 켤 때 규칙(E 결정): 운전 상태 `RUNNING`은 **`PAUSED`로** 복원(사용자가 화면을 보고 `RESUME`), 보내기 전 작업(`ASSIGNED`·`WAIT_LOCK`)은 `PENDING`으로, 보낸 작업(`DISPATCHED`·`RUNNING`)은 그 로봇의 첫 `state`를 받은 뒤 맞춤 — 로봇이 같은 order면 이어서 판정, 다르면 `RESTART_MISMATCH`로 실패 → 사용자, 허용 시간(`offline_grace_s`) 안에 `state`가 없으면 `CONNECTION_LOST`. 분류 팔 자동 복구 응답을 기다리던 중이었으면 응답을 잃은 것으로 보고 사용자에게. 화면 `status_seq`는 저장값 + 1000에서 이어 감(줄면 화면이 버리므로). 파일이 깨졌거나 설정의 파레트·자리·구역 목록과 다르면 `.bad-<시각>`으로 옮기고 새로 시작. 대시보드에서 바꾼 최대 개수도 유지됩니다.
 - **E가 끊기면 다른 쪽은:** 놓을 상자 표·잠금 상태가 「오래됨」이 되어 분류 팔은 새 목표를 받지 않고 기다립니다(§2.8 확정 원칙). 기준 시간은 정할 것 — 제안: 발행 주기 1 s의 3배인 3 s.
 
 ## 10. 기록 (평가 §10.6용)
@@ -418,6 +426,8 @@ E 제안 표가 계획 문서 §2.1에 그대로 들어갔습니다(협업 요�
 | 잠금 요청·허가·반납 | 파레트 교체 중 분류 멈춘 시간 |
 | 복구 시작·결과(시작한 쪽, 시도 번호, 스위치) | 복구 성공률(§2.8 계약 미결 「복구 기록 필드」와 같게) |
 | 충전 배정 지연 | 충전 대기 지연 |
+
+**구현(2026-12-02, `central_agent/eventlog.py`):** 노드를 켤 때마다 파일 하나(`outputs/central_agent/logs/central_agent-<시각>.jsonl`, 저장소 최상위 기준, git 무시 목록 `/outputs/`). 줄마다 바로 씁니다. 사건 이름은 `task`(작업 상태 바뀜: `prev`→`state`, 바꾼 쪽 `by` = `ROBOT_STATE`·`DECISION`·`USER_…`, `order_id`·`attempts`·`dispatched_ns`), `decision`, `count`(반영·이상만, 조용히 버린 중복은 뺌), `zone_lock`(요청·반납, 임대 갱신은 뺌), `recovery`(`phase` = `start`·`result`·`to_user`, `side` = `ARM`·`AMR`, 시작한 쪽·사유·스위치·`used`), `robot`(이용 가능 상태 바뀜 + 그때 잔량·기다리는 작업 수 — 충전 대기 지연 계산용), `command`, `vda_drop`. `rtf`는 최근 10 tick의 시뮬 시간 ÷ 실제 시간(시뮬 시계가 아니면 1.0). 지시→완료 시간은 `task` `SUCCEEDED` 줄의 `sim_time_ns − dispatched_ns`(시뮬 초)와 두 줄의 `wall_time` 차(실제 초)로 냅니다. 이동 로봇 자동 재시도의 결과는 따로 `result` 줄 없이 그 작업의 다음 `task` 줄로 봅니다.
 
 ## 11. 다른 담당에게 필요한 것 (12/2까지 계약)
 

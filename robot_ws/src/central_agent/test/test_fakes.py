@@ -24,13 +24,14 @@ WALL0 = 1796187600.0
 class Loop:
     """1 s마다: 가짜 분류 팔 → E 입력, 가짜 로봇 1 s 진행 → E 입력, E tick → 가짜 상대에 전달."""
 
-    def __init__(self, classes=('BOLT_A',), interval_s=1.0, **amr_kw):
+    def __init__(self, classes=('BOLT_A',), interval_s=1.0, sorter=None, **amr_kw):
         cfg = load_config(CONFIG_DIR)
         self.core = AgentCore(cfg, build_world(cfg))
         self.amr = FakeAmr(Settings(nodes=nodes_from_config(str(CONFIG_DIR)), drive_s=2.0,
                                     action_s=1.0, **amr_kw))
-        self.sorter = FakeSorter(classes, interval_s)
+        self.sorter = FakeSorter(classes, interval_s, **(sorter or {}))
         self.t = 0
+        self.amr_alive = True
         self.events: list[str] = []
         self.orders: list[dict] = []
 
@@ -42,12 +43,15 @@ class Loop:
             for c in self.sorter.tick(float(self.t)):
                 self.core.on_bin_count(c)
             self.core.on_get_run(self.sorter.get_run(), now)
-            self.amr.step(1.0)
-            assert self.core.on_vda('vda5050/v3/eyetoarm/amr_1/state', self.amr.state(wall),
-                                    now) == ''
+            if self.amr_alive:
+                self.amr.step(1.0)
+                assert self.core.on_vda('vda5050/v3/eyetoarm/amr_1/state',
+                                        self.amr.state(wall), now) == ''
             out = self.core.tick(now, wall)
             self.events += out.events
             for topic, msg in out.mqtt:
+                if not self.amr_alive:
+                    continue
                 if topic.endswith('/order'):
                     self.orders.append(msg)
                     self.amr.on_order(msg)
@@ -55,8 +59,25 @@ class Loop:
                     self.amr.on_instant_actions(msg)
             if out.sort_plan:
                 assert self.sorter.on_set_sort_plan(out.sort_plan) == (True, '')
+            for req in out.recover_run:
+                ok, why = self.sorter.recover_run(req['lock_id'], req['initiator'])
+                self.events.append(self.core.on_recover_result(req['key'], ok, why))
             if until is not None and until(self):
                 return
+
+    def restart_agent(self):
+        """E 재시작: 저장한 상태로 새 E를 만들고 복원(가짜 상대는 그대로 돎)."""
+        data, old = self.core.state_snapshot(), self.core
+        cfg = load_config(CONFIG_DIR)
+        self.core = AgentCore(cfg, build_world(cfg), old.log)
+        self.restore_note = self.core.restore_from(data, self.t * SEC)
+
+    def kill_amr(self):
+        """가짜 로봇 강제 종료: state가 끊기고 브로커가 last will(CONNECTION_BROKEN)을 냄."""
+        self.amr_alive = False
+        will = self.amr.connection(WALL0 + self.t, 'CONNECTION_BROKEN')
+        assert self.core.on_vda('vda5050/v3/eyetoarm/amr_1/connection', will,
+                                self.t * SEC) == ''
 
     def cmd(self, command, **kw):
         return self.core.on_command({'request_id': '', 'command': command, **kw},
