@@ -21,6 +21,8 @@ Nav2(`scripts/amr_nav2.launch.py`)와 Gazebo가 떠 있어야 한다. 로봇은 
     python3 scripts/b_dock_trials.py --dock CELL_BOLT_A --pallet-model pallet_bolt_a -n 10 --away 2.0,-0.27,3.1416
     python3 scripts/b_dock_trials.py --dock CHARGER_1 --dock-type charger_dock -n 5 --away 2.0,-2.07,3.1416
     # 도킹 목록에 없는 자리(예: A amr_pallet_test.sdf): 자세를 직접 줌
+    # launch에서 docks:=<파일>을 줬다면 같은 파일을 --docks로
+    python3 scripts/b_dock_trials.py --dock pallet_1 --docks <docks 파일> --pallet-model pallet_1 -n 3
     python3 scripts/b_dock_trials.py --dock-pose 1.0,0,0 --dock-type pallet_dock --pallet-model pallet_bolt_a -n 5
 """
 import argparse
@@ -195,6 +197,8 @@ def main(argv=None):
     where = ap.add_mutually_exclusive_group(required=True)
     where.add_argument("--dock", help="docks.yaml 도킹 이름(dock_id)")
     where.add_argument("--dock-pose", type=parse_xyyaw, help="x,y,yaw (map) — 도킹 목록에 없는 자리")
+    ap.add_argument("--docks", default=str(DOCKS_YAML),
+                    help="도킹 목록 파일 — amr_nav2.launch.py의 docks:=와 같은 파일(기본 config/nav2/docks.yaml)")
     ap.add_argument("--dock-type", help="pallet_dock / charger_dock (--dock이면 docks.yaml 값이 기본)")
     ap.add_argument("--pallet-model", help="Gazebo 파레트 모델 이름 — 주면 실제 파레트 기준 오차")
     ap.add_argument("--robot-model", default="amr1", help="Gazebo 로봇 모델 이름")
@@ -206,7 +210,10 @@ def main(argv=None):
     ap.add_argument("--csv", help="결과 CSV 경로")
     a = ap.parse_args(argv)
     if a.dock:
-        dock_type, dock_pose = load_dock(a.dock)
+        try:
+            dock_type, dock_pose = load_dock(a.dock, a.docks)
+        except KeyError:
+            ap.error(f"{a.docks}에 도킹 {a.dock!r}이 없음 (--docks로 launch의 docks:= 파일을 주세요)")
         dock_type = a.dock_type or dock_type
     else:
         if not a.dock_type:

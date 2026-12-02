@@ -57,3 +57,29 @@ def stats(values):
     if not v:
         return None
     return min(v), max(v), sum(v) / len(v), max(abs(x) for x in v)
+
+
+def tf_lookup(node, target="map", source="base_link"):
+    """node 이름공간의 tf·tf_static(/amr1/tf)을 듣고, 부르면 최신 target→source 자세 (x, y, yaw)를 돌려주는 함수.
+
+    amcl_pose는 로봇이 update_min_d·update_min_a만큼 움직여야 새로 나와 멈춘 뒤에는 옛 값일 수 있음.
+    Nav2가 실제로 쓰는 위치는 TF map→base_link(= AMCL map→odom + odom)라 이것도 같이 잰다. 못 구하면 None.
+    """
+    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from rclpy.time import Time
+    from tf2_msgs.msg import TFMessage
+    from tf2_ros import Buffer
+
+    buf = Buffer()
+    # tf2_ros.TransformListener는 /tf·/tf_static(절대 이름)을 들으므로, 이름공간 토픽(tf → /amr1/tf)을 직접 구독해 넣음
+    node.create_subscription(TFMessage, "tf", lambda m: [buf.set_transform(t, "b") for t in m.transforms], 100)
+    node.create_subscription(TFMessage, "tf_static", lambda m: [buf.set_transform_static(t, "b") for t in m.transforms],
+                             QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+    def lookup():
+        try:
+            t = buf.lookup_transform(target, source, Time())
+        except Exception:   # tf2 예외 여러 종류: 아직 없음·끊김 → None
+            return None
+        return t.transform.translation.x, t.transform.translation.y, yaw_of(t.transform.rotation)
+    return lookup

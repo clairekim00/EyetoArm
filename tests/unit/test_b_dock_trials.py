@@ -55,6 +55,10 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(dt.load_dock("CELL_BOLT_A"), ("pallet_dock", (0.90, -0.27, 3.1416)))
         self.assertEqual(dt.load_dock("CHARGER_1")[0], "charger_dock")
 
+    def test_unknown_dock_is_a_usage_error(self):
+        with self.assertRaises(SystemExit):
+            dt.main(["--dock", "NO_SUCH_DOCK"])
+
 
 if __name__ == "__main__":
     unittest.main()

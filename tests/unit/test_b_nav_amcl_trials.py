@@ -51,6 +51,11 @@ class NavTrialsTest(unittest.TestCase):
         self.assertAlmostEqual(row["amcl_lat_mm"], round(0.02 * math.sin(th) * 1000, 1))     # +19.9: 왼쪽
         self.assertAlmostEqual(row["amcl_yaw_deg"], -5.0, places=2)
 
+    def test_tf_error_columns(self):
+        row = nt.goal_row((1.0, 0.0, 0.0), (1.0, 0.0, 0.0), None, (1.01, -0.02, 0.0))
+        self.assertEqual((row["tf_long_mm"], row["tf_lat_mm"], row["tf_yaw_deg"]), (10.0, -20.0, 0.0))
+        self.assertNotIn("tf_long_mm", nt.goal_row((0, 0, 0), (0, 0, 0), None, None))
+
     def test_goal_outside_nav2_tolerance(self):
         self.assertFalse(nt.goal_row((0.3, 0.0, 0.0), (0.0, 0.0, 0.0), None)["goal_within"])   # 0.30 > 0.25 m
         self.assertFalse(nt.goal_row((0.0, 0.0, 0.3), (0.0, 0.0, 0.0), None)["goal_within"])   # 0.3 > 0.25 rad
@@ -75,6 +80,11 @@ class AmclAccuracyTest(unittest.TestCase):
         self.assertAlmostEqual(row["amcl_dist_mm"], 50.0, places=1)
         self.assertAlmostEqual(row["amcl_yaw_deg"], -1.0, places=2)
         self.assertTrue(row["still"])
+
+    def test_tf_columns_and_missing_tf(self):
+        row = am.sample_row((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), False, (0.003, 0.004, 0.0))
+        self.assertEqual((row["tf_dist_mm"], row["amcl_dist_mm"]), (5.0, 100.0))
+        self.assertIsNone(am.sample_row((0, 0, 0), (0, 0, 0), False)["tf_dist_mm"])
 
     def test_summary_splits_still(self):
         rows = [am.sample_row((0, 0, 0), (0.01, 0, 0), True), am.sample_row((0, 0, 0), (0.2, 0, 0), False)]
