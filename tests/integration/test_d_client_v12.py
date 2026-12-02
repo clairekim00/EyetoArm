@@ -352,6 +352,52 @@ class Snapshot(V12Case):
 
 
 class TimeoutAndCorrelation(V12Case):
+    def _request_stop_with_receipt(self):
+        self.link.config["two_stage_results"] = True
+        self.peer.snapshot = snap("RUNNING", 13, ("STOP",))
+        self.peer.push(run_status(snapshot=self.peer.snapshot))
+        self.assertTrue(until(lambda: self.link.run_snapshot["run_revision"] == 13))
+        self.peer.snapshot = snap("STOP_REQUESTED", 14, ("STOP",))
+        self.peer.on_request = lambda request: [
+            run_status(request["request_id"], "ACCEPTED", "STOP_REQUESTED", self.peer.snapshot)
+        ]
+        request_id = self.link.sort_request("STOP")
+        self.assertTrue(request_id)
+        record = self.link.sort_requests[request_id]
+        self.assertTrue(until(lambda: record.awaiting_stop_result))
+        return record
+
+    def test_two_stage_stop_wait_ends_on_later_snapshot_and_accepts_late_notice(self):
+        record = self._request_stop_with_receipt()
+        self.peer.push(run_status(snapshot=self.peer.snapshot))
+        until(lambda: False, 0.05)
+        self.assertFalse(record.final)
+        self.peer.snapshot = snap("STOPPED", 15, ("START",))
+        self.peer.push(run_status(snapshot=self.peer.snapshot))
+        self.assertTrue(until(lambda: record.final))
+        self.assertTrue(self.link.sort_allowed("START")[0])
+        self.assertIn("최신 실행 상태", record.result)
+        notice = run_status(snapshot=self.peer.snapshot)
+        notice["last_request"] = {"request_id": record.request_id, "type": "STOP",
+                                  "outcome": "ACCEPTED", "code": "STOP_REQUESTED", "detail": None}
+        self.peer.push(notice)
+        self.assertTrue(until(lambda: record.final_notice_received))
+        self.assertTrue(self.link.sort_allowed("START")[0])
+
+    def test_two_stage_stop_timeout_does_not_resend_and_allows_another_stop(self):
+        first = self._request_stop_with_receipt()
+        second_id = self.link.sort_request("STOP")
+        self.assertTrue(second_id)
+        second = self.link.sort_requests[second_id]
+        self.assertTrue(until(lambda: second.awaiting_stop_result))
+        first.deadline_ms = 0
+        second.deadline_ms = 0
+        self.link._run_tick()
+        self.assertTrue(first.final and second.final)
+        self.assertIn("결과 미확인", first.result)
+        self.assertEqual([record["request_id"] for record in self.peer.sort_requests()],
+                         [first.request_id, second_id])
+
     def test_timeout_resends_same_bytes_then_unknown_and_blocks_until_new_snapshot(self):
         self.peer.on_request = lambda r: []
         request_id = self.link.sort_request("START")
