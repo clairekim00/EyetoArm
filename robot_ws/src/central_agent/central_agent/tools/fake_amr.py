@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import queue
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -212,6 +213,50 @@ class FakeAmr:
         return {**self._header('connection', wall_s), 'connectionState': state}
 
 
+class Runner:
+    """MQTT와 가짜 로봇 사이(#268). paho 스레드는 inbox에 넣기만 하고, 가짜 로봇은 cycle()을
+    부르는 한 스레드(주 루프)만 바꾼다. 그래서 step()이 _plan을 읽는 사이 on_order가 목록을
+    바꾸거나, 로그를 찍고 지우는 사이 줄이 사라지는 일이 없다.
+    """
+
+    def __init__(self, amr: FakeAmr) -> None:
+        self.amr = amr
+        self.inbox: queue.Queue[tuple[str, dict | None]] = queue.Queue()
+
+    def on_message(self, topic: str, payload: bytes) -> None:
+        """paho 스레드에서 부름: 큐에 넣기만."""
+        try:
+            body = json.loads(payload)
+        except ValueError:
+            return
+        if isinstance(body, dict):
+            self.inbox.put((topic, body))
+
+    def on_connected(self) -> None:
+        """paho 스레드에서 부름: ONLINE 알림도 주 루프가 만든다(headerId 카운터를 한 스레드만)."""
+        self.inbox.put(('__connected__', None))
+
+    def cycle(self, dt_s: float, wall_s: float) -> tuple[list[tuple[str, dict, int, bool]],
+                                                         list[str]]:
+        """주 루프에서 부름: 받은 메시지 처리 → 시간 흐름 → 보낼 것(이름, 내용, qos, retain)과 로그."""
+        out = []
+        while True:
+            try:
+                topic, body = self.inbox.get_nowait()
+            except queue.Empty:
+                break
+            if topic == '__connected__':
+                out.append(('connection', self.amr.connection(wall_s, 'ONLINE'), 1, True))
+            elif topic.endswith('/order'):
+                self.amr.on_order(body)
+            elif topic.endswith('/instantActions'):
+                self.amr.on_instant_actions(body)
+        self.amr.step(dt_s)
+        out.append(('state', self.amr.state(wall_s), 0, False))
+        lines, self.amr.log = self.amr.log, []
+        return out, lines
+
+
 def nodes_from_config(config_dir: str) -> dict[str, tuple[float, float]]:
     """E 자리 표(slots.yaml)의 vda_node_id → 좌표. 진짜 로봇은 D 지도에서 읽는다."""
     from central_agent.config import load_config
@@ -246,26 +291,19 @@ def main(argv: list[str] | None = None) -> None:
                  fail_count=a.fail_count if a.fail != 'none' else 0,
                  nodes=nodes_from_config(a.config_dir))
     amr = FakeAmr(s)
+    runner = Runner(amr)
     prefix = f'vda5050/v3/{s.manufacturer}/{s.serial}'
     client = mqtt.Client(client_id=f'fake_amr_{s.serial}', clean_session=True)
     client.will_set(f'{prefix}/connection', json.dumps(amr.connection(time.time(),
                                                                       'CONNECTION_BROKEN')),
                     qos=1, retain=True)
 
-    def on_message(_c, _u, msg):
-        try:
-            body = json.loads(msg.payload)
-        except ValueError:
-            return
-        if msg.topic.endswith('/order'):
-            amr.on_order(body)
-        elif msg.topic.endswith('/instantActions'):
-            amr.on_instant_actions(body)
+    def on_message(_c, _u, msg):                   # paho 스레드: 큐에 넣기만(#268)
+        runner.on_message(msg.topic, msg.payload)
 
-    def on_connect(c, _u, _f, rc):
+    def on_connect(c, _u, _f, rc):                 # paho 스레드: 구독하고 알림만 넣음
         c.subscribe([(f'{prefix}/order', 0), (f'{prefix}/instantActions', 0)])
-        c.publish(f'{prefix}/connection', json.dumps(amr.connection(time.time(), 'ONLINE')),
-                  qos=1, retain=True)
+        runner.on_connected()
 
     client.on_message, client.on_connect = on_message, on_connect
     client.connect(a.host, a.port, keepalive=30)
@@ -277,12 +315,12 @@ def main(argv: list[str] | None = None) -> None:
         while True:
             time.sleep(a.state_period_s)
             now = time.monotonic()
-            amr.step(now - last)
+            out, lines = runner.cycle(now - last, time.time())
             last = now
-            client.publish(f'{prefix}/state', json.dumps(amr.state(time.time())), qos=0)
-            for line in amr.log:
+            for name, body, qos, retain in out:
+                client.publish(f'{prefix}/{name}', json.dumps(body), qos=qos, retain=retain)
+            for line in lines:
                 print(f'fake_amr: {line}', flush=True)
-            amr.log.clear()
     except KeyboardInterrupt:
         pass
     finally:

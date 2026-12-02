@@ -4,6 +4,7 @@ E(AgentCore)와 가짜 이동 로봇(FakeAmr)·가짜 분류 팔(FakeSorter)을 
 이어 붙여, 노드가 하는 일(메시지 전달)을 그대로 흉내 낸다.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -166,3 +167,65 @@ def test_charging_robot_is_interrupted_for_full_swap(soc):
     loop.run(150, until=swapped)
     assert swapped(loop)
     assert any('충전 멈춤' in line for line in loop.amr.log)
+
+
+# ---- #268: 가짜 이동 로봇은 주 루프 한 스레드만 상태를 바꿈 ----
+
+def _orders(i):
+    acts = [{'actionId': f'O{i}/a{k}', 'actionType': 'drop', 'blockingType': 'HARD'}
+            for k in range(30)]
+    return json.dumps({'orderId': f'O{i}', 'nodes': [
+        {'nodeId': 'b', 'sequenceId': 0, 'released': True, 'actions': acts},
+        {'nodeId': 'c', 'sequenceId': 2, 'released': True, 'actions': acts}]}).encode()
+
+
+def test_issue_268_messages_wait_for_the_main_loop():
+    from central_agent.tools.fake_amr import Runner
+    amr = FakeAmr(Settings(nodes={'a': (0, 0), 'b': (1, 0), 'c': (2, 0)}, start_node='a'))
+    runner = Runner(amr)
+    runner.on_connected()
+    runner.on_message('x/order', _orders(1))
+    runner.on_message('x/order', b'not json')               # 깨진 메시지는 버림
+    assert amr.order_id == '' and amr.log == []             # 받은 스레드에서는 안 바꿈
+    out, lines = runner.cycle(0.0, WALL0)
+    assert [o[0] for o in out] == ['connection', 'state'] and out[0][1]['connectionState'] == \
+        'ONLINE'
+    assert amr.order_id == 'O1' and any('O1' in x for x in lines) and amr.log == []
+
+
+def test_issue_268_no_race_between_mqtt_thread_and_main_loop():
+    """이슈 재현(스레드 둘이 잠금 없이) 그대로 부딪혀도 Runner를 거치면 예외가 없음.
+    같은 부딪힘을 Runner 없이 하면 5 s에 IndexError 129건(2026-12-02 확인)."""
+    import sys
+    import threading
+    import time
+    from central_agent.tools.fake_amr import Runner
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        amr = FakeAmr(Settings(nodes={'a': (0, 0), 'b': (1, 0), 'c': (2, 0)}, start_node='a',
+                               drive_s=0.0, action_s=0.0))
+        runner, stop, errors = Runner(amr), threading.Event(), []
+
+        def mqtt_thread():
+            i = 0
+            while not stop.is_set():
+                i += 1
+                try:
+                    runner.on_message('x/order', _orders(i))
+                except Exception as e:                 # noqa: BLE001 - 무엇이든 실패로 셈
+                    errors.append(repr(e))
+        t = threading.Thread(target=mqtt_thread)
+        t.start()
+        end, n = time.monotonic() + 1.5, 0
+        while time.monotonic() < end:
+            try:
+                runner.cycle(0.001, WALL0)
+                n += 1
+            except Exception as e:                     # noqa: BLE001
+                errors.append(repr(e))
+        stop.set()
+        t.join()
+    finally:
+        sys.setswitchinterval(old)
+    assert n > 100 and errors == []
