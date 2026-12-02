@@ -10,6 +10,7 @@
     "readiness_timeout_ms": 1000,
     "ack_timeout_ms": 1000,
     "max_resend": 2,
-    "target_validity_ms": 5000
+    "target_validity_ms": 5000,
+    "two_stage_results": false
   }
 }
