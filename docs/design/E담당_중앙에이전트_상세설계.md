@@ -331,6 +331,8 @@ stateDiagram-v2
 - 실패: 이 order의 action 하나라도 `FAILED`, 또는 `errorLevel == FATAL`, 또는 `RUNNING` 중 로봇 `OFFLINE`이 기준 시간 넘게 지속.
 - 수락 시간 초과: `DISPATCHED` 뒤 기준 시간 안에 `state.orderId`가 바뀌지 않으면 실패(값은 정할 것).
 - `state` 주기는 12/6까지 정합니다(E 안 1 s). 그 전에는 사건마다 오는 `state`로 판정하고 주기는 설정값으로 둡니다.
+- **거부 알아내기:** 로봇은 order를 거부해도 `state.orderId`를 예전 order로 둡니다. E는 `WARNING` 오류의 `errorReferences`에 이 `orderId`가 있으면 거부(실패)로 봅니다. action이 없는 order(`GO_TO`)는 `CRITICAL` 오류로 실패를 압니다.
+- **구현(2026-12-02):** `central_agent/vda.py` `apply_state`·`apply_connection`(콜백: 사본만 바꿈) → tick에서 `update_tasks`(판정) → planner. 수락 시간 초과 `ACCEPT_TIMEOUT`(설정 `order_accept_timeout_s`, 임시 10 s), RUNNING 중 `state`가 끊긴 지 `offline_grace_s`(임시 5 s)를 넘으면 `CONNECTION_LOST`. A 연결부가 `state`를 1 s마다 보내므로(`state_period_s`) 맞는 기준입니다.
 
 ## 6. 판단 규칙 (규칙 기반 배정 초안)
 

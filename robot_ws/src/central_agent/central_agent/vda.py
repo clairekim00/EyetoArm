@@ -1,6 +1,10 @@
-"""E 작업(Task) → VDA 5050 3.0.0 `order` JSON. ROS·MQTT 없이 순수 함수(단위 시험 대상).
+"""VDA 5050 3.0.0 매핑 (E 상세설계 §5.4). ROS·MQTT 없이 순수 함수(단위 시험 대상).
 
-작업계획 12/5 `vda.py` 중 order 만들기만 먼저(2026-12-02). state 읽기·성공 판정은 12/5.
+보내기: 작업(Task) → `order`, 충전 멈춤 → `instantActions`, 토픽마다 `headerId`.
+받기:   `state`·`connection` → 이동 로봇 사본(AmrView), 사본 → 작업 판정(update_tasks).
+노드는 콜백에서 apply_state·apply_connection만 하고, tick에서 update_tasks → planner 순서로 부른다.
+
+order 만들기:
 - `MOVE_PALLET`: 출발 node(`pick`) → edge → 도착 node(`drop`), blockingType HARD(EA-04 A 회신).
   `pick`·`drop`의 actionParameters에 `loadId` = 파레트의 Gazebo 모델 이름(EA-04 A 보탬).
   로봇 쪽은 loadId가 없거나 영문·숫자·_ 밖의 글자가 있으면 order를 INVALID_ORDER_ACTION으로 거부한다.
@@ -13,8 +17,9 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
+from central_agent import tasks
 from central_agent.config import is_valid_load_id
-from central_agent.model import Task, TaskKind, World
+from central_agent.model import AmrView, Task, TaskKind, TaskState as T, World
 
 VDA_VERSION = '3.0.0'
 
@@ -100,3 +105,200 @@ def build_order(world: World, task: Task, header: OrderHeader, header_id: int, t
         'nodes': nodes,
         'edges': edges,
     }
+
+
+# ---- headerId ----
+
+UINT32_MAX = 2**32 - 1
+
+
+class HeaderIds:
+    """토픽마다 `headerId`를 0부터 1씩 늘린다(VDA: 토픽별, uint32를 넘으면 0). 로봇 쪽과 같은 규칙."""
+
+    def __init__(self) -> None:
+        self._next: dict[str, int] = {}
+
+    def next(self, topic: str) -> int:
+        value = self._next.get(topic, 0)
+        self._next[topic] = 0 if value >= UINT32_MAX else value + 1
+        return value
+
+
+def build_stop_charging(header: OrderHeader, header_id: int, timestamp: str,
+                        action_id: str) -> dict:
+    """`instantActions` 메시지: 충전 멈춤(EC-02 C 회신, 상세설계 §6.3). action_id는 매번 새로."""
+    return {
+        'headerId': header_id,
+        'timestamp': timestamp,
+        'version': VDA_VERSION,
+        'manufacturer': header.manufacturer,
+        'serialNumber': header.serial_number,
+        'actions': [{'actionId': action_id, 'actionType': 'stopCharging', 'blockingType': 'NONE'}],
+    }
+
+
+# ---- 받기: state·connection → 사본 ----
+
+class StateError(ValueError):
+    """받은 메시지를 쓸 수 없음(필수 필드 빠짐·형이 틀림). 사본을 바꾸지 않고 기록한다."""
+
+
+STATE_REQUIRED = ('headerId', 'timestamp', 'version', 'manufacturer', 'serialNumber', 'orderId',
+                  'orderUpdateId', 'lastNodeId', 'lastNodeSequenceId', 'nodeStates', 'edgeStates',
+                  'driving', 'actionStates', 'powerSupply', 'operatingMode', 'errors',
+                  'safetyState')
+CONNECTION_REQUIRED = ('headerId', 'timestamp', 'version', 'manufacturer', 'serialNumber',
+                       'connectionState')
+CONNECTION_STATES = ('ONLINE', 'OFFLINE', 'HIBERNATING', 'CONNECTION_BROKEN')
+
+
+def _need(msg, fields: tuple[str, ...], what: str) -> None:
+    if not isinstance(msg, dict):
+        raise StateError(f'{what}: JSON 객체가 아님')
+    missing = [f for f in fields if f not in msg]
+    if missing:
+        raise StateError(f'{what}: 필수 필드 없음 {missing}')
+
+
+def _view(world: World, msg: dict, what: str) -> AmrView:
+    serial = msg['serialNumber']
+    view = world.amrs.get(serial)
+    if view is None:
+        raise StateError(f'{what}: 모르는 로봇 {serial!r}')
+    return view
+
+
+def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
+    """VDA `state` → 사본. 메시지가 틀리면 StateError(사본은 그대로)."""
+    _need(msg, STATE_REQUIRED, 'state')
+    view = _view(world, msg, 'state')
+    try:
+        power, safety = msg['powerSupply'], msg['safetyState']
+        actions = {a['actionId']: a['actionStatus'] for a in msg['actionStates']}
+        errors = [(e['errorType'], e['errorLevel']) for e in msg['errors']]
+        rejected = {}
+        for e in msg['errors']:
+            if e['errorLevel'] != 'WARNING':
+                continue
+            for ref in e.get('errorReferences', []):
+                if ref.get('referenceKey') == 'orderId':
+                    rejected[ref['referenceValue']] = e['errorType']
+        loads = [ld['loadId'] for ld in msg.get('loads', []) if ld.get('loadId')]
+        soc, charging = float(power['stateOfCharge']), bool(power['charging'])
+        estop = safety['activeEmergencyStop'] != 'NONE'
+        pos = msg.get('mobileRobotPosition')
+    except (KeyError, TypeError, ValueError) as e:
+        raise StateError(f'state: 형식이 틀림 ({type(e).__name__}: {e})') from e
+
+    view.order_id, view.order_update_id = msg['orderId'], int(msg['orderUpdateId'])
+    view.last_node_id, view.driving = msg['lastNodeId'], bool(msg['driving'])
+    view.action_states, view.errors, view.rejected_orders = actions, errors, rejected
+    view.loads, view.soc, view.charging, view.estop = loads, soc, charging, estop
+    if pos is not None:
+        view.x, view.y = float(pos['x']), float(pos['y'])
+        view.theta, view.localized = float(pos.get('theta', 0.0)), bool(pos['localized'])
+    else:
+        view.localized = False          # 위치를 모름 → FAULT(planner)
+    view.connection = 'ONLINE'          # state가 왔다 = 붙어 있음
+    view.last_seen_ns = now_ns
+    return view
+
+
+def apply_connection(world: World, msg: dict, now_ns: int) -> AmrView:
+    """VDA `connection`(last will 포함) → 사본. last_seen은 state로만 갱신한다."""
+    _need(msg, CONNECTION_REQUIRED, 'connection')
+    view = _view(world, msg, 'connection')
+    if msg['connectionState'] not in CONNECTION_STATES:
+        raise StateError(f'connection: 모르는 connectionState {msg["connectionState"]!r}')
+    view.connection = msg['connectionState']
+    return view
+
+
+# ---- 사본 → 작업 판정 (§5.4) ----
+
+def _last_node(world: World, task: Task) -> str:
+    return world.slots[task.to_slot].vda_node_id
+
+
+def _my_actions(view: AmrView, task: Task) -> dict[str, str]:
+    prefix = f'{task.order_id}/'
+    return {k: v for k, v in view.action_states.items() if k.startswith(prefix)}
+
+
+def _failure(view: AmrView, task: Task) -> str:
+    """이 order가 실패했으면 그 이유(errorType), 아니면 ''."""
+    if task.order_id in view.rejected_orders:          # 로봇이 받지 않음(WARNING)
+        return view.rejected_orders[task.order_id]
+    if view.order_id != task.order_id:
+        return ''
+    serious = [t for t, lvl in view.errors if lvl in ('CRITICAL', 'FATAL')]
+    if any(s == 'FAILED' for s in _my_actions(view, task).values()):
+        return serious[0] if serious else 'ACTION_FAILED'
+    if serious:                    # action 없는 order(GO_TO)의 주행 실패, FATAL
+        return serious[0]
+    return ''
+
+
+def _succeeded(world: World, view: AmrView, task: Task) -> bool:
+    if view.order_id != task.order_id or view.last_node_id != _last_node(world, task):
+        return False
+    return all(s == 'FINISHED' for s in _my_actions(view, task).values())
+
+
+def _attached(world: World, view: AmrView, task: Task) -> bool:
+    if task.kind != TaskKind.MOVE_PALLET or task.attached:
+        return False
+    try:
+        return load_id_of(world, task.pallet_id) in view.loads
+    except OrderBuildError:
+        return False
+
+
+@dataclass(frozen=True)
+class TaskEvent:
+    """update_tasks가 바꾼 것 하나(기록·화면용)."""
+    task_id: str
+    kind: str          # RUNNING | ATTACHED | SUCCEEDED | FAILED
+    reason: str = ''
+
+
+def update_tasks(world: World, now_ns: int, accept_timeout_ns: int,
+                 offline_grace_ns: int) -> list[TaskEvent]:
+    """로봇에 보낸 작업(DISPATCHED·RUNNING)을 사본으로 판정해 상태를 바꾼다(§5.4).
+
+    - 받음: state.orderId가 이 order → RUNNING
+    - 붙음: loads에 이 파레트의 loadId → attached(파레트는 로봇 위)
+    - 성공: lastNodeId = 마지막 node, 이 order의 action 모두 FINISHED
+    - 실패: 거부(WARNING이 이 orderId를 참조), action FAILED, CRITICAL·FATAL 오류,
+      수락 시간 초과(ACCEPT_TIMEOUT), RUNNING 중 state가 끊긴 지 오래(CONNECTION_LOST)
+    """
+    out: list[TaskEvent] = []
+    for task in sorted(world.tasks.values(), key=lambda t: int(t.task_id[1:])):
+        if task.state not in (T.DISPATCHED, T.RUNNING):
+            continue
+        view = world.amrs.get(task.robot)
+        if view is None:
+            continue
+        mine = view.order_id == task.order_id
+        if task.state == T.DISPATCHED and mine:
+            tasks.mark_running(task, now_ns)
+            out.append(TaskEvent(task.task_id, 'RUNNING'))
+        if (mine or task.state == T.RUNNING) and _attached(world, view, task):
+            tasks.mark_attached(world, task)
+            out.append(TaskEvent(task.task_id, 'ATTACHED'))
+
+        reason = _failure(view, task)
+        if not reason:
+            if task.state == T.RUNNING and _succeeded(world, view, task):
+                tasks.succeed(world, task, now_ns)
+                out.append(TaskEvent(task.task_id, 'SUCCEEDED'))
+                continue
+            if task.state == T.DISPATCHED and now_ns - task.dispatched_ns > accept_timeout_ns:
+                reason = 'ACCEPT_TIMEOUT'
+            elif task.state == T.RUNNING and (view.last_seen_ns is None
+                                              or now_ns - view.last_seen_ns > offline_grace_ns):
+                reason = 'CONNECTION_LOST'
+        if reason:
+            tasks.fail(world, task, now_ns, reason)
+            out.append(TaskEvent(task.task_id, 'FAILED', reason))
+    return out

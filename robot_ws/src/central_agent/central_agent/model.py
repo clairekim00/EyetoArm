@@ -251,6 +251,8 @@ class AmrView:
     charging: bool = False
     action_states: dict[str, str] = field(default_factory=dict)  # actionId -> actionStatus
     errors: list[tuple[str, str]] = field(default_factory=list)  # (errorType, errorLevel)
+    # 거부(WARNING) 오류가 참조하는 orderId. 거부해도 state.orderId는 예전 order 그대로라 이것으로 안다.
+    rejected_orders: dict[str, str] = field(default_factory=dict)  # orderId -> errorType
     estop: bool = False
     loads: list[str] = field(default_factory=list)               # loadId = pallet_id
     last_seen_ns: int | None = None
