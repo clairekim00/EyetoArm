@@ -315,6 +315,8 @@ C가 제안한 무효화와 2초 화면 만료 기준에 동의하는 방향을 
 - 대시보드에 사용할 지도 이미지·YAML 경로와 제공 예정일을 알려 주세요. 지도 원점·해상도·축 방향과 `mapId` 규칙(`sort_warehouse_v<n>` 제안)을 12/2 협의에서 맞추고 싶습니다.
 - 대시보드 최대 개수 입력에 적용할 BOLT_A·BOLT_B·NUT별 상한과 설정 경로를 공유해 주세요. 상세설계에 적힌 12/6 제공 일정도 확인 부탁드립니다.
 
+**D 답신(2026-12-02, 문서 반영·외부발송아님):** 지도 이미지·YAML은 `config/logistics/map/sort_warehouse_v1.pgm`·`.yaml`이고 12/3 목표로, §5.4 확인을 통과하면 전달합니다(넘기는 것은 점유 지도뿐, 12/2 첫 시도 판 v0는 넘기지 않음). 해상도는 0.05 m(B 동의), 원점은 저장 `.yaml`의 `origin`이며 숫자가 `world`와 같도록 맞춥니다. 축은 `world`와 같고 x·y는 m, θ는 rad(−π~π)이며 화면에서만 도로 바꿉니다([D 지도·좌표 상세설계](D담당_지도_좌표_상세설계.md) §5.1~§5.3). `mapId`는 C 안과 같은 `sort_warehouse_v<n>`으로 v1부터 씁니다. BOLT_A·BOLT_B·NUT별 상한은 12/6에 `config/logistics/bin_thresholds.yaml`의 `max_count_cap`으로 주고, 재지 못한 종류는 `null`과 사유를 적습니다(상세설계 §8.4). 12/2 A 결정으로 셀 자리 이름이 `CELL_1`·`CELL_2`·`CELL_NUT`(`transport: false`)로 바뀝니다. D가 C에 묻는 것(`mapId` 사용 동의 DC-05, 화면 자리 이름 DC-06)은 [D 협업 요청 초안 4~5주차 절](D담당_협업_요청_초안.md#45주차-물류-연동--지도좌표-협업-요청-2026-12-02)에 있습니다. **(같은 날 추가: 강의실로 바뀜)** 사용자 결정으로 셀을 강의실 지도로 옮겨 `mapId`는 `sort_classroom_v<n>`(12/3 첫 매핑, `sort_warehouse_v*`는 쓰지 않음), 지도 파일은 `config/logistics/map/sort_classroom_v<n>.pgm`·`.yaml`, 자리는 `CELL_1`·`CELL_2`·`CELL_NUT`·`CHARGER_1`·`PARK`(같은 자리)·`SHIP_1`·`SHIP_2`이고 `STAGE`·`STORE`는 미정입니다(DC-07, [D 협업 요청 초안 4~5주차 절 ⑤](D담당_협업_요청_초안.md#45주차-물류-연동--지도좌표-협업-요청-2026-12-02)).
+
 ## 5. 요청 일정 요약
 
 | ID | 협업 대상 | 목표 시점 | 산출물 |

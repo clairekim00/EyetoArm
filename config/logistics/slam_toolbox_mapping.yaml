@@ -1,0 +1,73 @@
+# slam_toolbox 비동기 매핑 설정 (지도·좌표 기능 담당자 D, 2026-12-02)
+# 설계: docs/design/D담당_지도_좌표_상세설계.md §5.2·§5.3. 실행은 scripts/d_map_warehouse.py
+# 바탕: /opt/ros/jazzy/share/slam_toolbox/config/mapper_params_online_async.yaml (slam_toolbox 2.8.5)
+# 바꾼 것만 주석을 달았습니다. 노드는 이름공간 amr1 에서 돌고 /tf·/tf_static 을 /amr1/tf·/amr1/tf_static 으로 바꿔 씁니다.
+# 맨 위 키는 /**/slam_toolbox (이름공간이 붙은 노드 /amr1/slam_toolbox 에도 맞음. 「slam_toolbox:」로 두면 적용되지 않음, 12/2 확인).
+# slam_toolbox 2.8(Jazzy)은 lifecycle 노드라 띄운 뒤 configure·activate 를 해야 매핑을 시작함(d_map_warehouse.py 가 함).
+/**/slam_toolbox:
+  ros__parameters:
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None
+
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_link              # amr_lowdeck 의 몸체 프레임 (기본 base_footprint 아님)
+    scan_topic: /amr1/scan             # amr_spawn.launch.py 브리지
+    map_name: /amr1/map              # 기본 /map(절대 이름)이라 이름공간이 붙지 않음. map_saver 가 /amr1/map 을 읽음
+    use_map_saver: true
+    mode: mapping
+    use_sim_time: true
+
+    debug_logging: true                # 고리 닫힘 근거를 로그로 남기려고 켬
+    throttle_scans: 1
+    transform_publish_period: 0.02
+    map_update_interval: 2.0           # 기본 5.0. 짧은 매핑이라 자주 갱신
+    resolution: 0.05                   # D §5.2
+    restamp_tf: false
+    min_laser_range: 0.05              # 라이다 최소 거리 (amr_lowdeck model.sdf)
+    max_laser_range: 8.0               # 라이다 최대 거리 (amr_lowdeck model.sdf)
+    minimum_time_interval: 0.5
+    transform_timeout: 0.2
+    tf_buffer_duration: 30.0
+    stack_size_to_use: 40000000
+    enable_interactive_mode: false
+
+    use_scan_matching: true
+    use_scan_barycenter: true
+    minimum_travel_distance: 0.2       # 기본 0.5. 5 × 5 m 방이라 node 를 더 촘촘히
+    minimum_travel_heading: 0.3        # 기본 0.5. 앞 180° 라이다라 제자리 회전 중 스캔을 더 넣음
+    check_min_dist_and_heading_precisely: false
+    scan_buffer_size: 10
+    scan_buffer_maximum_scan_distance: 10.0
+    link_match_minimum_response_fine: 0.1
+    link_scan_maximum_distance: 1.5
+    loop_search_maximum_distance: 3.0
+    do_loop_closing: true
+    loop_match_minimum_chain_size: 10
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.35
+    loop_match_minimum_response_fine: 0.45
+
+    correlation_search_space_dimension: 0.5
+    correlation_search_space_resolution: 0.01
+    correlation_search_space_smear_deviation: 0.1
+
+    loop_search_space_dimension: 8.0
+    loop_search_space_resolution: 0.05
+    loop_search_space_smear_deviation: 0.03
+
+    distance_variance_penalty: 0.5
+    angle_variance_penalty: 1.0
+
+    fine_search_angle_offset: 0.00349
+    coarse_search_angle_offset: 0.349
+    coarse_angle_resolution: 0.0349
+    minimum_angle_penalty: 0.9
+    minimum_distance_penalty: 0.5
+    use_response_expansion: true
+    min_pass_through: 2
+    occupancy_threshold: 0.1

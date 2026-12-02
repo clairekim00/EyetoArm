@@ -1,0 +1,1137 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+<!--
+    EyetoArm 강의실 분류 셀 월드. D 변경안, A 검토 전 (지도·좌표 기능 담당자 D, 2026-12-02).
+    매핑용 판입니다. 파레트·이동 로봇은 넣지 않습니다. 로봇 팔은 launch 에서 원점에 생성합니다.
+    배치 근거: docs/design/D담당_지도_좌표_상세설계.md §4, 자리 값은 config/logistics/layout.yaml (sort_classroom_v0).
+    강의실 출처: github.com/jdsfz/project_robot simulation/examples/classroom/classroom.sdf 의 사본(읽기만 함).
+      강사 책상(teacher_desk)과 그 의자는 지웠습니다(사용자 결정 2026-12-02). 바닥은 아래 sort_cell 바닥을 20 x 20 m 로 넓혀 씁니다.
+      강의실 모델은 모델 자세만 world 로 바꾸고 링크 자세·크기·재질은 원본 그대로입니다.
+    좌표: world = 팔 받침 base_link 원점(sort_cell.sdf 와 같음). 강의실 좌표 c(원점 = 방 가운데 바닥, +x 오른쪽, +y 앞벽)에서
+      x_w = y_c − 2.975,  y_w = −x_c,  yaw_w = yaw_c − π/2      (팔 받침의 강의실 좌표 (0, 2.975))
+      x_c = −y_w,         y_c = x_w + 2.975
+    월드 이름은 파일 이름과 달리 sort_cell 로 둡니다(single_bolt.sdf 와 같은 방식). gazebo_part_feeder.py·conveyor_controller.py·
+      gazebo_sort_executor.py·amr_spawn.launch.py·lift_node.py 등이 /world/sort_cell/* 서비스·토픽과 world 이름 sort_cell 을 고정값으로 씁니다.
+      위치 고정값(피더 너트 상자 영역, frames.yaml NUT, B 관측기 NUT, launch 기본 월드 파일)은 새 너트 상자 위치와 맞지 않아
+      A·B 가 월드 반영 때 고칩니다(docs/design/D담당_협업_요청_초안.md DA-12·DA-16·DB-07).
+    sort_cell.sdf 에서 바꾼 것: 벨트 conveyor_belt → conveyor_belt_long(9.60 m), 너트 상자·경사판 y +4.17(새 벨트 끝 기준), 바닥 6 → 20 m.
+    충전소(charging_station) 1개: 강의실 PARK_6 (−5.50, −4.45), 방향 0°(사용자 결정) = world (-7.425, 5.500), yaw -1.5708.
+    아래 sort_cell.sdf 원래 머리말: 분류 셀 외형 확인용 월드(D 데모, C 실행 구성의 대역).
+    배치·치수는 B 확정 전 임시값이다. 로봇은 launch에서 원점에 생성한다.
+    벨트 모델은 TrackController 시스템으로 구동한다. 속도·방향 초기값 및 제어 연결은 C 소유.
+  -->
+  <world name="sort_cell">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.85 0.88 0.92 1</background>
+      <grid>false</grid>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 3 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.4 0.3 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry></collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+          <material><ambient>0.45 0.46 0.48 1</ambient><diffuse>0.62 0.63 0.65 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 컨베이어: Y 방향 진행(-Y → +Y), 중심 (0.55, 0), 벨트 윗면 Z 0.100 m.
+         강의실 판: conveyor_belt_long(길이만 9.60 m, 벨트 판 y −4.80~4.80 = 강의실 x 4.80~−4.80, 가운데 줄 강의실 y 3.525) -->
+    <include>
+      <uri>model://conveyor_belt_long</uri>
+      <name>conveyor</name>
+      <pose>0.55 0 0 0 0 1.5708</pose>
+    </include>
+
+    <!-- 볼트 규격별 상자(로봇 작업 범위 안), 너트 상자(벨트 끝) -->
+    <include><uri>model://sort_bin_bolt_a</uri><name>bin_bolt_a</name><pose>0.72 -0.05 0 0 0 1.5708</pose></include>
+    <include><uri>model://sort_bin_bolt_b</uri><name>bin_bolt_b</name><pose>0.72 0.17 0 0 0 1.5708</pose></include>
+    <include><uri>model://sort_bin_nut</uri><name>bin_nut</name><pose>0.55 4.87 0 0 0 0</pose></include>   <!-- 강의실 (−4.87, 3.525). 원래 0.70(벨트 끝 0.63 + 0.07) → 4.80 + 0.07 -->
+
+    <!-- 강의실 판: 아래 설명의 y 값은 원래 벨트(끝 0.63) 기준이고, 자세는 벨트 끝 4.80 기준으로 +4.17 옮김(상대 위치 같음).
+         벨트 끝 경사판(#375, A 결정 2026-11-24): 벨트 끝(y 0.63)과 너트 상자 벽(y 0.640) 사이 틈·벨트 아래로
+         작은 부품이 떨어지지 않게 상자 안으로 미끄러뜨린다. 35°, 두께 3 mm, 폭 140 mm, 마찰 0.3.
+         윗면은 y 0.628·z 0.0985(벨트 윗면 1.5 mm 아래)에서 y 0.680·z 0.062(상자 안)로 내려가고, 상자 벽 위(z 0.08)와 닿지 않는다.
+         팔 집는 구간(|y| <= 0.45) 밖이라 C 계획 장면에는 넣지 않는다(A 결정). -->
+    <model name="bin_chute">
+      <static>true</static>
+      <pose>0.55 4.82314 0.07907 -0.610865 0 0</pose>
+      <link name="link">
+        <collision name="plate">
+          <geometry><box><size>0.14 0.06348 0.003</size></box></geometry>
+          <surface><friction><ode><mu>0.3</mu><mu2>0.3</mu2></ode></friction></surface>
+        </collision>
+        <visual name="plate">
+          <geometry><box><size>0.14 0.06348 0.003</size></box></geometry>
+          <material><ambient>0.45 0.46 0.48 1</ambient><diffuse>0.70 0.71 0.73 1</diffuse><specular>0.3 0.3 0.3 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 외형 확인용 부품(벨트 위). 볼트는 옆으로 눕힌 자세(축이 X) -->
+    <include><uri>model://bolt_m3x20</uri><name>part_00</name><pose>0.55 -0.30 0.105 0 1.5708 0</pose></include>
+    <include><uri>model://bolt_m6x40</uri><name>part_01</name><pose>0.55 -0.15 0.105 0 1.5708 0</pose></include>
+    <include><uri>model://nut_m6</uri><name>part_02</name><pose>0.55 0.00 0.1005 0 0 0</pose></include>
+
+    <!-- 외형 확인 전용 카메라(D 검증용). 운영 카메라·센서 설정은 A 소유 -->
+    <model name="appearance_check_cam">
+      <static>true</static>
+      <pose>1.35 -0.75 0.85 0 0.50 2.55</pose>
+      <link name="link">
+        <sensor name="camera" type="camera">
+          <camera><horizontal_fov>1.0</horizontal_fov><image><width>1280</width><height>720</height></image>
+            <clip><near>0.05</near><far>10</far></clip></camera>
+          <always_on>1</always_on><update_rate>2</update_rate>
+          <topic>appearance_check/image</topic>
+        </sensor>
+      </link>
+    </model>
+
+    <!-- 로봇 정면(+X) 위의 고정 CCTV. 시야 중심은 벨트 높이에서 약 (0.12, 0.16, 0.10)m(로봇·벨트·상자를 함께 보는 GUI 시점에 맞춤, 2026-11-20).
+         Gazebo 영상만 발행하며 ROS 브리지·자동 뷰어 연결은 추가하지 않는다. -->
+    <include>
+      <uri>model://overview_camera</uri>
+      <name>overview_cam</name>
+      <pose>1.489 0.131 1.04 0 0.6025 3.1237</pose>
+    </include>
+
+    <!-- ===== 강의실(classroom.sdf 사본, 강사 책상·의자 제외). 모델 자세 = 강의실 → world 변환 ===== -->
+    <model name="walls">
+      <static>true</static>
+      <pose>-2.975 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, 0.000) -->
+      <link name="back">
+        <pose>0.000 -5.000 1.300 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>12.000 0.100 2.600</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>12.000 0.100 2.600</size></box></geometry>
+          <material><ambient>0.85 0.85 0.8 1</ambient><diffuse>0.85 0.85 0.8 1</diffuse></material></visual>
+      </link>
+      <link name="left">
+        <pose>-6.000 0.000 1.300 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.100 10.000 2.600</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.100 10.000 2.600</size></box></geometry>
+          <material><ambient>0.85 0.85 0.8 1</ambient><diffuse>0.85 0.85 0.8 1</diffuse></material></visual>
+      </link>
+      <link name="right">
+        <pose>6.000 0.000 1.300 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.100 10.000 2.600</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.100 10.000 2.600</size></box></geometry>
+          <material><ambient>0.85 0.85 0.8 1</ambient><diffuse>0.85 0.85 0.8 1</diffuse></material></visual>
+      </link>
+      <link name="front_l">
+        <pose>-0.900 5.000 1.300 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>10.200 0.100 2.600</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>10.200 0.100 2.600</size></box></geometry>
+          <material><ambient>0.85 0.85 0.8 1</ambient><diffuse>0.85 0.85 0.8 1</diffuse></material></visual>
+      </link>
+      <link name="front_r">
+        <pose>5.600 5.000 1.300 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.800 0.100 2.600</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.800 0.100 2.600</size></box></geometry>
+          <material><ambient>0.85 0.85 0.8 1</ambient><diffuse>0.85 0.85 0.8 1</diffuse></material></visual>
+      </link>
+      <link name="front_top">
+        <pose>4.700 5.000 2.350 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.000 0.100 0.500</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.000 0.100 0.500</size></box></geometry>
+          <material><ambient>0.85 0.85 0.8 1</ambient><diffuse>0.85 0.85 0.8 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="door">
+      <static>true</static>
+      <pose>-2.975 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, 0.000) -->
+      <link name="panel">
+        <pose>5.170 4.500 1.050 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 1.000 2.100</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 1.000 2.100</size></box></geometry>
+          <material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="projector_screen">
+      <static>true</static>
+      <pose>1.955 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, 4.930) -->
+      <link name="screen">
+        <pose>0.000 0.000 1.650 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>3.000 0.020 1.500</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.000 0.020 1.500</size></box></geometry>
+          <material><ambient>0.97 0.97 0.97 1</ambient><diffuse>0.97 0.97 0.97 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r1_c1">
+      <static>true</static>
+      <pose>-0.975 3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (-3.600, 2.000) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.800 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.800 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.000 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.000 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.000 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_seat">
+        <pose>0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_post">
+        <pose>0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_back">
+        <pose>0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r1_c2">
+      <static>true</static>
+      <pose>-0.975 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, 2.000) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.200 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.200 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r1_c3">
+      <static>true</static>
+      <pose>-0.975 -3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (3.600, 2.000) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.800 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.800 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.000 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.000 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.000 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_seat">
+        <pose>0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_post">
+        <pose>0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_back">
+        <pose>0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r2_c1">
+      <static>true</static>
+      <pose>-2.575 3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (-3.600, 0.400) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.800 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.800 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.000 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.000 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.000 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_seat">
+        <pose>0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_post">
+        <pose>0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_back">
+        <pose>0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r2_c2">
+      <static>true</static>
+      <pose>-2.575 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, 0.400) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.200 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.200 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r2_c3">
+      <static>true</static>
+      <pose>-2.575 -3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (3.600, 0.400) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.800 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.800 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.000 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.000 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.000 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_seat">
+        <pose>0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_post">
+        <pose>0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_back">
+        <pose>0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r3_c1">
+      <static>true</static>
+      <pose>-4.175 3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (-3.600, -1.200) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.800 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.800 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.000 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.000 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.000 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_seat">
+        <pose>0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_post">
+        <pose>0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_back">
+        <pose>0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r3_c2">
+      <static>true</static>
+      <pose>-4.175 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, -1.200) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.200 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.200 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r3_c3">
+      <static>true</static>
+      <pose>-4.175 -3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (3.600, -1.200) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.800 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.800 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.860 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.860 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.000 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.000 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.000 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_seat">
+        <pose>0.600 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_post">
+        <pose>0.600 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair2_back">
+        <pose>0.600 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r4_c1">
+      <static>true</static>
+      <pose>-5.775 3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (-3.600, -2.800) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.200 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.200 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r4_c2">
+      <static>true</static>
+      <pose>-5.775 0.000 0 0 0 -1.570796</pose>  <!-- 강의실 (0.000, -2.800) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.200 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.200 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="desk_r4_c3">
+      <static>true</static>
+      <pose>-5.775 -3.600 0 0 0 -1.570796</pose>  <!-- 강의실 (3.600, -2.800) -->
+      <link name="top">
+        <pose>0.000 0.000 0.730 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>1.200 0.500 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.200 0.500 0.040</size></box></geometry>
+          <material><ambient>0.72 0.55 0.35 1</ambient><diffuse>0.72 0.55 0.35 1</diffuse></material></visual>
+      </link>
+      <link name="leg0">
+        <pose>0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg1">
+        <pose>0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg2">
+        <pose>-0.560 0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="leg3">
+        <pose>-0.560 -0.210 0.355 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.040 0.040 0.710</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.040 0.040 0.710</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_seat">
+        <pose>-0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_post">
+        <pose>-0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair0_back">
+        <pose>-0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_seat">
+        <pose>0.300 -0.550 0.450 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.400 0.040</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.400 0.040</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_post">
+        <pose>0.300 -0.550 0.215 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.050 0.050 0.430</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.050 0.050 0.430</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      </link>
+      <link name="chair1_back">
+        <pose>0.300 -0.750 0.680 0 0 0.000</pose>
+        <collision name="c"><geometry><box><size>0.400 0.040 0.420</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.400 0.040 0.420</size></box></geometry>
+          <material><ambient>0.2 0.35 0.6 1</ambient><diffuse>0.2 0.35 0.6 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 충전소 = 대기소(PARK) 자리. 강의실 (−5.50, −4.45) 방향 0°: 기둥이 왼쪽 벽 쪽, 열린 쪽 +x_c(사용자 결정 2026-12-02) -->
+    <include>
+      <uri>model://charging_station</uri>
+      <name>charger_1</name>
+      <pose>-7.425 5.500 0 0 0 -1.570796</pose>
+    </include>
+  </world>
+</sdf>
