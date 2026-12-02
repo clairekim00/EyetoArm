@@ -207,3 +207,28 @@ def test_status_snapshot_matches_published_example(core):
     same_shape(snap, example)
     assert snap['status_seq'] == 1 and core.status(5 * SEC, 0)['status_seq'] == 2
     json.dumps(snap)                                  # JSON으로 보낼 수 있음
+
+
+# ---- #263: 문자열이 아닌 request_id·task_id 등은 BAD_COMMAND(노드가 죽지 않음) ----
+
+@pytest.mark.parametrize('msg', [
+    {'request_id': ['a'], 'command': 'START'},
+    {'request_id': 'r2', 'command': 'RETRY', 'task_id': ['T1']},
+    {'request_id': {'x': 1}, 'command': 'PAUSE'},
+    {'request_id': 'r3', 'command': ['START']},
+    {'request_id': 'r4', 'command': 'SET_MAX_COUNT', 'part_class': ['NUT'], 'max_count': 5},
+    {'request_id': 'r5', 'command': 'START', 'requester': 7},
+])
+def test_issue_263_non_string_fields_are_bad_command(core, msg):
+    reply = core.on_command(msg, 0, WALL)                 # 예외가 밖으로 안 나감
+    assert (reply['accepted'], reply['reason']) == (False, 'BAD_COMMAND')
+    assert core.world.agent.mode == M.OFF
+    json.dumps(reply)                                     # 응답은 그대로 보낼 수 있음
+
+
+def test_issue_263_bad_request_is_not_remembered(core):
+    bad = core.on_command({'request_id': 'r2', 'command': 'START', 'requester': ['GUI']},
+                          0, WALL)
+    assert bad['reason'] == 'BAD_COMMAND'
+    good = core.on_command({'request_id': 'r2', 'command': 'START'}, 0, WALL)   # 고쳐 다시 보냄
+    assert good['accepted'] and core.world.agent.mode == M.RUNNING

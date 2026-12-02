@@ -32,6 +32,8 @@ MAX_ATTEMPTS = 2                 # 첫 시도 + 자동 재시도 1회(계획 §2
 RECENT_DONE_NS = 10 * 10**9      # 상태 스냅샷에 끝난 작업을 남겨 두는 시간
 STOP_CHARGING_RESEND_NS = 3 * 10**9
 REPLY_CACHE = 200                # 같은 request_id 응답을 기억하는 개수
+# 화면 명령에서 문자열이어야 하는 필드(#263). 목록·객체가 오면 BAD_COMMAND.
+COMMAND_STR_FIELDS = ('request_id', 'command', 'task_id', 'part_class', 'requester')
 
 # C get_run 응답 필드 → ArmView 필드(이름이 같음, EA-01)
 GET_RUN_FIELDS = ('active', 'sort_job_id', 'run_epoch', 'purge_required', 'e_stop_latched',
@@ -84,12 +86,14 @@ class AgentCore:
     def on_command(self, msg, now_ns: int, wall_s: float) -> dict:
         """명령 JSON 하나 → 응답 JSON. 같은 request_id는 다시 실행하지 않고 처음 응답을 돌려준다."""
         rid = msg.get('request_id', '') if isinstance(msg, dict) else ''
-        if rid and rid in self._replies:
+        well_formed = isinstance(msg, dict) and all(
+            isinstance(msg[k], str) for k in COMMAND_STR_FIELDS if k in msg)
+        if well_formed and rid and rid in self._replies:
             return self._replies[rid]
-        reason = self._run_command(msg, now_ns, wall_s) if isinstance(msg, dict) else 'BAD_COMMAND'
+        reason = self._run_command(msg, now_ns, wall_s) if well_formed else 'BAD_COMMAND'
         reply = {'request_id': rid, 'accepted': not reason, 'reason': reason,
                  'mode': self.world.agent.mode, 'run_id': self.world.agent.run_id}
-        if rid:
+        if well_formed and rid:                       # 문자열 request_id만 기억(#263)
             self._replies[rid] = reply
             while len(self._replies) > REPLY_CACHE:
                 self._replies.popitem(last=False)
