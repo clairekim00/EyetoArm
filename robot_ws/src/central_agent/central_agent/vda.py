@@ -160,45 +160,66 @@ def _need(msg, fields: tuple[str, ...], what: str) -> None:
         raise StateError(f'{what}: 필수 필드 없음 {missing}')
 
 
+def _str(value, what: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f'{what}는 문자열이어야 함({type(value).__name__})')
+    return value
+
+
 def _view(world: World, msg: dict, what: str) -> AmrView:
-    serial = msg['serialNumber']
+    serial = _str(msg['serialNumber'], 'serialNumber')
     view = world.amrs.get(serial)
     if view is None:
         raise StateError(f'{what}: 모르는 로봇 {serial!r}')
     return view
 
 
+# 형식이 틀린 메시지에서 날 수 있는 예외(#262). 모두 StateError로 바꿔 노드가 죽지 않게 한다.
+_BAD = (KeyError, TypeError, ValueError, AttributeError)
+
+
 def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
-    """VDA `state` → 사본. 메시지가 틀리면 StateError(사본은 그대로)."""
+    """VDA `state` → 사본. 메시지가 틀리면 StateError(사본은 그대로).
+
+    모든 값을 먼저 읽고 검사한 뒤에만 사본을 바꾼다(중간에 틀려도 사본 일부가 바뀌지 않게, #262).
+    """
     _need(msg, STATE_REQUIRED, 'state')
-    view = _view(world, msg, 'state')
     try:
+        view = _view(world, msg, 'state')
         power, safety = msg['powerSupply'], msg['safetyState']
-        actions = {a['actionId']: a['actionStatus'] for a in msg['actionStates']}
-        errors = [(e['errorType'], e['errorLevel']) for e in msg['errors']]
+        actions = {_str(a['actionId'], 'actionId'): _str(a['actionStatus'], 'actionStatus')
+                   for a in msg['actionStates']}
+        errors = [(_str(e['errorType'], 'errorType'), _str(e['errorLevel'], 'errorLevel'))
+                  for e in msg['errors']]
         rejected = {}
         for e in msg['errors']:
             if e['errorLevel'] != 'WARNING':
                 continue
             for ref in e.get('errorReferences', []):
                 if ref.get('referenceKey') == 'orderId':
-                    rejected[ref['referenceValue']] = e['errorType']
-        loads = [ld['loadId'] for ld in msg.get('loads', []) if ld.get('loadId')]
-        soc, charging = float(power['stateOfCharge']), bool(power['charging'])
-        estop = safety['activeEmergencyStop'] != 'NONE'
+                    rejected[_str(ref['referenceValue'], 'referenceValue')] = e['errorType']
+        loads = [_str(ld['loadId'], 'loadId') for ld in msg.get('loads', []) if ld.get('loadId')]
+        new = {
+            'order_id': _str(msg['orderId'], 'orderId'),
+            'order_update_id': int(msg['orderUpdateId']),
+            'last_node_id': _str(msg['lastNodeId'], 'lastNodeId'),
+            'driving': bool(msg['driving']),
+            'action_states': actions, 'errors': errors, 'rejected_orders': rejected,
+            'loads': loads,
+            'soc': float(power['stateOfCharge']), 'charging': bool(power['charging']),
+            'estop': safety['activeEmergencyStop'] != 'NONE',
+        }
         pos = msg.get('mobileRobotPosition')
-    except (KeyError, TypeError, ValueError) as e:
+        if pos is not None:
+            new.update(x=float(pos['x']), y=float(pos['y']), theta=float(pos.get('theta', 0.0)),
+                       localized=bool(pos['localized']))
+        else:
+            new['localized'] = False    # 위치를 모름 → FAULT(planner)
+    except _BAD as e:
         raise StateError(f'state: 형식이 틀림 ({type(e).__name__}: {e})') from e
 
-    view.order_id, view.order_update_id = msg['orderId'], int(msg['orderUpdateId'])
-    view.last_node_id, view.driving = msg['lastNodeId'], bool(msg['driving'])
-    view.action_states, view.errors, view.rejected_orders = actions, errors, rejected
-    view.loads, view.soc, view.charging, view.estop = loads, soc, charging, estop
-    if pos is not None:
-        view.x, view.y = float(pos['x']), float(pos['y'])
-        view.theta, view.localized = float(pos.get('theta', 0.0)), bool(pos['localized'])
-    else:
-        view.localized = False          # 위치를 모름 → FAULT(planner)
+    for name, value in new.items():
+        setattr(view, name, value)
     view.connection = 'ONLINE'          # state가 왔다 = 붙어 있음
     view.last_seen_ns = now_ns
     return view
@@ -207,10 +228,14 @@ def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
 def apply_connection(world: World, msg: dict, now_ns: int) -> AmrView:
     """VDA `connection`(last will 포함) → 사본. last_seen은 state로만 갱신한다."""
     _need(msg, CONNECTION_REQUIRED, 'connection')
-    view = _view(world, msg, 'connection')
-    if msg['connectionState'] not in CONNECTION_STATES:
-        raise StateError(f'connection: 모르는 connectionState {msg["connectionState"]!r}')
-    view.connection = msg['connectionState']
+    try:
+        view = _view(world, msg, 'connection')
+        state = msg['connectionState']
+        if not isinstance(state, str) or state not in CONNECTION_STATES:
+            raise ValueError(f'모르는 connectionState {state!r}')
+    except _BAD as e:
+        raise StateError(f'connection: 형식이 틀림 ({type(e).__name__}: {e})') from e
+    view.connection = state
     return view
 
 
