@@ -131,16 +131,16 @@ class SortRequest:
     final: bool = False           # 더 기다리지 않음(서버 확정 또는 D 가 미확인으로 닫음)
     result: str = "응답 대기"
     final_notice_received: bool = False
-    stop_received: bool = False
-    stop_receipt_revision: tuple[str, int] | None = None
+    two_stage_receipt: bool = False
+    receipt_revision: tuple[str, int] | None = None
 
     @property
-    def awaiting_stop_result(self) -> bool:
-        return self.stop_received and not self.final
+    def awaiting_final_result(self) -> bool:
+        return self.two_stage_receipt and not self.final
 
 
 HISTORY = "이전 연결 기록(현재 상태 아님) · "
-STOP_FINAL_TIMEOUT_MS = 45_000
+RUN_FINAL_TIMEOUT_MS = {"START": 13_000, "STOP": 45_000, "RECOVER": 45_000}
 
 
 @dataclass
@@ -647,7 +647,7 @@ class StatusLink(QObject):
                 return True, "allowed 에 있음"
             for record in self.sort_requests.values():
                 if record.action == "STOP" and not record.final:
-                    if record.awaiting_stop_result:
+                    if record.awaiting_final_result:
                         return False, "앞선 STOP 정지 확인 중"
                     return False, "앞선 STOP 응답 대기 중 · 같은 바이트 재전송만 함"
             if snapshot is None:
@@ -679,12 +679,12 @@ class StatusLink(QObject):
         return request_id
 
     def _unresolved(self):
-        """결과가 정해지지 않은 요청이 있는가. UNKNOWN·PENDING 은 그 뒤 스냅샷이 새로 오면 풀린다."""
+        """대기 중인 요청이나 새 스냅샷이 필요한 단일 응답 요청이 있는지 확인한다."""
         for record in self.sort_requests.values():
             if not record.final:
                 return True
-            if record.stop_received:
-                continue  # 접수 이후 종료된 STOP은 최신 스냅샷의 allowed로만 판단한다.
+            if record.two_stage_receipt:
+                continue  # 두 단계 대기가 끝나면 조작 허용 여부는 최신 스냅샷을 따른다.
             if record.outcome not in ("ACCEPTED", "REJECTED") and not self._advanced(record.base):
                 return True
         return False
@@ -753,19 +753,26 @@ class StatusLink(QObject):
                 self._apply_outcome(record, notice, final_notice=True)
         if (request_id is None and snapshot is not None
                 and (snapshot["c_session_id"], snapshot["run_revision"]) == self._run_high):
-            self._finish_stop_waits_from_snapshot()
+            self._finish_run_waits_from_snapshot()
         self._update_run_timer()
         self.run_changed.emit()
 
-    def _finish_stop_waits_from_snapshot(self):
+    def _finish_run_waits_from_snapshot(self):
         session, revision = self._run_high
         for record in self.sort_requests.values():
-            base = record.stop_receipt_revision
-            if not record.awaiting_stop_result or base is None or session != base[0] or revision <= base[1]:
+            base = record.receipt_revision
+            if not record.awaiting_final_result or base is None or session != base[0] or revision <= base[1]:
                 continue
             record.final = True
-            record.result = f"STOP 접수 · 최신 실행 상태에서 정지 여부 확인 (rev {revision})"
-            self._log("EV", "STOP 대기 종료", record.result, request_id=record.request_id)
+            state_to_check = "정지 여부" if record.action == "STOP" else "실행 결과"
+            record.result = f"{record.action} 접수 · 최신 실행 상태에서 {state_to_check} 확인 (rev {revision})"
+            self._log("EV", f"{record.action} 대기 종료", record.result, request_id=record.request_id)
+
+    def _wait_for_final_result(self, record):
+        record.final = False
+        record.two_stage_receipt = True
+        record.receipt_revision = self._run_high
+        record.deadline_ms = _now_ms() + RUN_FINAL_TIMEOUT_MS[record.action]
 
     def _apply_outcome(self, record, message, *, final_notice=False):
         outcome, code = message["outcome"], message["code"]
@@ -773,7 +780,10 @@ class StatusLink(QObject):
             if record.outcome is None and not record.final:
                 record.outcome, record.result = "PENDING", f"{record.action} 서버 기록됨 · 결과 대기(PENDING)"
                 if self.config["two_stage_results"]:
-                    record.deadline_ms = None
+                    if record.action in ("START", "RECOVER"):
+                        self._wait_for_final_result(record)
+                    else:
+                        record.deadline_ms = None
             return
         stop_receipt = (final_notice and not record.final_notice_received and record.action == "STOP"
                         and (record.outcome, record.code) == ("ACCEPTED", "STOP_REQUESTED"))
@@ -792,10 +802,7 @@ class StatusLink(QObject):
             if code == "STOP_REQUESTED" and not final_notice:
                 text += " · 정지 확인 중(접수는 정지 확인 아님)"
                 if self.config["two_stage_results"]:
-                    record.final = False
-                    record.stop_received = True
-                    record.stop_receipt_revision = self._run_high
-                    record.deadline_ms = _now_ms() + STOP_FINAL_TIMEOUT_MS
+                    self._wait_for_final_result(record)
             else:
                 text += " · 정지 여부는 실행 상태에서 확인"
         elif outcome == "UNKNOWN":
@@ -876,7 +883,7 @@ class StatusLink(QObject):
             if (record.final or record.deadline_ms is None or now < record.deadline_ms
                     or record.request_id not in self.sort_requests):
                 continue
-            if record.awaiting_stop_result:
+            if record.awaiting_final_result:
                 self._close_unknown(record, "최종 알림 시간 초과 · 결과 미확인")
             elif (self.state == "connected" and record.conn_id == self._conn_id
                     and record.attempts < 1 + self.config["run_max_resend"]):
