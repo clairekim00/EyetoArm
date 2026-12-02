@@ -545,3 +545,73 @@ def test_issue_261_canceled_stage_task_is_not_reassigned_same_tick():
     to_cell = next(t for t in w.tasks.values() if t.to_slot == 'CELL_BOLT_A')
     assert [(d.task_id, d.serial) for d in ds if d.kind == D.ASSIGN] == \
         [(to_cell.task_id, 'amr_1')]
+
+
+# ---- #266: 다른 로봇이 맡는 운반 때문에 충전을 멈추지 않음(로봇 2대) ----
+
+def _two_robots(sim, amr1_charging=True, amr2='idle'):
+    w = sim.world
+    ch, park = w.slots['CHARGER_1'], w.slots['PARK']
+    if amr1_charging:
+        v1 = w.amrs['amr_1']
+        v1.x, v1.y, v1.last_node_id, v1.charging, v1.soc = ch.x, ch.y, ch.vda_node_id, True, 45.0
+        w.amr_low['amr_1'] = True
+    v2 = AmrView('amr_2', connection='ONLINE', localized=True, soc=90.0, x=park.x, y=park.y,
+                 last_node_id=park.vda_node_id, last_seen_ns=sim.now)
+    if amr2 == 'charging':
+        v2.x, v2.y, v2.last_node_id, v2.charging, v2.soc = ch.x, ch.y, ch.vda_node_id, True, 45.0
+        w.amr_low['amr_2'] = True
+    w.amrs['amr_2'] = v2
+
+
+def _pending_drain(sim):
+    set_state(sim.world, 'P1', P.FULL_WAITING)
+    return tasks.new_task(sim.world, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now,
+                          pallet_id='P1', from_slot='CELL_BOLT_A', to_slot='DRAIN',
+                          target_state=P.AT_DRAIN, zone_id='HANDOVER')
+
+
+def _kinds(ds):
+    return [(d.kind, d.task_id, d.serial) for d in ds if d.kind in (D.ASSIGN, D.STOP_CHARGING)]
+
+
+def test_issue_266_idle_robot_takes_swap_and_charging_robot_keeps_charging():
+    sim = Sim()
+    _two_robots(sim)                                  # amr_1 충전 중 45 %, amr_2 놂 90 %
+    t = _pending_drain(sim)
+    assert _kinds(decide(sim.world, sim.now, PRM)) == [(D.ASSIGN, t.task_id, 'amr_2')]
+
+
+def test_issue_266_charging_robot_still_interrupted_when_other_is_busy():
+    sim = Sim()
+    _two_robots(sim)
+    sim.world.amrs['amr_2'].estop = True              # amr_2는 지금 못 맡음
+    _pending_drain(sim)
+    assert _kinds(decide(sim.world, sim.now, PRM)) == [(D.STOP_CHARGING, '', 'amr_1')]
+
+
+def test_issue_266_one_swap_stops_only_one_charging_robot():
+    sim = Sim()
+    _two_robots(sim, amr2='charging')                 # 둘 다 충전 중
+    _pending_drain(sim)
+    assert _kinds(decide(sim.world, sim.now, PRM)) == [(D.STOP_CHARGING, '', 'amr_1')]
+
+
+def test_two_idle_robots_never_get_the_same_task():
+    """#266을 고치며 같은 곳에서 찾은 것: 놀던 로봇 2대가 한 작업을 함께 받아 노드가 죽던 것."""
+    sim = Sim()
+    _two_robots(sim, amr1_charging=False)
+    w = sim.world
+    one = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now, pallet_id='P4',
+                         from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state=P.STAGED)
+    ds = decide(w, sim.now, PRM)
+    assert _kinds(ds) == [(D.ASSIGN, one.task_id, 'amr_1')]
+    apply(w, ds, sim.now, PRM)                        # 예외 없음
+    two = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now, pallet_id='P5',
+                         from_slot='STORE_2', to_slot='STAGE_BOLT_B', target_state=P.STAGED)
+    three = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now,
+                           pallet_id='P6', from_slot='STORE_3', to_slot='STAGE_NUT',
+                           target_state=P.STAGED)
+    w.amrs['amr_1'].last_seen_ns = w.amrs['amr_2'].last_seen_ns = sim.now
+    assert _kinds(decide(w, sim.now, PRM)) == [(D.ASSIGN, two.task_id, 'amr_2')]
+    assert three.state == T.PENDING                   # 로봇마다 한 tick에 1건
