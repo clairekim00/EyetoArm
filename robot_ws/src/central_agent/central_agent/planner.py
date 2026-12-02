@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from central_agent import registry, tasks, zonelock
 from central_agent.config import AgentConfig
 from central_agent.model import (
-    PART_CLASSES, AgentMode, Fill, Holder, PalletState as P, Priority, SlotKind, SortPlan,
+    PART_CLASSES, AgentMode, Fill, Holder, Pallet, PalletState as P, Priority, SlotKind, SortPlan,
     Task, TaskKind, TaskState as T, World,
 )
 
@@ -232,7 +232,14 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
         stage = _slot_of(world, SlotKind.STAGE, pc)
         entry = world.place_table[pc]
         active = world.active_pallet(pc)
-        plan = f'SWAP/{pc}/{entry.generation}'
+        # 교체 한 번 = 빠지는 상자 하나. 그 상자가 ACTIVE가 된 세대로 묶는다(미리 가져다 두기·빼기·
+        # 넣기·되돌리기가 모두 같은 plan_id). 표 세대는 내릴 때·올릴 때 +1이라 그대로 쓰면 갈라진다.
+        out_gen = (active.bin.place_table_generation if active is not None
+                   else max(entry.generation - 1, 0))
+        plan = f'SWAP/{pc}/{out_gen}'
+
+        def plan_of(p: Pallet) -> str:
+            return f'SWAP/{pc}/{p.bin.place_table_generation}'
         mine = [p for p in world.pallets.values() if p.part_class == pc]
         staged = next((p for p in mine if p.state == P.STAGED and not _open_for_pallet(
             world, p.pallet_id)), None)
@@ -265,7 +272,7 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
         for p in mine:
             if p.state == P.FULL_WAITING and p.slot_id and not _open_for_pallet(
                     world, p.pallet_id) and drain and free(drain):
-                move(Priority.SWAP, p.pallet_id, p.slot_id, drain, P.AT_DRAIN, plan)
+                move(Priority.SWAP, p.pallet_id, p.slot_id, drain, P.AT_DRAIN, plan_of(p))
                 if pc == 'NUT':
                     out.append(Decision(D.NOTIFY, part_class=pc,
                                         value='너트 파레트 교체: 너트 공급을 멈춘 뒤 재시도해 주세요'))
@@ -285,7 +292,8 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
                 store = next((s.slot_id for s in world.slots.values()
                               if s.kind == SlotKind.STORE and free(s.slot_id)), None)
                 if store:
-                    move(Priority.RETURN_EMPTY, p.pallet_id, drain, store, P.EMPTY_READY, plan)
+                    move(Priority.RETURN_EMPTY, p.pallet_id, drain, store, P.EMPTY_READY,
+                         plan_of(p))
     return out
 
 

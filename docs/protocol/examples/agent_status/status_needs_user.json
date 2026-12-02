@@ -50,7 +50,7 @@
     {
       "task_id": "T7",
       "kind": "MOVE_PALLET",
-      "plan_id": "SWAP/BOLT_B/0",
+      "plan_id": "SWAP/BOLT_B/1",
       "priority": 3,
       "robot_serial": "",
       "pallet_id": "P5",
@@ -81,7 +81,7 @@
         "color": "blue",
         "count": 0,
         "count_seq": 0,
-        "place_table_generation": 0,
+        "place_table_generation": 1,
         "max_count": 10,
         "near_full_count": 7,
         "fill": "NORMAL"
@@ -99,7 +99,7 @@
         "color": "green",
         "count": 9,
         "count_seq": 41,
-        "place_table_generation": 0,
+        "place_table_generation": 1,
         "max_count": 10,
         "near_full_count": 7,
         "fill": "NEAR_FULL"
@@ -117,7 +117,7 @@
         "color": "orange",
         "count": 10,
         "count_seq": 39,
-        "place_table_generation": 0,
+        "place_table_generation": 1,
         "max_count": 10,
         "near_full_count": 7,
         "fill": "FULL"
@@ -197,7 +197,7 @@
     {
       "part_class": "BOLT_A",
       "active": false,
-      "generation": 1,
+      "generation": 2,
       "bin_id": "",
       "pallet_id": "",
       "slot_id": "",
@@ -206,7 +206,7 @@
     {
       "part_class": "BOLT_B",
       "active": true,
-      "generation": 0,
+      "generation": 1,
       "bin_id": "P2/sort_bin_bolt_b",
       "pallet_id": "P2",
       "slot_id": "CELL_BOLT_B",
@@ -215,7 +215,7 @@
     {
       "part_class": "NUT",
       "active": false,
-      "generation": 1,
+      "generation": 2,
       "bin_id": "",
       "pallet_id": "",
       "slot_id": "",
