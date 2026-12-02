@@ -44,7 +44,12 @@ def _move(task: Task, new: str, now_ns: int, reason: str = '') -> None:
 
 
 def assign(world: World, task: Task, serial: str, now_ns: int) -> None:
-    """PENDING → ASSIGNED(→ 잠금이 필요하면 WAIT_LOCK). 도착 자리를 예약한다."""
+    """PENDING → ASSIGNED(→ 잠금이 필요하면 WAIT_LOCK). 도착 자리를 예약한다.
+
+    전이를 먼저 검사한다: 허용되지 않으면 예약하기 전에 TaskError(예약이 남지 않게, #261).
+    """
+    if T.ASSIGNED not in ALLOWED.get(task.state, set()):
+        raise TaskError(f'{task.task_id}: {task.state} → {T.ASSIGNED} 전이는 허용되지 않음')
     if task.to_slot:
         registry.reserve_slot(world, task.to_slot, task.task_id)
     _move(task, T.ASSIGNED, now_ns)

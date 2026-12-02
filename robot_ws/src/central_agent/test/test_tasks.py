@@ -138,3 +138,12 @@ def test_failed_task_can_be_canceled_when_stopping(world):
     tasks.fail(world, t, 3, 'DOCKING_FAILED')
     tasks.cancel(world, t, 4, 'STOPPING')
     assert t.state == T.CANCELED and t.finished_ns == 4
+
+
+def test_invalid_assign_does_not_leave_reservation(world):
+    """#261: 취소된 작업을 배정하려 하면 예약하기 전에 거부."""
+    t = staging_task(world)
+    tasks.cancel(world, t, 1, 'X')
+    with pytest.raises(TaskError, match='CANCELED → ASSIGNED'):
+        tasks.assign(world, t, 'amr_1', 2)
+    assert world.slots['STAGE_BOLT_A'].reserved_by is None and t.robot == ''

@@ -184,8 +184,10 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
     out += _battery_tasks(world, avail, prm)
     out += _park_tasks(world, avail)
     out += _lock_decisions(world, now_ns)
-    out += _assign(world, avail, now_ns, prm)
-    out += _dispatch(world, {d.task_id for d in out if d.kind == D.GRANT_LOCK})
+    # 같은 tick에 취소한 작업은 배정·보내기 후보에서 뺀다(apply가 취소를 먼저 반영하므로, #261)
+    canceled = {d.task_id for d in out if d.kind == D.CANCEL_TASK}
+    out += _assign(world, avail, now_ns, prm, canceled)
+    out += _dispatch(world, {d.task_id for d in out if d.kind == D.GRANT_LOCK}, canceled)
     return out
 
 
@@ -399,10 +401,12 @@ def _swap_fits_low(world: World, serial: str, t: Task, prm: Params) -> bool:
             and world.amrs[serial].soc > prm.battery_low)
 
 
-def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params) -> list[Decision]:
+def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
+            skip: set[str] = frozenset()) -> list[Decision]:
     """로봇마다 한 tick에 새 작업 최대 1건. 순위 → 생긴 순서. §6.1 ③④, §6.3."""
     out: list[Decision] = []
-    pending = sorted((t for t in world.open_tasks() if t.state == T.PENDING),
+    pending = sorted((t for t in world.open_tasks()
+                      if t.state == T.PENDING and t.task_id not in skip),
                      key=lambda t: (t.priority, t.created_ns, int(t.task_id[1:])))
     blocked_robots = {t.robot for t in world.open_tasks() if t.state == T.BLOCKED and t.robot}
     for serial in sorted(world.amrs):
@@ -444,10 +448,13 @@ def _can_take(world: World, serial: str, t: Task, prm: Params) -> bool:
     return True
 
 
-def _dispatch(world: World, granted_now: set[str]) -> list[Decision]:
+def _dispatch(world: World, granted_now: set[str],
+              skip: set[str] = frozenset()) -> list[Decision]:
     """잠금이 필요 없거나, 그 로봇이 잠금을 쥐었거나 이번 tick에 받으면 보낸다."""
     out: list[Decision] = []
     for t in world.open_tasks():
+        if t.task_id in skip:
+            continue
         if t.state == T.ASSIGNED and not t.needs_zone_lock:
             out.append(Decision(D.DISPATCH, task_id=t.task_id, serial=t.robot))
         elif t.state == T.WAIT_LOCK:
