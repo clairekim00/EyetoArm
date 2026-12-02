@@ -68,7 +68,7 @@ class AgentCore:
         self.headers = vda.HeaderIds()
         self.status_seq = 0
         self._replies: OrderedDict[str, dict] = OrderedDict()
-        self._runs_today: dict[str, int] = {}
+        self._last_run_id = ''
         self._stop_sent_ns: dict[str, int] = {}
         self._stop_seq = 0
 
@@ -149,9 +149,21 @@ class AgentCore:
         return ''
 
     def _new_run_id(self, wall_s: float) -> str:
-        day = dt.datetime.fromtimestamp(wall_s, tz=dt.timezone.utc).strftime('%Y%m%d')
-        self._runs_today[day] = self._runs_today.get(day, 0) + 1
-        return f'RUN-{day}-{self._runs_today[day]:02d}'
+        """시작 시각을 붙인 실행 번호(이 컴퓨터 시계). 상태 파일 없이 다시 켜도 겹치지 않음(#269).
+
+        같은 초에 다시 시작하면 -2, -3을 붙인다.
+        """
+        base = 'RUN-' + dt.datetime.fromtimestamp(wall_s).strftime('%Y%m%d-%H%M%S')
+        prev = self._last_run_id or self.world.agent.run_id
+        tail = prev[len(base) + 1:] if prev.startswith(base + '-') else ''
+        if prev == base:
+            rid = f'{base}-2'
+        elif tail.isdigit():
+            rid = f'{base}-{int(tail) + 1}'
+        else:
+            rid = base
+        self._last_run_id = rid
+        return rid
 
     # ---- 입력: VDA·C ----
 

@@ -1,6 +1,8 @@
 """노드 핵심(core.py) 시험: 화면 명령, VDA·C 입력, tick 출력, 상태 스냅샷 (작업계획 12/5)."""
 
+import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -67,7 +69,8 @@ def count(core, pallet_id, n, seq):
 
 def test_mode_commands_and_bad_state(core):
     r = cmd(core, 'START', rid='a')
-    assert (r['accepted'], r['mode'], r['run_id']) == (True, M.RUNNING, 'RUN-20261202-01')
+    assert (r['accepted'], r['mode']) == (True, M.RUNNING)
+    assert r['run_id'] == 'RUN-' + dt.datetime.fromtimestamp(WALL).strftime('%Y%m%d-%H%M%S')
     assert cmd(core, 'START')['reason'] == 'BAD_STATE'
     assert cmd(core, 'PAUSE')['mode'] == M.PAUSED
     assert cmd(core, 'PAUSE')['reason'] == 'BAD_STATE'
@@ -321,3 +324,28 @@ def test_issue_265_unsent_stop_charging_is_resent_next_tick(core):
                 sent.append(i)
                 core.on_unsent(t, m, i * SEC)                  # 연결이 없어 못 보냄
     assert sent == [3, 4]                                      # 3 s 막음 없이 다음 tick에 다시
+
+
+# ---- #269: 다시 켜도(상태 파일 없이) run_id가 겹치지 않음 ----
+
+def _start(core, wall):
+    core._n = getattr(core, '_n', 0) + 1                  # 요청마다 새 request_id
+    return core.on_command({'request_id': f'start-{core._n}', 'command': 'START'}, 0,
+                           wall)['run_id']
+
+
+def test_issue_269_restart_without_state_gives_new_run_id():
+    cfg = load_config(CONFIG_DIR)
+    first = _start(AgentCore(cfg, build_world(cfg)), WALL)
+    again = _start(AgentCore(cfg, build_world(cfg)), WALL + 3600)      # 같은 날 다시 켬
+    assert first != again
+    assert all(re.fullmatch(r'RUN-\d{8}-\d{6}', x) for x in (first, again))
+
+
+def test_issue_269_same_second_starts_get_suffix(core):
+    ids = []
+    for _ in range(3):
+        ids.append(_start(core, WALL))
+        cmd(core, 'STOP')
+        core.world.agent.mode = M.OFF
+    assert ids[1:] == [ids[0] + '-2', ids[0] + '-3'] and len(set(ids)) == 3
