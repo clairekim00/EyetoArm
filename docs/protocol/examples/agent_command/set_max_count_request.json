@@ -1,0 +1,9 @@
+{
+  "request_id": "gui-20261202-0007",
+  "command": "SET_MAX_COUNT",
+  "task_id": "",
+  "flag": false,
+  "part_class": "BOLT_A",
+  "max_count": 8,
+  "requester": "GUI"
+}
