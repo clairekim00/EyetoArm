@@ -1,0 +1,168 @@
+"""가짜 상대 시험과 E 단독 한 바퀴 (작업계획 12/5·12/6 시나리오 S1·S2·S3).
+
+E(AgentCore)와 가짜 이동 로봇(FakeAmr)·가짜 분류 팔(FakeSorter)을 MQTT·ROS 없이 메모리에서
+이어 붙여, 노드가 하는 일(메시지 전달)을 그대로 흉내 낸다.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from central_agent.config import load_config
+from central_agent.core import AgentCore
+from central_agent.model import PalletState as P, TaskState as T
+from central_agent.registry import build_world
+from central_agent.tools.fake_amr import FakeAmr, Settings, nodes_from_config
+from central_agent.tools.fake_bin_counts import FakeSorter
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
+SEC = 1_000_000_000
+WALL0 = 1796187600.0
+
+
+class Loop:
+    """1 s마다: 가짜 분류 팔 → E 입력, 가짜 로봇 1 s 진행 → E 입력, E tick → 가짜 상대에 전달."""
+
+    def __init__(self, classes=('BOLT_A',), interval_s=1.0, **amr_kw):
+        cfg = load_config(CONFIG_DIR)
+        self.core = AgentCore(cfg, build_world(cfg))
+        self.amr = FakeAmr(Settings(nodes=nodes_from_config(str(CONFIG_DIR)), drive_s=2.0,
+                                    action_s=1.0, **amr_kw))
+        self.sorter = FakeSorter(classes, interval_s)
+        self.t = 0
+        self.events: list[str] = []
+        self.orders: list[dict] = []
+
+    def run(self, seconds: int, until=None) -> None:
+        for _ in range(seconds):
+            self.t += 1
+            now, wall = self.t * SEC, WALL0 + self.t
+            self.sorter.on_place_table(self.core.place_table(now)['entries'])
+            for c in self.sorter.tick(float(self.t)):
+                self.core.on_bin_count(c)
+            self.core.on_get_run(self.sorter.get_run(), now)
+            self.amr.step(1.0)
+            assert self.core.on_vda('vda5050/v3/eyetoarm/amr_1/state', self.amr.state(wall),
+                                    now) == ''
+            out = self.core.tick(now, wall)
+            self.events += out.events
+            for topic, msg in out.mqtt:
+                if topic.endswith('/order'):
+                    self.orders.append(msg)
+                    self.amr.on_order(msg)
+                elif topic.endswith('/instantActions'):
+                    self.amr.on_instant_actions(msg)
+            if out.sort_plan:
+                assert self.sorter.on_set_sort_plan(out.sort_plan) == (True, '')
+            if until is not None and until(self):
+                return
+
+    def cmd(self, command, **kw):
+        return self.core.on_command({'request_id': '', 'command': command, **kw},
+                                    self.t * SEC, WALL0 + self.t)
+
+    @property
+    def world(self):
+        return self.core.world
+
+
+def swapped(loop):
+    e = loop.world.place_table['BOLT_A']
+    return e.active and e.pallet_id == 'P4' and loop.world.pallets['P1'].state == P.EMPTY_READY \
+        and loop.world.pallets['P1'].slot_id.startswith('STORE')
+
+
+# ---- 가짜 상대 단독 ----
+
+def test_fake_sorter_counts_resets_on_new_bin_and_holds():
+    s = FakeSorter(('BOLT_A',), 1.0)
+    s.on_place_table([{'part_class': 'BOLT_A', 'active': True, 'generation': 1, 'bin_id': 'P1/b'}])
+    got = [c for t in range(1, 5) for c in s.tick(float(t))]
+    assert [(c['count'], c['seq']) for c in got] == [(1, 1), (2, 2), (3, 3)]
+    s.on_set_sort_plan([{'part_class': 'BOLT_A', 'action': 'HOLD'}])
+    assert s.tick(10.0) == []                                  # HOLD: 세지 않음
+    s.on_set_sort_plan([{'part_class': 'BOLT_A', 'action': 'PLACE'}])
+    s.on_place_table([{'part_class': 'BOLT_A', 'active': True, 'generation': 3, 'bin_id': 'P4/b'}])
+    c = s.tick(11.0)[0]
+    assert (c['bin_id'], c['count'], c['seq'], c['place_table_generation']) == ('P4/b', 1, 4, 3)
+
+
+def test_fake_amr_rejects_second_order_and_unknown_node():
+    amr = FakeAmr(Settings(nodes={'a': (0, 0), 'b': (1, 0)}, start_node='a'))
+    order = {'orderId': 'T1#1', 'nodes': [{'nodeId': 'b', 'sequenceId': 0, 'released': True,
+                                           'actions': []}]}
+    amr.on_order(order)
+    amr.on_order({**order, 'orderId': 'T2#1'})
+    st = amr.state(WALL0)
+    assert st['orderId'] == 'T1#1'
+    assert st['errors'][-1]['errorType'] == 'OTHER_ORDER_ACTIVE'
+    assert st['errors'][-1]['errorReferences'][0]['referenceValue'] == 'T2#1'
+    amr.step(10)
+    amr.on_order({**order, 'orderId': 'T3#1', 'nodes': [{**order['nodes'][0], 'nodeId': 'z'}]})
+    assert amr.state(WALL0)['errors'][-1]['errorType'] == 'NO_ROUTE_TO_TARGET'
+
+
+def test_fake_amr_state_passes_robot_side_order_check_shape():
+    """가짜 로봇 state의 필수 필드가 E가 요구하는 것(vda.STATE_REQUIRED)을 모두 가짐."""
+    from central_agent.vda import STATE_REQUIRED
+    st = FakeAmr(Settings(nodes={'n_park': (0, 0)})).state(WALL0)
+    assert set(STATE_REQUIRED) <= st.keys()
+
+
+# ---- E 단독 한 바퀴 ----
+
+def test_s1_full_bin_swap_round_trip():
+    """S1: 볼트 A 개수가 꽉 참까지 → 미리 가져다 두기 → 빼기·넣기 → 비우기 → 되돌리기."""
+    loop = Loop()
+    loop.cmd('START')
+    loop.run(120, until=swapped)
+    w = loop.world
+    assert swapped(loop), loop.events[-10:]
+    moves = [(t.pallet_id, t.from_slot, t.to_slot) for t in sorted(
+        w.tasks.values(), key=lambda t: int(t.task_id[1:])) if t.state == T.SUCCEEDED]
+    assert moves == [('P4', 'STORE_1', 'STAGE_BOLT_A'), ('P1', 'CELL_BOLT_A', 'DRAIN'),
+                     ('P4', 'STAGE_BOLT_A', 'CELL_BOLT_A'), ('P1', 'DRAIN', 'STORE_1')]
+    assert w.place_table['BOLT_A'].generation == 3          # 내릴 때 +1, 올릴 때 +1
+    assert loop.sorter.counts['BOLT_A'] >= 1                # 새 상자(P4)에 다시 세기 시작
+    assert w.pallets['P4'].bin.count == loop.sorter.counts['BOLT_A']
+    assert loop.sorter.plan['BOLT_A'] == 'PLACE'            # 교체 중 HOLD → 끝나고 PLACE
+    assert all(o['version'] == '3.0.0' for o in loop.orders)
+
+
+def test_s2_pick_fails_once_then_user_retry_finishes_swap():
+    """S2: 붙이기 전 실패 → BLOCKED(사용자 결정) → RETRY → 끝까지."""
+    loop = Loop(fail='pick', fail_count=1)
+    loop.cmd('START')
+    loop.run(60, until=lambda lp: any(t.state == T.BLOCKED for t in lp.world.tasks.values()))
+    t = next(t for t in loop.world.tasks.values() if t.state == T.BLOCKED)
+    assert t.fail_reason == 'ACTION_FAILED' and not t.attached
+    assert loop.core.status(loop.t * SEC, 0)['blocked_task_ids'] == [t.task_id]
+    assert loop.cmd('RETRY', task_id=t.task_id)['accepted']
+    loop.run(150, until=swapped)
+    assert swapped(loop)
+    # 실패한 것은 미리 가져다 두기(P4 → STAGE). 재시도를 기다리는 동안 셀이 먼저 비면
+    # 그 작업을 취소하고 P4를 셀로 바로 옮긴다(#253). 아니면 재시도가 그대로 성공.
+    assert t.state == T.SUCCEEDED or t.fail_reason == 'CELL_EMPTY_FIRST'
+
+
+def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_refused():
+    """S3: 든 뒤 주행 실패 → 파레트는 로봇 위, BLOCKED, RETRY는 거절(사용자 복구)."""
+    loop = Loop(fail='drive', fail_count=1)
+    loop.cmd('START')
+    loop.run(60, until=lambda lp: any(t.state == T.BLOCKED for t in lp.world.tasks.values()))
+    t = next(t for t in loop.world.tasks.values() if t.state == T.BLOCKED)
+    assert t.fail_reason == 'NODE_UNREACHABLE' and t.attached
+    assert loop.world.pallets[t.pallet_id].on_robot == 'amr_1'
+    assert loop.cmd('RETRY', task_id=t.task_id)['reason'] == 'BAD_STATE'
+
+
+@pytest.mark.parametrize('soc', [45.0])
+def test_charging_robot_is_interrupted_for_full_swap(soc):
+    """충전 중 끼워 넣기(#253): 가짜 로봇이 실제로 stopCharging을 받아 운반한다."""
+    loop = Loop(soc=soc, start_node='n_charger_1')
+    loop.amr.charging = True
+    loop.world.amr_low['amr_1'] = True
+    loop.cmd('START')
+    loop.run(150, until=swapped)
+    assert swapped(loop)
+    assert any('충전 멈춤' in line for line in loop.amr.log)

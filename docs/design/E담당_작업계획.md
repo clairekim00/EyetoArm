@@ -183,10 +183,11 @@ robot_ws/src/central_agent/
    - 입력: MQTT `state`·`connection` 구독(`paho-mqtt` 1.6 사용법), 개수 토픽 구독(EA-03 결론, 없으면 임시 토픽), `get_run` 주기 호출(EA-01 결론, 확장 전이면 지금 필드만), `AgentCommand` 서비스.
    - 출력: `order` 발행, `PlaceTable` 1 s마다, `ZoneLock` 서비스·`ZoneLockState`, `AgentStatus`.
    - tick 1 s(시뮬 시계 `use_sim_time`). 콜백은 세계 상태에 넣기만, 판단은 tick에서(상세설계 §3).
-4. [ ] `tools/fake_amr.py`: `order` 받으면 `orderId`를 실은 `state`를 보내고, 설정한 초 뒤 action을 `FINISHED`(또는 시나리오 설정에 따라 `FAILED`)로. 배터리 잔량도 줄임.
-5. [ ] `tools/fake_bin_counts.py`: 볼트 A·B·너트 개수를 설정한 간격으로 올림.
+4. [x] `tools/fake_amr.py`: — 완료(2026-12-02, 앞당김, `central_agent/tools/`, `ros2 run central_agent fake_amr`). 실패 시나리오 `--fail reject|pick|drive`, 다른 order 실행 중이면 `OTHER_ORDER_ACTIVE` 거부, `stopCharging` 받음, last will `CONNECTION_BROKEN`. `order` 받으면 `orderId`를 실은 `state`를 보내고, 설정한 초 뒤 action을 `FINISHED`(또는 시나리오 설정에 따라 `FAILED`)로. 배터리 잔량도 줄임.
+5. [x] `tools/fake_bin_counts.py`: — 완료(2026-12-02, 앞당김). **가짜 분류 팔**로 만듦: `get_run`이 없으면 E가 멈추므로 C와 같은 이름(`c_sort_goal_receiver`)으로 `~/get_run`·`~/set_sort_plan`에도 답함. 표의 세대가 바뀌면 0부터, `HOLD`면 세지 않음. 진짜 C와 함께 띄우지 않음. 볼트 A·B·너트 개수를 설정한 간격으로 올림.
 
 **완료 기준:** 노드·가짜 상대를 띄웠을 때 `mosquitto_sub -t 'vda5050/#' -v`로 `order`·`state`가 오가는 것이 보임.
+**결과(2026-12-02):** 완료. E 노드·`fake_amr`·`fake_bin_counts`(볼트 A, 1 s마다)·mosquitto로 70 s 돌려 교체 두 바퀴(`order` 10건, `state` 74건, 모두 성공, 경고·예외 없음). 같은 흐름을 메모리 시험 `test_fakes.py`로도 고정(S1 한 바퀴, S2 붙이기 전 실패 → 재시도, S3 든 뒤 실패, 충전 중 끼워 넣기). 패키지 시험 138개 통과.
 **막히면:** 주말이라 시간이 부족하면 4·5번을 12/6으로 미루고 1~3번을 먼저 끝냄.
 
 ### 12/6(일) — 복구·기록·단독 동작 확인

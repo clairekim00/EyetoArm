@@ -1,0 +1,297 @@
+"""가짜 이동 로봇 (작업계획 12/5): VDA 5050 3.0.0 `order`를 받아 정해진 시간 뒤 결과를 `state`로 낸다.
+
+담당자 A의 진짜 연결부(eyetoarm_amr) 없이 E를 단독으로 시험하려고 만든 것이다. 로봇 쪽 규칙
+(상세설계 §5.4, EA-04 A 회신)을 흉내 낸다:
+- 실행 중 다른 order → 거부(OTHER_ORDER_ACTIVE, WARNING, errorReferences에 orderId). state.orderId는 그대로.
+- node마다 주행(drive_s) → 도착(lastNodeId) → 그 node의 action을 차례로(action_s).
+  `pick` 성공 → loads에 loadId, `drop` 성공 → loads에서 뺌, `startCharging` → 충전 시작.
+- `instantActions`의 `stopCharging` → 충전 멈춤.
+- 실패 시나리오(--fail): reject(받지 않음) · pick(붙이기 실패, 안 듦) · drive(든 뒤 주행 실패).
+  실패하면 남은 action을 모두 FAILED로 하고 CRITICAL 오류(ACTION_FAILED·NODE_UNREACHABLE)를 낸다.
+- 배터리: 주행·정지 중 줄고 충전 중 오른다. state는 1 s마다, connection은 retained + last will.
+
+실행:  ros2 run central_agent fake_amr                 # 성공만
+       ros2 run central_agent fake_amr --fail pick --fail-count 1
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+VDA_VERSION = '3.0.0'
+KNOWN_ACTIONS = ('pick', 'drop', 'startCharging', 'stopCharging')
+FAIL_MODES = ('none', 'reject', 'pick', 'drive')
+
+
+def iso_timestamp(wall_s: float) -> str:
+    t = dt.datetime.fromtimestamp(wall_s, tz=dt.timezone.utc)
+    return t.strftime('%Y-%m-%dT%H:%M:%S.') + f'{t.microsecond // 1000:03d}Z'
+
+
+@dataclass
+class Settings:
+    manufacturer: str = 'eyetoarm'
+    serial: str = 'amr_1'
+    drive_s: float = 3.0
+    action_s: float = 2.0
+    soc: float = 90.0                 # %
+    drive_pct_per_s: float = 0.05
+    idle_pct_per_s: float = 0.005
+    charge_pct_per_s: float = 1.0
+    fail: str = 'none'
+    fail_count: int = 0               # 실패시킬 order 수(0 = 실패 없음, -1 = 매번)
+    start_node: str = 'n_park'
+    nodes: dict[str, tuple[float, float]] = field(default_factory=dict)   # nodeId -> (x, y)
+
+
+class FakeAmr:
+    """MQTT 없는 가짜 로봇. step(dt)로 시간을 흘리고 state()로 VDA state를 얻는다."""
+
+    def __init__(self, s: Settings) -> None:
+        self.s = s
+        self.order_id, self.last_node, self.last_seq = '', s.start_node, 0
+        self.x, self.y = s.nodes.get(s.start_node, (0.0, 0.0))
+        self.soc, self.charging, self.driving = s.soc, False, False
+        self.loads: list[str] = []
+        self.actions: list[dict] = []          # actionStates
+        self.errors: list[dict] = []
+        self.node_states: list[dict] = []
+        self._plan: list[tuple[str, dict, float]] = []   # (kind, item, 남은 초)
+        self._failing = False
+        self._fails_left = s.fail_count
+        self.headers: dict[str, int] = {}
+        self.log: list[str] = []
+
+    # ---- 받기 ----
+
+    def on_order(self, msg: dict) -> None:
+        oid = msg.get('orderId', '')
+        ref = [{'referenceKey': 'orderId', 'referenceValue': oid}]
+        if self._plan:
+            return self._reject('OTHER_ORDER_ACTIVE', f'실행 중 {self.order_id}', ref)
+        for n in msg.get('nodes', []):
+            for a in n.get('actions', []):
+                if a.get('actionType') not in KNOWN_ACTIONS:
+                    return self._reject('INVALID_ORDER_ACTION', a.get('actionType'), ref)
+            if n.get('nodeId') not in self.s.nodes:
+                return self._reject('NO_ROUTE_TO_TARGET', n.get('nodeId'), ref)
+        fail_now = self._use_failure()
+        if fail_now and self.s.fail == 'reject':
+            return self._reject('INVALID_ORDER_ACTION', '시나리오: 받지 않음', ref)
+        self._failing = fail_now
+        self.order_id, self.errors = oid, []
+        nodes = sorted(msg['nodes'], key=lambda n: n['sequenceId'])
+        self.node_states = [{'nodeId': n['nodeId'], 'sequenceId': n['sequenceId'],
+                             'released': n['released']} for n in nodes]
+        self.actions = [{'actionId': a['actionId'], 'actionType': a['actionType'],
+                         'actionStatus': 'WAITING'} for n in nodes for a in n['actions']]
+        self._plan = []
+        for n in nodes:
+            if n['nodeId'] != self.last_node or self._plan:
+                self._plan.append(('drive', n, self.s.drive_s))
+            self._plan.append(('arrive', n, 0.0))
+            for a in n['actions']:
+                self._plan.append(('action', a, self.s.action_s))
+        self.log.append(f'order {oid} 받음 ({len(nodes)} node, 실패 {self._failing})')
+
+    def on_instant_actions(self, msg: dict) -> None:
+        for a in msg.get('actions', []):
+            if a.get('actionType') == 'stopCharging':
+                self.charging = False
+                self.log.append('충전 멈춤(stopCharging)')
+
+    def _use_failure(self) -> bool:
+        if self.s.fail == 'none' or self._fails_left == 0:
+            return False
+        if self._fails_left > 0:
+            self._fails_left -= 1
+        return True
+
+    def _reject(self, error_type: str, what, refs: list[dict]) -> None:
+        self.errors = (self.errors + [{'errorType': error_type, 'errorLevel': 'WARNING',
+                                       'errorDescription': str(what),
+                                       'errorReferences': refs}])[-5:]
+        self.log.append(f'order 거부 {error_type}: {what}')
+
+    # ---- 시간 흐름 ----
+
+    def step(self, dt_s: float) -> None:
+        self._battery(dt_s)
+        left = dt_s
+        while self._plan and left >= 0:
+            kind, item, remain = self._plan[0]
+            if kind == 'drive':
+                self.driving = True
+                if self._failing and self.s.fail == 'drive' and self.loads:
+                    return self._fail('NODE_UNREACHABLE', f'{item["nodeId"]}로 못 감')
+            if remain > left:
+                self._plan[0] = (kind, item, remain - left)
+                if kind == 'action':
+                    self._set(item['actionId'], 'RUNNING')
+                return
+            left -= remain
+            self._plan.pop(0)
+            if kind == 'drive':
+                self.driving = False
+            elif kind == 'arrive':
+                self.last_node, self.last_seq = item['nodeId'], item['sequenceId']
+                self.x, self.y = self.s.nodes[item['nodeId']]
+                self.node_states = [n for n in self.node_states
+                                    if n['sequenceId'] > item['sequenceId']]
+            elif not self._do_action(item):
+                return
+
+    def _do_action(self, a: dict) -> bool:
+        at = a['actionType']
+        if self._failing and self.s.fail == 'pick' and at == 'pick':
+            self._fail('ACTION_FAILED', 'pick 실패(시나리오)', a['actionId'])
+            return False
+        load = next((p['value'] for p in a.get('actionParameters', [])
+                     if p['key'] == 'loadId'), '')
+        if at == 'pick' and load:
+            self.loads.append(load)
+        elif at == 'drop' and load in self.loads:
+            self.loads.remove(load)
+        elif at == 'startCharging':
+            self.charging = True
+        self._set(a['actionId'], 'FINISHED')
+        if not self._plan:
+            self.log.append(f'order {self.order_id} 끝(성공)')
+        return True
+
+    def _fail(self, error_type: str, why: str, action_id: str = '') -> None:
+        for st in self.actions:
+            if st['actionStatus'] in ('WAITING', 'INITIALIZING', 'RUNNING'):
+                st['actionStatus'] = 'FAILED'
+        refs = [{'referenceKey': 'actionId', 'referenceValue': action_id}] if action_id else []
+        self.errors = (self.errors + [{'errorType': error_type, 'errorLevel': 'CRITICAL',
+                                       'errorDescription': why, 'errorReferences': refs}])[-5:]
+        self._plan, self.driving = [], False
+        self.log.append(f'order {self.order_id} 실패 {error_type}')
+
+    def _set(self, action_id: str, status: str) -> None:
+        for st in self.actions:
+            if st['actionId'] == action_id:
+                st['actionStatus'] = status
+
+    def _battery(self, dt_s: float) -> None:
+        if self.charging:
+            self.soc = min(100.0, self.soc + self.s.charge_pct_per_s * dt_s)
+        else:
+            rate = self.s.drive_pct_per_s if self.driving else self.s.idle_pct_per_s
+            self.soc = max(0.0, self.soc - rate * dt_s)
+
+    # ---- 내기 ----
+
+    def _header(self, topic: str, wall_s: float) -> dict:
+        n = self.headers.get(topic, 0)
+        self.headers[topic] = n + 1
+        return {'headerId': n, 'timestamp': iso_timestamp(wall_s), 'version': VDA_VERSION,
+                'manufacturer': self.s.manufacturer, 'serialNumber': self.s.serial}
+
+    def state(self, wall_s: float) -> dict:
+        return {**self._header('state', wall_s),
+                'orderId': self.order_id, 'orderUpdateId': 0, 'lastNodeId': self.last_node,
+                'lastNodeSequenceId': self.last_seq, 'nodeStates': list(self.node_states),
+                'edgeStates': [], 'driving': self.driving,
+                'actionStates': [dict(a) for a in self.actions],
+                'instantActionStates': [],
+                'powerSupply': {'stateOfCharge': round(self.soc, 2), 'charging': self.charging},
+                'operatingMode': 'AUTOMATIC', 'errors': list(self.errors),
+                'safetyState': {'activeEmergencyStop': 'NONE', 'fieldViolation': False},
+                'loads': [{'loadId': x} for x in self.loads],
+                'mobileRobotPosition': {'x': self.x, 'y': self.y, 'theta': 0.0, 'mapId': 'map',
+                                        'localized': True}}
+
+    def connection(self, wall_s: float, state: str) -> dict:
+        return {**self._header('connection', wall_s), 'connectionState': state}
+
+
+def nodes_from_config(config_dir: str) -> dict[str, tuple[float, float]]:
+    """E 자리 표(slots.yaml)의 vda_node_id → 좌표. 진짜 로봇은 D 지도에서 읽는다."""
+    from central_agent.config import load_config
+    return {s.vda_node_id: (s.x, s.y) for s in load_config(config_dir).slots.values()}
+
+
+def _default_config_dir() -> str:
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return str(Path(get_package_share_directory('central_agent')) / 'config')
+    except Exception:
+        return str(Path(__file__).resolve().parents[2] / 'config')
+
+
+def main(argv: list[str] | None = None) -> None:
+    import paho.mqtt.client as mqtt
+
+    ap = argparse.ArgumentParser(description='가짜 이동 로봇(VDA 5050 over MQTT)')
+    ap.add_argument('--host', default='localhost')
+    ap.add_argument('--port', type=int, default=1883)
+    ap.add_argument('--manufacturer', default='eyetoarm')
+    ap.add_argument('--serial', default='amr_1')
+    ap.add_argument('--config-dir', default=_default_config_dir())
+    ap.add_argument('--drive-s', type=float, default=3.0)
+    ap.add_argument('--action-s', type=float, default=2.0)
+    ap.add_argument('--soc', type=float, default=90.0)
+    ap.add_argument('--fail', choices=FAIL_MODES, default='none')
+    ap.add_argument('--fail-count', type=int, default=1, help='실패시킬 order 수(-1 = 매번)')
+    ap.add_argument('--state-period-s', type=float, default=1.0)
+    a = ap.parse_args(argv)
+    s = Settings(a.manufacturer, a.serial, a.drive_s, a.action_s, a.soc, fail=a.fail,
+                 fail_count=a.fail_count if a.fail != 'none' else 0,
+                 nodes=nodes_from_config(a.config_dir))
+    amr = FakeAmr(s)
+    prefix = f'vda5050/v3/{s.manufacturer}/{s.serial}'
+    client = mqtt.Client(client_id=f'fake_amr_{s.serial}', clean_session=True)
+    client.will_set(f'{prefix}/connection', json.dumps(amr.connection(time.time(),
+                                                                      'CONNECTION_BROKEN')),
+                    qos=1, retain=True)
+
+    def on_message(_c, _u, msg):
+        try:
+            body = json.loads(msg.payload)
+        except ValueError:
+            return
+        if msg.topic.endswith('/order'):
+            amr.on_order(body)
+        elif msg.topic.endswith('/instantActions'):
+            amr.on_instant_actions(body)
+
+    def on_connect(c, _u, _f, rc):
+        c.subscribe([(f'{prefix}/order', 0), (f'{prefix}/instantActions', 0)])
+        c.publish(f'{prefix}/connection', json.dumps(amr.connection(time.time(), 'ONLINE')),
+                  qos=1, retain=True)
+
+    client.on_message, client.on_connect = on_message, on_connect
+    client.connect(a.host, a.port, keepalive=30)
+    client.loop_start()
+    print(f'fake_amr {prefix}: node {len(s.nodes)}개, 실패 시나리오 {s.fail}({s.fail_count})',
+          flush=True)
+    last = time.monotonic()
+    try:
+        while True:
+            time.sleep(a.state_period_s)
+            now = time.monotonic()
+            amr.step(now - last)
+            last = now
+            client.publish(f'{prefix}/state', json.dumps(amr.state(time.time())), qos=0)
+            for line in amr.log:
+                print(f'fake_amr: {line}', flush=True)
+            amr.log.clear()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        client.publish(f'{prefix}/connection', json.dumps(amr.connection(time.time(),
+                                                                         'OFFLINE')),
+                       qos=1, retain=True)
+        client.loop_stop()
+        client.disconnect()
+
+
+if __name__ == '__main__':
+    main()
