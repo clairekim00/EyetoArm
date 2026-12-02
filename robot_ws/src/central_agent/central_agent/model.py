@@ -300,6 +300,10 @@ class World:
     # run_epoch는 C가 실행마다 1씩 늘리는 값: 받은 것 중 가장 큰 값보다 작으면 옛 실행(E-01).
     count_run_epoch: int = 0
     last_count_seq: int = 0
+    # 분류 팔 자동 복구(§8.1): 해 본 잠금 "run_epoch/lock_id", 응답을 기다리는 잠금
+    arm_recovery_tried: set[str] = field(default_factory=set)
+    arm_recovery_pending: str = ''
+    arm_recovery_accepted: bool = False   # 받아들임 응답 뒤 새 get_run을 받으면 pending을 푼다
 
     def pallet_by_bin(self, bin_id: str) -> Pallet | None:
         for p in self.pallets.values():

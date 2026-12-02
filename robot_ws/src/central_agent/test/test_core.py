@@ -349,3 +349,13 @@ def test_issue_269_same_second_starts_get_suffix(core):
         cmd(core, 'STOP')
         core.world.agent.mode = M.OFF
     assert ids[1:] == [ids[0] + '-2', ids[0] + '-3'] and len(set(ids)) == 3
+
+
+def test_issue_269_restored_core_continues_after_last_run_id():
+    cfg = load_config(CONFIG_DIR)
+    a = AgentCore(cfg, build_world(cfg))
+    first = _start(a, WALL)
+    b = AgentCore(cfg, build_world(cfg))
+    b.restore_from(a.state_snapshot(), SEC)
+    b.world.agent.mode = M.OFF
+    assert _start(b, WALL) == first + '-2'                            # 같은 초여도 겹치지 않음
