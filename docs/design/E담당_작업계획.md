@@ -169,7 +169,7 @@ robot_ws/src/central_agent/
 
 ### 12/5(토) — 어댑터와 가짜 상대
 
-1. [ ] `vda.py`: Task → `order` JSON(필수 필드는 계획서 §2.8.1 표, `actionType`은 EX-02 결론, 설정으로 바꿀 수 있게). `state` JSON → `AmrView` 갱신과 작업 성공·실패 판정(§5.4). `headerId` 증가. 필수 필드 빠진 메시지는 거부하고 기록.
+1. [ ] `vda.py`: — 일부(2026-12-02, 앞당김): Task → `order` 만들기 완료(`pick`·`drop`에 `loadId` = 파레트 Gazebo 모델 이름, 설정 `load_id`, A 로봇 쪽 검사 함수로 교차 시험). 남은 것: `state` 읽기·판정, `headerId` 증가. Task → `order` JSON(필수 필드는 계획서 §2.8.1 표, `actionType`은 EX-02 결론, 설정으로 바꿀 수 있게). `state` JSON → `AmrView` 갱신과 작업 성공·실패 판정(§5.4). `headerId` 증가. 필수 필드 빠진 메시지는 거부하고 기록.
 2. [ ] `test_vda.py`: 계획서 §2.8.1 필수 필드가 모두 있는지, 성공·실패·수락 시간 초과 판정.
 3. [ ] `agent_node.py`: 
    - 입력: MQTT `state`·`connection` 구독(`paho-mqtt` 1.6 사용법), 개수 토픽 구독(EA-03 결론, 없으면 임시 토픽), `get_run` 주기 호출(EA-01 결론, 확장 전이면 지금 필드만), `AgentCommand` 서비스.

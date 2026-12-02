@@ -50,7 +50,7 @@ def build_world(cfg: AgentConfig) -> World:
     )
     for pc in cfg.initial_pallets:
         pallet = Pallet(pc.pallet_id, pc.part_class, S.EMPTY_READY,
-                        Bin(pc.bin_id, pc.part_class, pc.color))
+                        Bin(pc.bin_id, pc.part_class, pc.color), load_id=pc.load_id)
         world.pallets[pallet.pallet_id] = pallet
         put_on_slot(world, pallet.pallet_id, pc.slot_id)
         if slots[pc.slot_id].kind == SlotKind.CELL:

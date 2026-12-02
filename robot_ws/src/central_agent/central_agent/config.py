@@ -59,6 +59,7 @@ class PalletConfig:
     slot_id: str
     gazebo_bin: str
     color: str
+    load_id: str = ''   # VDA pick·drop의 loadId = Gazebo 파레트 모델 이름(EA-04 A 보탬). 비면 pallet_id
 
     @property
     def bin_id(self) -> str:
@@ -166,13 +167,19 @@ def _slots(data: dict[str, Any]) -> dict[str, SlotConfig]:
     return out
 
 
+def is_valid_load_id(value: str) -> bool:
+    """로봇 쪽 연결부가 받는 loadId인지: 비지 않고 영문·숫자·_만(eyetoarm_amr order_runner와 같은 규칙)."""
+    return bool(value) and all(c.isascii() and (c.isalnum() or c == '_') for c in value)
+
+
 def _pallets(data: dict[str, Any], slots: dict[str, SlotConfig]) -> tuple[PalletConfig, ...]:
     out: list[PalletConfig] = []
     used_slots: set[str] = set()
     for i, row in enumerate(data.get('initial_pallets') or []):
         try:
             p = PalletConfig(**{k: str(row[k]) for k in
-                                ('pallet_id', 'part_class', 'slot_id', 'gazebo_bin', 'color')})
+                                ('pallet_id', 'part_class', 'slot_id', 'gazebo_bin', 'color')},
+                             load_id=str(row.get('load_id') or row['pallet_id']))
         except KeyError as e:
             raise ConfigError(f'slots.yaml initial_pallets[{i}]: {e.args[0]} 없음') from None
         except (TypeError, AttributeError) as e:
@@ -189,6 +196,10 @@ def _pallets(data: dict[str, Any], slots: dict[str, SlotConfig]) -> tuple[Pallet
             raise ConfigError(f'{p.slot_id}에 파레트가 둘')
         if any(q.pallet_id == p.pallet_id for q in out):
             raise ConfigError(f'파레트 이름 중복: {p.pallet_id}')
+        if not is_valid_load_id(p.load_id):
+            raise ConfigError(f'{p.pallet_id}: load_id {p.load_id!r}는 영문·숫자·_만 (로봇 쪽 규칙)')
+        if any(q.load_id == p.load_id for q in out):
+            raise ConfigError(f'load_id 중복: {p.load_id}')
         used_slots.add(p.slot_id)
         out.append(p)
     return tuple(out)
