@@ -92,7 +92,7 @@
 | 빈 로봇 | 0.40 × 0.30 m 직사각형 | 몸체 |
 | 파레트를 든 뒤 | 0.48 × 0.48 m 정사각형 | 파레트 윗판 |
 
-**정함(2026-12-02):** 바꾸는 시점은 A 들기 노드의 `/amr1/lift/load_state` JSON `lifted: true`(되돌림은 `false`, A 구현 BA-02). 방법은 costmap `footprint` 토픽(`geometry_msgs/Polygon`)을 `local_costmap`·`global_costmap` 둘 다에 발행 — `scripts/b_footprint_switcher.py`, `amr_nav2.launch.py`가 기본으로 띄움. **확인:** Jazzy costmap이 `/amr1/local_costmap/footprint`·`/amr1/global_costmap/footprint`를 구독(`ros2 topic info`), 가짜 `lifted: true/false`를 보내 `published_footprint`가 0.43 × 0.33 → 0.52 × 0.52 → 0.43 × 0.33 m로 바뀜(여유 `footprint_padding` 포함).
+**정함(2026-12-02):** 바꾸는 시점은 A 들기 노드의 `/amr1/lift/load_state` JSON `lifted: true`(되돌림은 `false`, A 구현 BA-02). 방법은 costmap `footprint` 토픽(`geometry_msgs/Polygon`)을 `local_costmap`·`global_costmap` 둘 다에 발행 — `scripts/b_footprint_switcher.py`, `amr_nav2.launch.py`가 기본으로 띄움. costmap이 이 토픽을 VOLATILE로 받아 늦게 뜨거나 다시 켜지면 한 번 보낸 값을 놓치므로, 지금 외곽을 1초마다 다시 보냄(#276). `lifted`가 true/false가 아니면 경고하고 지금 외곽 유지(#278). **확인:** Jazzy costmap이 `/amr1/local_costmap/footprint`·`/amr1/global_costmap/footprint`를 구독(`ros2 topic info`), 가짜 `lifted: true/false`를 보내 `published_footprint`가 0.43 × 0.33 → 0.52 × 0.52 → 0.43 × 0.33 m로 바뀜(여유 `footprint_padding` 포함).
 
 ### 3.4 주의할 점 (확인한 사실 → 영향)
 
