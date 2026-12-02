@@ -5,7 +5,7 @@
 
 string part_class                # BOLT_A | BOLT_B | NUT
 bool active                      # false: no active bin right now
-uint64 generation                # per part class; += 1 only when this class's active bin changes
+int64 generation                 # per part class; += 1 only when this class's active bin changes. int64 like the other generations and run_epoch (12/2 agenda 6)
 string bin_id                    # <pallet_id>/<gazebo bin model>, e.g. P1/sort_bin_bolt_a
 string pallet_id                 # e.g. P1
 string slot_id                   # D slot list id, e.g. CELL_BOLT_A
