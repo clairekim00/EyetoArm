@@ -1,18 +1,29 @@
 # 도킹 목표 목록 (opennav_docking dock_database) — B파트 담당자(인식·주행).
-# 값은 D파트 담당자 지도·좌표 상세설계 v0.1 §4.5 자리 표 가안 [제안, 측정 전]을 옮긴 것.
-# D의 config/logistics/layout.yaml(§9.2)이 나오면 그 값으로 바꾸거나 거기서 읽도록 바꿈.
-# pose = 도킹이 끝났을 때 로봇 base_link의 위치·방향 [x, y, yaw] (map 프레임, 숫자는 world와 같음, D §5.1·§6.3).
-# 준비 자세(staging)는 pose 뒤로 staging_x_offset(amr_nav2_params.yaml, 지금 0.65 m = D 안의 접근점 거리 0.65 m).
+# 값은 D파트 담당자 config/logistics/layout.yaml v0 (map_id sort_classroom_v0)의 자리를 옮긴 것 (D 요청 DB-04).
+# dock_id = 자리 이름 = VDA node 이름(vda_node_id). A 연결부가 이 이름으로 dock_robot을 부름(BA-04, D 동의).
+# pose = 도킹이 끝났을 때 로봇 base_link의 위치·방향 [x, y, yaw] = 자리 (x, y, theta)
+#   (map 프레임, 숫자는 world와 같음, D §5.1·§6.3: 파레트 가운데에 base_link, 향은 자리 theta).
+# 준비 자세(staging)는 pose 뒤로 staging_x_offset(amr_nav2_params.yaml, 지금 0.65 m = D 접근점 PRE_* 거리 0.65 m).
+# 넣지 않은 자리: CELL_NUT(layout transport: false, DB-04), PARK(CHARGER_1과 같은 자리, 도킹 대상 아님).
+# layout.yaml이 바뀌면 이 파일도 같이 바꿈.
 docks:
-  CELL_BOLT_A:
+  CELL_1:             # 분류 셀 자리 1 (벨트 옆, 틈 0.02 m — D DA-05·DB-03)
     type: pallet_dock
     frame: map
-    pose: [0.90, -0.27, 3.1416]
-  CELL_BOLT_B:
+    pose: [0.19, -0.50, 1.5708]
+  CELL_2:             # 분류 셀 자리 2
     type: pallet_dock
     frame: map
-    pose: [0.90, 0.25, 3.1416]
-  CHARGER_1:          # 충전소 모델은 A파트 담당자
+    pose: [0.19, 0.50, -1.5708]
+  SHIP_1:             # 출하장 1 (layout kind DRAIN)
+    type: pallet_dock
+    frame: map
+    pose: [-7.425, 0.80, -1.5708]
+  SHIP_2:             # 출하장 2 (layout kind DRAIN)
+    type: pallet_dock
+    frame: map
+    pose: [-7.425, -0.35, -1.5708]
+  CHARGER_1:          # 충전소 (= PARK 자리, D BD-03). 충전소 모델은 A파트 담당자
     type: charger_dock
     frame: map
-    pose: [0.90, -2.07, 3.1416]
+    pose: [-7.425, 5.50, -1.5708]

@@ -52,7 +52,9 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(dt.parse_gz_pose("Unable to find model"))
 
     def test_docks_yaml_entries(self):
-        self.assertEqual(dt.load_dock("CELL_BOLT_A"), ("pallet_dock", (0.90, -0.27, 3.1416)))
+        # D layout.yaml v0 자리 이름(DB-04)
+        self.assertEqual(dt.load_dock("CELL_1"), ("pallet_dock", (0.19, -0.50, 1.5708)))
+        self.assertEqual(dt.load_dock("CELL_2"), ("pallet_dock", (0.19, 0.50, -1.5708)))
         self.assertEqual(dt.load_dock("CHARGER_1")[0], "charger_dock")
 
     def test_unknown_dock_is_a_usage_error(self):

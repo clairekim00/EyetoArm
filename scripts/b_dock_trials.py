@@ -18,8 +18,9 @@ Nav2(`scripts/amr_nav2.launch.py`)와 Gazebo가 떠 있어야 한다. 로봇은 
   - 파레트 밀림: 첫 회차 전 파레트 자세와 매 회차 뒤 자세의 거리
 
     source /opt/ros/jazzy/setup.bash
-    python3 scripts/b_dock_trials.py --dock CELL_BOLT_A --pallet-model pallet_bolt_a -n 10 --away 2.0,-0.27,3.1416
-    python3 scripts/b_dock_trials.py --dock CHARGER_1 --dock-type charger_dock -n 5 --away 2.0,-2.07,3.1416
+    # 강의실 월드 셀 자리(D layout.yaml v0, 준비 자세 PRE_CELL_1 = (0.19, −1.15)). 파레트 모델 이름은 월드에 맞게
+    python3 scripts/b_dock_trials.py --dock CELL_1 --pallet-model <셀 1 파레트 모델> -n 10 --away 0.19,-2.0,1.5708
+    python3 scripts/b_dock_trials.py --dock CHARGER_1 -n 5 --away -6.865,4.0,1.5708
     # 도킹 목록에 없는 자리(예: A amr_pallet_test.sdf): 자세를 직접 줌
     # launch에서 docks:=<파일>을 줬다면 같은 파일을 --docks로
     python3 scripts/b_dock_trials.py --dock pallet_1 --docks <docks 파일> --pallet-model pallet_1 -n 3
