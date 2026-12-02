@@ -24,7 +24,7 @@ import rclpy
 from eyetoarm_interfaces.msg import (
     BinCount, PlaceTable, PlaceTableEntry, SortPlanEntry, ZoneLockState,
 )
-from eyetoarm_interfaces.srv import GetSortRun, SetSortPlan, ZoneLock
+from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan, ZoneLock
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -32,7 +32,9 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from central_agent.calls import Calls
 from central_agent.config import AgentConfig, ConfigError, load_config
 from central_agent.core import AgentCore
+from central_agent.eventlog import EventLog, resolve_dir
 from central_agent.mqtt_send import publish
+from central_agent.persistence import Store
 from central_agent.registry import build_world
 
 try:
@@ -64,7 +66,18 @@ class CentralAgentNode(Node):
         config_dir = self.declare_parameter('config_dir', _default_config_dir()).value
         self._run_once = bool(self.declare_parameter('run_once', False).value)
         self.config: AgentConfig = load_config(config_dir)
-        self.core = AgentCore(self.config, build_world(self.config))
+        log_dir = self.declare_parameter('event_log_dir',
+                                         str(self.config.agent['event_log_dir'])).value
+        self.log = EventLog.to_dir(resolve_dir(log_dir)) if log_dir else EventLog()
+        state_file = self.declare_parameter('state_file',
+                                            str(self.config.agent['state_file'])).value
+        store = Store(resolve_dir(state_file)) if state_file else None
+        self.core = AgentCore(self.config, build_world(self.config), self.log, store)
+        if bool(self.declare_parameter('restore', True).value):
+            restored = self.core.restore(self._now())
+        else:
+            restored = '복원 안 함(restore:=false): 새로 시작, 상태 파일은 덮어씀'
+        self.get_logger().info(restored)
         a, r = self.config.agent, self.config.agent['ros']
         self._inbox: queue.Queue[tuple[str, bytes]] = queue.Queue()
 
@@ -73,6 +86,7 @@ class CentralAgentNode(Node):
                                  _latched(int(r['bin_count_depth'])))
         self._get_run = self.create_client(GetSortRun, r['get_run_service'])
         self._set_plan = self.create_client(SetSortPlan, r['set_sort_plan_service'])
+        self._recover = self.create_client(RecoverRun, r['recover_run_service'])
         # 보낸 서비스 요청: 시간 안에 응답이 없으면 잃은 것으로 처리(#264)
         self._calls = Calls(float(r.get('service_timeout_s', 2.0)))
         self.create_service(ZoneLock, r['zone_lock_service'], self._on_zone_lock)
@@ -89,6 +103,8 @@ class CentralAgentNode(Node):
         self.create_timer(float(a['place_table_republish_s']), self._publish_table_and_locks)
         self._tick_timer = self.create_timer(float(a['tick_period_s']), self._on_tick)
         self.get_logger().info(f'central_agent 시작 (설정 {config_dir}): {self.config.summary()}')
+        self.get_logger().info(f'사건 기록: {self.log.path or "끔"}, '
+                               f'상태 파일: {store.path if store else "끔"}')
 
     # ---- MQTT ----
 
@@ -143,7 +159,7 @@ class CentralAgentNode(Node):
     # ---- ROS 입력 ----
 
     def _on_bin_count(self, msg: BinCount) -> None:
-        res = self.core.on_bin_count(ros_to_dict(msg))
+        res = self.core.on_bin_count(ros_to_dict(msg), self._now())
         if res.anomaly:
             self.get_logger().warn(f'개수 이상 {msg.bin_id} seq={msg.seq}: {res.reason}')
 
@@ -170,6 +186,8 @@ class CentralAgentNode(Node):
             elif name == 'set_sort_plan':
                 self.get_logger().warn(f'set_sort_plan 응답 없음 {payload} → 다음 tick에 다시')
                 self._forget_sort_plan(payload)
+            elif name == 'recover_run':
+                self.get_logger().warn(self.core.on_recover_result(payload, False, 'NO_REPLY'))
 
     def _on_zone_lock(self, req, resp):
         r = self.core.on_zone_lock(ros_to_dict(req), self._now())
@@ -190,6 +208,8 @@ class CentralAgentNode(Node):
                 self.get_logger().warn(self.core.on_unsent(topic, payload, now))
         if out.sort_plan:
             self._send_sort_plan(out.sort_plan)
+        for req in out.recover_run:
+            self._send_recover(req)
         for line in out.events:
             self.get_logger().info(line)
         self._publish_status()
@@ -223,6 +243,26 @@ class CentralAgentNode(Node):
             self.get_logger().warn(f'set_sort_plan 거부 {entries}: {reason} → 다음 tick에 다시')
             self._forget_sort_plan(entries)
 
+    def _send_recover(self, req: dict) -> None:
+        """분류 팔 자동 복구(§8.1). 서비스가 없거나 응답이 없으면 거부로 보고 사용자에게 넘긴다."""
+        key = req['key']
+        if not self._recover.service_is_ready():
+            self.get_logger().warn(self.core.on_recover_result(key, False, 'NO_SERVICE'))
+            return
+        token = self._calls.start('recover_run', key)
+        fut = self._recover.call_async(RecoverRun.Request(
+            lock_id=req['lock_id'], initiator=req['initiator'],
+            auto_recovery_switch=req['auto_recovery_switch']))
+
+        def done(f) -> None:
+            waiting, _ = self._calls.finish(token)
+            if not waiting:
+                return                      # 시간 초과로 이미 사용자에게 넘김
+            resp = f.result()
+            ok, why = (resp.accepted, resp.reason) if resp is not None else (False, 'NO_REPLY')
+            self.get_logger().info(self.core.on_recover_result(key, ok, why))
+        fut.add_done_callback(done)
+
     def _forget_sort_plan(self, entries: list[dict]) -> None:
         """보내지 못한 계획은 「모름」으로 되돌려 planner가 다시 내게 한다."""
         for e in entries:
@@ -250,6 +290,7 @@ class CentralAgentNode(Node):
         if self._mqtt is not None:
             self._mqtt.loop_stop()
             self._mqtt.disconnect()
+        self.log.close()
         super().destroy_node()
 
 

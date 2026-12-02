@@ -6,7 +6,7 @@
 #  - cmd_vel: 로봇 브리지가 TwistStamped라 enable_stamped_cmd_vel: True
 #  - 경로 추종: MPPI → Regulated Pure Pursuit
 #  - 도킹: pallet_dock(비충전), charger_dock(충전). dock_database는 launch가 config/nav2/docks.yaml로 채움.
-#    파레트 밑에서는 다리가 가까워 도킹 충돌 검사를 끔(상세설계 §3.4-3)
+#    파레트 밑에서는 다리가 가까워 도킹 충돌 검사를 끔(상세설계 §3.4-3). 파레트는 라이다 다리 인식 자세로 마지막 정렬
 #  - AMCL 초기 위치는 launch가 로봇 생성 위치(x, y, yaw)로 채움
 amcl:
   ros__parameters:
@@ -368,7 +368,7 @@ docking_server:
     - pallet_dock
     - charger_dock
     controller:
-      k_phi: 3.0
+      k_phi: 8.0   # 3.0이면 도킹 끝 방향 +3.7~4.4°(D ±3° 넘음), 8.0이면 1.5~1.9° (B 시험 2026-12-02, 각 3회)
       k_delta: 2.0
       v_linear_min: 0.08
       v_linear_max: 0.1
@@ -380,15 +380,26 @@ docking_server:
       simulation_step: 0.1
       dock_collision_threshold: 0.3
     enable_stamped_cmd_vel: true
+    # 파레트: 마지막 정렬은 라이다 다리 인식(scripts/b_pallet_dock_detector.py → detected_dock_pose) 기준
+    # (D §6.4 ①, B 동의 2026-12-02). 인식기가 파레트 가운데·들어갈 방향을 그대로 내므로 보정 이동·회전은 0
+    # (Jazzy 기본값은 AprilTag용 x −0.20, pitch·roll −1.57이라 반드시 0으로 덮어씀).
+    # staging 0.65 m = D 자리 표의 접근점→자리 직진 거리(D §4.5). docking_threshold 0.02 = D 파레트 도킹 옆 허용(§6.4).
     pallet_dock:
       plugin: opennav_docking::SimpleNonChargingDock
       docking_threshold: 0.02
-      staging_x_offset: -0.7
-      use_external_detection_pose: false
+      staging_x_offset: -0.65
+      use_external_detection_pose: true
+      external_detection_timeout: 1.0
+      external_detection_translation_x: 0.0
+      external_detection_translation_y: 0.0
+      external_detection_rotation_roll: 0.0
+      external_detection_rotation_pitch: 0.0
+      external_detection_rotation_yaw: 0.0
+    # 충전소: 인식 없이 D 자리 표 자세로. docking_threshold 0.10 = D 충전소 허용(§6.4)
     charger_dock:
       plugin: opennav_docking::SimpleChargingDock
-      docking_threshold: 0.03
-      staging_x_offset: -0.7
+      docking_threshold: 0.10
+      staging_x_offset: -0.65
       use_external_detection_pose: false
       use_battery_status: false
       use_stall_detection: false

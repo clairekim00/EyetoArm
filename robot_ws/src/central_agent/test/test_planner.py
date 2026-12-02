@@ -513,6 +513,61 @@ def test_full_swap_does_not_interrupt_charging_without_battery(soc, prm):
     assert not sim.kinds(D.STOP_CHARGING)
 
 
+# ---- 12/2: 일시정지·정지 중 교대 구역 잠금 정리 ----
+
+def _robot_took_zone_lock(sim):
+    """빼기 운반이 구역 잠금을 받아 로봇 위에서 진행 중(RUNNING)인 순간에 가짜 로봇을 멈춘다."""
+    sim.count('P1', 10)
+    t = None
+    for _ in range(20):
+        sim.tick()
+        t = next((x for x in sim.world.tasks.values() if x.to_slot == 'DRAIN'), None)
+        if t is not None and t.state == T.RUNNING:
+            break
+    sim.robot_ok = False
+    assert t is not None and t.state == T.RUNNING and sim.lock.holder == Holder.AMR
+    return t
+
+
+def test_paused_releases_robot_lock_after_zone_work_and_grants_nothing():
+    sim = Sim()
+    t = _robot_took_zone_lock(sim)
+    sim.world.agent.mode = AgentMode.PAUSED
+    sim.lock.handover_requested, sim.lock.handover_to = True, Holder.AMR
+    tasks.succeed(sim.world, t, sim.now)                       # 로봇이 구역 일을 마치고
+    v = sim.world.amrs['amr_1']
+    v.last_node_id = sim.world.slots['DRAIN'].vda_node_id     # 구역 밖으로 나감
+    tasks.new_task(sim.world, TaskKind.GO_TO, Priority.PARK, sim.now, to_slot='CELL_NUT',
+                   zone_id='HANDOVER', robot='amr_1', state=T.WAIT_LOCK)
+    sim.robot_ok = True
+    sim.tick(2)
+    assert sim.lock.holder != Holder.AMR or sim.lock.holder_serial != 'amr_1'
+    assert not sim.lock.handover_requested and sim.lock.priority == Holder.ARM
+    paused = [d for n, d in sim.log if n > (sim.now // SEC) - 2]
+    assert not [d for d in paused if d.kind in (D.GRANT_LOCK, D.REQUEST_HANDOVER, D.DISPATCH)]
+
+
+def test_paused_keeps_robot_priority_while_zone_order_runs():
+    sim = Sim()
+    _robot_took_zone_lock(sim)
+    sim.world.agent.mode = AgentMode.PAUSED
+    ds = decide(sim.world, sim.now, PRM)
+    assert not [d for d in ds if d.kind in (D.RELEASE_LOCK, D.SET_LOCK_PRIORITY)]
+
+
+def test_stop_to_off_clears_zone_locks():
+    sim = Sim()
+    t = _robot_took_zone_lock(sim)
+    sim.world.agent.mode = AgentMode.STOPPING
+    tasks.succeed(sim.world, t, sim.now)
+    sim.world.amrs['amr_1'].last_node_id = 'n_drain'
+    sim.tick()
+    assert sim.world.agent.mode == AgentMode.OFF
+    lk = sim.lock
+    assert (lk.holder, lk.handover_requested, lk.priority, lk.waiting) == \
+        (Holder.NONE, False, Holder.ARM, [])
+
+
 # ---- #261: 같은 tick에 취소한 작업을 다시 배정하지 않음(로봇 2대) ----
 
 def test_issue_261_canceled_stage_task_is_not_reassigned_same_tick():
@@ -545,6 +600,62 @@ def test_issue_261_canceled_stage_task_is_not_reassigned_same_tick():
     to_cell = next(t for t in w.tasks.values() if t.to_slot == 'CELL_BOLT_A')
     assert [(d.task_id, d.serial) for d in ds if d.kind == D.ASSIGN] == \
         [(to_cell.task_id, 'amr_1')]
+
+
+# ---- #267: RETRY가 CHARGE·GO_TO의 로봇을 지우지 않음 ----
+
+def _blocked_charge(sim):
+    """amr_1용 CHARGE가 보내진 뒤 실패해 사용자 결정 대기(스위치 꺼짐)."""
+    sim.robot_ok = False
+    ch = None
+    for _ in range(5):
+        sim.tick()
+        ch = next((t for t in sim.world.tasks.values() if t.kind == TaskKind.CHARGE), None)
+        if ch is not None and ch.state == T.DISPATCHED:
+            break
+    tasks.mark_running(ch, sim.now)
+    tasks.fail(sim.world, ch, sim.now, 'NODE_UNREACHABLE')
+    sim.tick()
+    assert ch.state == T.BLOCKED and ch.robot == 'amr_1'
+    return ch
+
+
+def test_issue_267_retried_charge_keeps_robot_and_no_duplicate():
+    sim = Sim(soc=25.0)
+    ch = _blocked_charge(sim)
+    tasks.retry(sim.world, ch, sim.now)                       # 사용자 RETRY
+    assert ch.robot == 'amr_1'
+    sim.tick()
+    charges = [t for t in sim.world.tasks.values() if t.kind == TaskKind.CHARGE]
+    assert [(t.task_id, t.robot) for t in charges] == [(ch.task_id, 'amr_1')]
+    assert ch.state in (T.ASSIGNED, T.DISPATCHED)
+
+
+def test_issue_267_retried_charge_does_not_go_to_other_robot():
+    sim = Sim(soc=25.0)
+    ch = _blocked_charge(sim)
+    park = sim.world.slots['PARK']
+    sim.world.amrs['amr_2'] = AmrView('amr_2', connection='ONLINE', localized=True, soc=90.0,
+                                      x=park.x, y=park.y, last_node_id=park.vda_node_id,
+                                      last_seen_ns=sim.now)          # 배터리 넉넉한 로봇이 놂
+    sim.world.amrs['amr_1'].estop = True                               # amr_1은 지금 못 맡음
+    tasks.retry(sim.world, ch, sim.now)
+    sim.tick(2)
+    assert ch.state == T.PENDING and ch.robot == 'amr_1'              # amr_2에 가지 않음
+    assert not [d for d in sim.kinds(D.ASSIGN) if d.task_id == ch.task_id and d.serial == 'amr_2']
+
+
+def test_issue_267_go_to_keeps_robot_but_move_pallet_is_freed():
+    sim = Sim()
+    w = sim.world
+    go = tasks.new_task(w, TaskKind.GO_TO, Priority.PARK, 0, to_slot='PARK', robot='amr_1',
+                        state=T.BLOCKED)
+    mv = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, 0, pallet_id='P4',
+                        from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state=P.STAGED,
+                        robot='amr_1', state=T.BLOCKED)
+    tasks.retry(w, go, sim.now)
+    tasks.retry(w, mv, sim.now)
+    assert (go.robot, mv.robot) == ('amr_1', '')
 
 
 # ---- #266: 다른 로봇이 맡는 운반 때문에 충전을 멈추지 않음(로봇 2대) ----
@@ -615,59 +726,3 @@ def test_two_idle_robots_never_get_the_same_task():
     w.amrs['amr_1'].last_seen_ns = w.amrs['amr_2'].last_seen_ns = sim.now
     assert _kinds(decide(w, sim.now, PRM)) == [(D.ASSIGN, two.task_id, 'amr_2')]
     assert three.state == T.PENDING                   # 로봇마다 한 tick에 1건
-
-
-# ---- #267: RETRY가 CHARGE·GO_TO의 로봇을 지우지 않음 ----
-
-def _blocked_charge(sim):
-    """amr_1용 CHARGE가 보내진 뒤 실패해 사용자 결정 대기(스위치 꺼짐)."""
-    sim.robot_ok = False
-    ch = None
-    for _ in range(5):
-        sim.tick()
-        ch = next((t for t in sim.world.tasks.values() if t.kind == TaskKind.CHARGE), None)
-        if ch is not None and ch.state == T.DISPATCHED:
-            break
-    tasks.mark_running(ch, sim.now)
-    tasks.fail(sim.world, ch, sim.now, 'NODE_UNREACHABLE')
-    sim.tick()
-    assert ch.state == T.BLOCKED and ch.robot == 'amr_1'
-    return ch
-
-
-def test_issue_267_retried_charge_keeps_robot_and_no_duplicate():
-    sim = Sim(soc=25.0)
-    ch = _blocked_charge(sim)
-    tasks.retry(sim.world, ch, sim.now)                       # 사용자 RETRY
-    assert ch.robot == 'amr_1'
-    sim.tick()
-    charges = [t for t in sim.world.tasks.values() if t.kind == TaskKind.CHARGE]
-    assert [(t.task_id, t.robot) for t in charges] == [(ch.task_id, 'amr_1')]
-    assert ch.state in (T.ASSIGNED, T.DISPATCHED)
-
-
-def test_issue_267_retried_charge_does_not_go_to_other_robot():
-    sim = Sim(soc=25.0)
-    ch = _blocked_charge(sim)
-    park = sim.world.slots['PARK']
-    sim.world.amrs['amr_2'] = AmrView('amr_2', connection='ONLINE', localized=True, soc=90.0,
-                                      x=park.x, y=park.y, last_node_id=park.vda_node_id,
-                                      last_seen_ns=sim.now)          # 배터리 넉넉한 로봇이 놂
-    sim.world.amrs['amr_1'].estop = True                               # amr_1은 지금 못 맡음
-    tasks.retry(sim.world, ch, sim.now)
-    sim.tick(2)
-    assert ch.state == T.PENDING and ch.robot == 'amr_1'              # amr_2에 가지 않음
-    assert not [d for d in sim.kinds(D.ASSIGN) if d.task_id == ch.task_id and d.serial == 'amr_2']
-
-
-def test_issue_267_go_to_keeps_robot_but_move_pallet_is_freed():
-    sim = Sim()
-    w = sim.world
-    go = tasks.new_task(w, TaskKind.GO_TO, Priority.PARK, 0, to_slot='PARK', robot='amr_1',
-                        state=T.BLOCKED)
-    mv = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, 0, pallet_id='P4',
-                        from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state=P.STAGED,
-                        robot='amr_1', state=T.BLOCKED)
-    tasks.retry(w, go, sim.now)
-    tasks.retry(w, mv, sim.now)
-    assert (go.robot, mv.robot) == ('amr_1', '')

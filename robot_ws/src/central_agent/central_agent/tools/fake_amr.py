@@ -20,6 +20,7 @@ import argparse
 import datetime as dt
 import json
 import queue
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -283,11 +284,16 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument('--drive-s', type=float, default=3.0)
     ap.add_argument('--action-s', type=float, default=2.0)
     ap.add_argument('--soc', type=float, default=90.0)
+    ap.add_argument('--charge-pct-per-s', type=float, default=1.0)
     ap.add_argument('--fail', choices=FAIL_MODES, default='none')
     ap.add_argument('--fail-count', type=int, default=1, help='실패시킬 order 수(-1 = 매번)')
     ap.add_argument('--state-period-s', type=float, default=1.0)
+    argv = sys.argv[1:] if argv is None else argv
+    if '--ros-args' in argv:                       # launch가 붙이는 ROS 인자는 쓰지 않음
+        argv = argv[:argv.index('--ros-args')]
     a = ap.parse_args(argv)
-    s = Settings(a.manufacturer, a.serial, a.drive_s, a.action_s, a.soc, fail=a.fail,
+    s = Settings(a.manufacturer, a.serial, a.drive_s, a.action_s, a.soc,
+                 charge_pct_per_s=a.charge_pct_per_s, fail=a.fail,
                  fail_count=a.fail_count if a.fail != 'none' else 0,
                  nodes=nodes_from_config(a.config_dir))
     amr = FakeAmr(s)

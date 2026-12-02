@@ -320,6 +320,7 @@ RUN_CODES = {
 _SNAPSHOT_KEYS = {"c_session_id", "run_revision", "run_state", "sort_job_id", "run_epoch", "hold_state", "stop_cause",
                   "slot_owner", "allowed"}
 _RUN_STATUS_KEYS = {"version", "type", "request_id", "outcome", "code", "detail", "snapshot", "server_time_ms"}
+_LAST_REQUEST_KEYS = {"request_id", "type", "outcome", "code", "detail"}
 _READY_12_REQUIRED = {"version", "type", "robot_ready", "not_ready_reasons", "active_command_id", "server_time_ms",
                       "slot_owner", "run"}
 
@@ -430,7 +431,7 @@ def parse_v12(line: bytes) -> dict[str, Any]:
     if not _is_enum(message.get("version"), {VERSION_12}):
         raise ProtocolError(f"version {message.get('version')!r} · 1.2 후보 응답 아님")
     if _is_enum(message.get("type"), {"RUN_STATUS"}):
-        if set(message) != _RUN_STATUS_KEYS:
+        if not _RUN_STATUS_KEYS <= message.keys() <= (_RUN_STATUS_KEYS | {"last_request"}):
             raise ProtocolError("RUN_STATUS 필드 집합 오류")
         _safe_nonneg(message["server_time_ms"], "server_time_ms")
         _check_detail(message["detail"])
@@ -439,7 +440,21 @@ def parse_v12(line: bytes) -> dict[str, Any]:
         if request_id is None:
             if outcome is not None or code is not None or message["detail"] is not None:
                 raise ProtocolError("알림(request_id=null)의 요청 결과 필드는 null")
+            if "last_request" in message:
+                last = message["last_request"]
+                if not isinstance(last, dict) or last.keys() != _LAST_REQUEST_KEYS:
+                    raise ProtocolError("last_request 필드 집합 오류")
+                _uuid4(last["request_id"], "last_request.request_id")
+                if not _is_enum(last["type"], RUN_ACTIONS):
+                    raise ProtocolError("last_request.type 값 오류")
+                last_outcome, last_code = last["outcome"], last["code"]
+                if (not _is_enum(last_outcome, {"ACCEPTED", "REJECTED", "UNKNOWN"})
+                        or not _is_enum(last_code, RUN_CODES[last_outcome])):
+                    raise ProtocolError("last_request outcome·code 조합 오류")
+                _check_detail(last["detail"])
         else:
+            if "last_request" in message:
+                raise ProtocolError("last_request는 알림(request_id=null)에만 허용")
             _uuid4(request_id, "request_id")
             if not _is_enum(outcome, RUN_CODES) or not (code is None or isinstance(code, str)) or code not in RUN_CODES[outcome]:
                 raise ProtocolError(f"outcome·code 조합 오류 {outcome}/{code}")
