@@ -197,6 +197,15 @@ VDA 5050은 A의 로봇 쪽 연결부가 받습니다. B는 VDA 메시지를 직
 
 기준값은 근거 있는 값이 없으면 정하지 않고 측정값만 기록합니다(계획 §10.6).
 
+시험 스크립트 (모두 Gazebo 정답 자세 `gz model -p`와 비교, 표·CSV 출력, 공용 계산은 `scripts/b_gz_truth.py`):
+
+| 단계 | 스크립트 | 하는 일 | 계산 시험 |
+|---|---|---|---|
+| 1·2 | `scripts/b_nav_trials.py` | 목표 여러 곳을 `navigate_to_pose`로 N바퀴. 결과, 도착 오차(Nav2 허용 xy 0.25 m·yaw 0.25 rad 안인지), 도착 때 AMCL 오차 | `tests/unit/test_b_nav_amcl_trials.py` |
+| 2 | `scripts/b_amcl_accuracy.py` | 로봇을 움직이지 않고 켜 둠. 주기마다 `amcl_pose` − 정답, 멈춘 표본(odom 속도)과 전체를 따로 요약 | 같음 |
+| 3·4 | `scripts/b_dock_trials.py` | `dock_robot` N번. 앞뒤·옆·각도 오차, D §6.4 허용 안 여부, 파레트 밀림(`--pallet-model`이면 실제 파레트 기준) | `tests/unit/test_b_dock_trials.py` |
+| 5 | `scripts/b_color_bin_observer.py --selftest` | 투영 영상으로 색 찾기·좌표 | `tests/unit/test_b_color_bin_observer.py` |
+
 ### 7.1 실측 기록 (2026-12-02, B 임시 시험 월드 — 저장소에 넣지 않음, 파레트 (3.0, 1.0, 0))
 
 | 시험 | 결과 | 비고 |
