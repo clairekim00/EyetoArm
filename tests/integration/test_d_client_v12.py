@@ -22,7 +22,7 @@ from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
 from PySide6.QtNetwork import QAbstractSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from eyetoarm.gui.client import StatusLink  # noqa: E402
+from eyetoarm.gui.client import StatusLink, _now_ms  # noqa: E402
 from eyetoarm.tcp import protocol  # noqa: E402
 
 FAST = dict(readiness_poll_ms=30, readiness_timeout_ms=300, status_watchdog_ms=400, reconnect_ms=40,
@@ -352,6 +352,64 @@ class Snapshot(V12Case):
 
 
 class TimeoutAndCorrelation(V12Case):
+    def _request_run_with_pending_receipt(self, action):
+        self.link.config["two_stage_results"] = True
+        if action == "RECOVER":
+            self.peer.snapshot = snap("RECOVERY_REQUIRED", 13, ("STOP", "RECOVER"), hold="HOLD_UNKNOWN")
+            self.peer.push(run_status(snapshot=self.peer.snapshot))
+            self.assertTrue(until(lambda: self.link.run_snapshot["run_revision"] == 13))
+        self.peer.on_request = lambda request: [
+            run_status(request["request_id"], "PENDING", snapshot=self.peer.snapshot)
+        ]
+        request_id = self.link.sort_request(action, confirmed=True)
+        self.assertTrue(request_id)
+        record = self.link.sort_requests[request_id]
+        self.assertTrue(until(lambda: record.awaiting_final_result))
+        return record
+
+    def test_two_stage_start_wait_ends_on_new_snapshot_and_retains_late_reason(self):
+        before = _now_ms()
+        record = self._request_run_with_pending_receipt("START")
+        self.assertLessEqual(before + 13_000, record.deadline_ms)
+        self.assertLessEqual(record.deadline_ms, _now_ms() + 13_000)
+        self.assertFalse(self.link.sort_allowed("START")[0])
+
+        self.peer.snapshot = snap("STOPPED", 13, ("START",))
+        self.peer.push(run_status(snapshot=self.peer.snapshot))
+        self.assertTrue(until(lambda: record.final))
+        self.assertIn("최신 실행 상태", record.result)
+        self.assertTrue(self.link.sort_allowed("START")[0])
+
+        notice = run_status(snapshot=self.peer.snapshot)
+        notice["last_request"] = {"request_id": record.request_id, "type": "START",
+                                  "outcome": "REJECTED", "code": "BUSY", "detail": None}
+        self.peer.push(notice)
+        self.assertTrue(until(lambda: record.final_notice_received))
+        self.assertIn("BUSY", record.result)
+        self.assertTrue(self.link.sort_allowed("START")[0])
+
+    def test_two_stage_recover_timeout_clears_wait_without_resending(self):
+        before = _now_ms()
+        record = self._request_run_with_pending_receipt("RECOVER")
+        self.assertLessEqual(before + 45_000, record.deadline_ms)
+        self.assertLessEqual(record.deadline_ms, _now_ms() + 45_000)
+        self.assertFalse(self.link.sort_allowed("RECOVER")[0])
+        record.deadline_ms = 0
+        self.link._run_tick()
+        self.assertTrue(record.final)
+        self.assertIn("결과 미확인", record.result)
+        self.assertTrue(self.link.sort_allowed("RECOVER")[0])
+        self.assertEqual([request["request_id"] for request in self.peer.sort_requests()], [record.request_id])
+
+    def test_two_stage_recover_matching_notice_ends_wait_without_new_snapshot(self):
+        record = self._request_run_with_pending_receipt("RECOVER")
+        notice = run_status(snapshot=self.peer.snapshot)
+        notice["last_request"] = {"request_id": record.request_id, "type": "RECOVER",
+                                  "outcome": "ACCEPTED", "code": "RECOVER_STARTED", "detail": None}
+        self.peer.push(notice)
+        self.assertTrue(until(lambda: record.final_notice_received))
+        self.assertTrue(record.final)
+
     def _request_stop_with_receipt(self):
         self.link.config["two_stage_results"] = True
         self.peer.snapshot = snap("RUNNING", 13, ("STOP",))
@@ -364,7 +422,7 @@ class TimeoutAndCorrelation(V12Case):
         request_id = self.link.sort_request("STOP")
         self.assertTrue(request_id)
         record = self.link.sort_requests[request_id]
-        self.assertTrue(until(lambda: record.awaiting_stop_result))
+        self.assertTrue(until(lambda: record.awaiting_final_result))
         return record
 
     def test_two_stage_stop_wait_ends_on_later_snapshot_and_accepts_late_notice(self):
@@ -389,7 +447,7 @@ class TimeoutAndCorrelation(V12Case):
         second_id = self.link.sort_request("STOP")
         self.assertTrue(second_id)
         second = self.link.sort_requests[second_id]
-        self.assertTrue(until(lambda: second.awaiting_stop_result))
+        self.assertTrue(until(lambda: second.awaiting_final_result))
         first.deadline_ms = 0
         second.deadline_ms = 0
         self.link._run_tick()
