@@ -1,0 +1,98 @@
+# 쓰지 않음(2026-12-02 강의실로 바꿈). 지금 배치는 config/logistics/layout.yaml (sort_classroom_v0). 기록용으로 남김.
+# 창고 자리·구역·파레트 기하 v0 (지도·좌표 기능, 담당자 D)
+# 설계: docs/design/D담당_지도_좌표_상세설계.md §4.4~§4.6, §9.2 (0.2, 2026-12-02)
+# 출처 표시: [A 결정] = A 상세설계 §4.2·§4.2.1·§12.1 D12·D14 (A 결정 2026-12-02, A 문서에는 「12/2 팀 회의 확정」)
+#            E 문서 §8은 12/2 회의가 열리지 않았다고 적어, 어느 회의인지 D는 확인하지 못함(DE-04)
+#            [D 제안] = D 상세설계의 안, 측정 전 (Gazebo에서 재지 않음)
+#            [지금 구현] = simulation/worlds/sort_cell.sdf 에 있는 값
+# 각도는 rad, 길이는 m. 좌표는 map 프레임이고 숫자는 world 와 같게 맞춤(§5.3).
+version: 0
+map_id: sort_warehouse_v0          # [D 제안] v0 = 12/2 첫 시도 판(넘기지 않음). §5.4 확인을 통과해 처음 넘기는 판이 v1(12/3 목표)
+frame_id: map
+
+pallet:                            # [A 결정 아님, 가안] A 상세설계 §4.2 (#470·#506), 파레트 치수는 아직 가안
+  deck_size_m: [0.48, 0.48]
+  deck_top_z_m: 0.22
+  leg_inner_m: 0.42
+
+# 파레트 좌표계 (§4.4). 원점 = 윗판 윗면 가운데, +x_p = 그 파레트에 붙은 로봇의 앞,
+# +y_p = 그 왼쪽, +z_p = 위. 파레트 월드 yaw = 그 파레트가 놓인 자리의 theta.
+# 상자 월드 위치 = 파레트 xy + R(theta)·offset, 상자 월드 yaw = theta + yaw_rad.
+# DA-04 기본값 (가): 모든 파레트를 같은 모양으로 봄. 그래서 자리마다 A·B 상자의 월드 x 쪽이 바뀜
+# (CELL_1 에서는 A 가 +x 쪽, CELL_2 에서는 A 가 −x 쪽). 어느 상자에 놓을지는 놓을 상자 표와 B 관측이 정함.
+bin_on_pallet:                     # [D 제안] A §4.2.1 결정 배치 좌표를 파레트 좌표로 옮긴 값 (A 확인 요청 DA-06)
+  BOLT_A: {offset_m: [0.15, -0.075], yaw_rad: 0.0}    # 상자는 180° 대칭이라 yaw 0 과 π 는 같은 자세
+  BOLT_B: {offset_m: [0.15, 0.075], yaw_rad: 0.0}
+bin_size_m: [0.16, 0.12, 0.08]     # [지금 구현] sort_bin_* 바깥 크기
+
+slots:
+  # 셀 자리. 이동 로봇은 바깥 y(|y| > 0.74)에서 x 0.19 직선으로 들어감 [A 결정].
+  - slot_id: CELL_1
+    kind: CELL                     # CELL | STAGE | STORE | DRAIN | CHARGER | PARK
+    vda_node_id: CELL_1
+    pose: {x: 0.19, y: -0.50, theta: 1.5708}    # [A 결정] P1. theta 는 진입 방향(−y 쪽에서 +y 로) [D 제안]
+    zone_id: HZ_CELL_1
+    transport: true
+    bins:                          # CELL 자리는 part_class 하나 대신 놓이는 상자 목록 (DE-01)
+      - {part_class: BOLT_A, ref_center_m: [0.265, -0.35, 0.26], ref_yaw_rad: 1.5708}   # B 관측 찾는 중심 (DB-05). z = 상자 가운데
+      - {part_class: BOLT_B, ref_center_m: [0.115, -0.35, 0.26], ref_yaw_rad: 1.5708}
+  - slot_id: CELL_2
+    kind: CELL
+    vda_node_id: CELL_2
+    pose: {x: 0.19, y: 0.50, theta: -1.5708}    # [A 결정] P2. +y 쪽에서 −y 로 진입 [D 제안]
+    zone_id: HZ_CELL_2
+    transport: true
+    bins:
+      - {part_class: BOLT_A, ref_center_m: [0.115, 0.35, 0.26], ref_yaw_rad: 1.5708}
+      - {part_class: BOLT_B, ref_center_m: [0.265, 0.35, 0.26], ref_yaw_rad: 1.5708}
+  - slot_id: CELL_NUT              # N3: 너트는 운반하지 않음 [A 결정 D14]. 파레트 없음, 이동 로봇이 들어가지 않음
+    kind: CELL
+    vda_node_id: CELL_NUT
+    pose: {x: 0.55, y: 0.70, theta: 0.0}        # [지금 구현] 바닥 너트 상자 자리(sort_cell.sdf bin_nut). 로봇 도킹 자세 아님
+    zone_id: ""
+    transport: false
+    bins:
+      - {part_class: NUT, ref_center_m: [0.55, 0.70, 0.04], ref_yaw_rad: 0.0}
+
+  # 셀 밖 자리 [D 제안, 측정 전]. 통로 node 에서 0.80 m(접근점까지 0.15 + 자리까지 0.65) 직진.
+  - {slot_id: STAGE_1,   kind: STAGE,   vda_node_id: STAGE_1,   pose: {x: 0.19,  y: -2.10, theta: -1.5708}, zone_id: "", transport: true}   # CELL_1 과 같은 통로 node
+  - {slot_id: STAGE_2,   kind: STAGE,   vda_node_id: STAGE_2,   pose: {x: 0.19,  y: 2.10,  theta: 1.5708},  zone_id: "", transport: true}   # CELL_2 와 같은 통로 node (리뷰 반영 전 STORE_3)
+  - {slot_id: DRAIN,     kind: DRAIN,   vda_node_id: DRAIN,     pose: {x: -0.55, y: -2.10, theta: -1.5708}, zone_id: "", transport: true}
+  - {slot_id: STORE_1,   kind: STORE,   vda_node_id: STORE_1,   pose: {x: -1.30, y: 2.10,  theta: 1.5708},  zone_id: "", transport: true}
+  - {slot_id: STORE_2,   kind: STORE,   vda_node_id: STORE_2,   pose: {x: -0.55, y: 2.10,  theta: 1.5708},  zone_id: "", transport: true}
+  - {slot_id: CHARGER_1, kind: CHARGER, vda_node_id: CHARGER_1, pose: {x: -2.10, y: -0.55, theta: 3.1416},  zone_id: "", transport: true}   # 로봇만. 충전소 모델은 A
+  - {slot_id: PARK,      kind: PARK,    vda_node_id: PARK,      pose: {x: -2.10, y: 0.55,  theta: 3.1416},  zone_id: "", transport: true}   # 로봇만, 파레트 없음
+
+# 접근점(준비 자세, BD-02 v0) [D 제안, 측정 전]. 자리에서 진입 반대쪽으로 0.65 m, theta 는 자리와 같음.
+# 12/4 graph.yaml 로 옮김(그때 이 묶음은 지움).
+approach_points:
+  - {node_id: PRE_CELL_1,    slot_id: CELL_1,    pose: {x: 0.19,  y: -1.15, theta: 1.5708}}
+  - {node_id: PRE_CELL_2,    slot_id: CELL_2,    pose: {x: 0.19,  y: 1.15,  theta: -1.5708}}
+  - {node_id: PRE_STAGE_1,   slot_id: STAGE_1,   pose: {x: 0.19,  y: -1.45, theta: -1.5708}}
+  - {node_id: PRE_STAGE_2,   slot_id: STAGE_2,   pose: {x: 0.19,  y: 1.45,  theta: 1.5708}}
+  - {node_id: PRE_DRAIN,     slot_id: DRAIN,     pose: {x: -0.55, y: -1.45, theta: -1.5708}}
+  - {node_id: PRE_STORE_1,   slot_id: STORE_1,   pose: {x: -1.30, y: 1.45,  theta: 1.5708}}
+  - {node_id: PRE_STORE_2,   slot_id: STORE_2,   pose: {x: -0.55, y: 1.45,  theta: 1.5708}}
+  - {node_id: PRE_CHARGER_1, slot_id: CHARGER_1, pose: {x: -1.45, y: -0.55, theta: 3.1416}}
+  - {node_id: PRE_PARK,      slot_id: PARK,      pose: {x: -1.45, y: 0.55,  theta: 3.1416}}
+
+# 통로 node (제자리 회전은 여기서만) [D 제안, 측정 전]. 12/4 graph.yaml 로 옮김.
+aisle_nodes:
+  - {node_id: AISLE_S0, x: 0.19,  y: -1.30}    # CELL_1·STAGE_1 진입
+  - {node_id: AISLE_S1, x: -0.55, y: -1.30}    # DRAIN
+  - {node_id: AISLE_SW, x: -1.30, y: -1.30}    # 남쪽·서쪽 통로 모서리
+  - {node_id: AISLE_W1, x: -1.30, y: -0.55}    # CHARGER_1 (충전 반경 0.8 m 경계)
+  - {node_id: AISLE_W2, x: -1.30, y: 0.55}     # PARK
+  - {node_id: AISLE_NW, x: -1.30, y: 1.30}     # 서쪽·북쪽 통로 모서리, STORE_1
+  - {node_id: AISLE_N1, x: -0.55, y: 1.30}     # STORE_2
+  - {node_id: AISLE_N0, x: 0.19,  y: 1.30}     # CELL_2·STAGE_2 진입
+
+zones:                             # [D 제안] 자리별 구역(E §8 #23 동의, 이름 D 안). 윗판 + 0.06 m. 접근점에 선 로봇은 밖
+  - zone_id: HZ_CELL_1
+    polygon: [[-0.11, -0.80], [0.49, -0.80], [0.49, -0.20], [-0.11, -0.20]]
+  - zone_id: HZ_CELL_2
+    polygon: [[-0.11, 0.20], [0.49, 0.20], [0.49, 0.80], [-0.11, 0.80]]
+
+walls:                             # [D 제안] simulation/worlds/sort_warehouse.sdf 와 같음. 안쪽 면 ±2.50
+  inner_m: {x_min: -2.50, x_max: 2.50, y_min: -2.50, y_max: 2.50}
+mapping_start_pose: {x: -1.30, y: 0.00, theta: 0.0}   # [D 제안] §5.3 1번, 서쪽 통로 위

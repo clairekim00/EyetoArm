@@ -1,0 +1,129 @@
+# 강의실 자리·구역·파레트 기하 v0 (지도·좌표 기능, 담당자 D). D 변경안, A 검토 전
+# 설계: docs/design/D담당_지도_좌표_상세설계.md §4, §5.2, §9.2 (0.3, 2026-12-02)
+# 월드: simulation/worlds/sort_classroom.sdf (강의실 사본 + 분류 셀, 벨트 conveyor_belt_long 9.60 m)
+# 옛 창고 배치(sort_warehouse_v0)는 layout_warehouse_v0.yaml 에 남김(쓰지 않음).
+# 출처 표시: [사용자 결정] = 사용자가 2026-12-02 지도 화면에서 찍은 강의실 좌표(스크린샷에서 읽음, ±0.05 m)
+#            [A 결정] = A 상세설계 §4.2.1 결정 배치(앞자리 파레트 둘)·§12.1 D14
+#            [D 제안] = D 계산 안, 측정 전 (Gazebo 에서 재지 않음)
+# 좌표: pose 는 map 프레임이고 숫자는 world(팔 받침 base_link 원점)와 같게 맞춤(§5.3).
+#   classroom_pose 는 강의실 좌표(원점 = 방 가운데 바닥, +x 오른쪽, +y 앞벽), 사람이 읽는 참고값.
+#   x_w = y_c − 2.975, y_w = −x_c, theta_w = theta_c − π/2   (역: x_c = −y_w, y_c = x_w + 2.975)
+# 각도는 rad(classroom_pose 의 theta 도 rad), 길이는 m. theta = 그 자리에 선 로봇의 앞 방향.
+version: 0
+map_id: sort_classroom_v0          # [D 제안] 12/3 강의실 월드로 다시 매핑할 판. 12/2 sort_warehouse_v0 는 옛 창고 판이라 쓰지 않음
+frame_id: map
+
+pallet:                            # [A 결정 아님, 가안] A 상세설계 §4.2 (#470·#506), 파레트 치수는 아직 가안
+  deck_size_m: [0.48, 0.48]
+  deck_top_z_m: 0.22
+  leg_inner_m: 0.42
+
+# 파레트 좌표계 (§4.4). 원점 = 윗판 윗면 가운데, +x_p = 그 파레트에 붙은 로봇의 앞,
+# +y_p = 그 왼쪽, +z_p = 위. 파레트 월드 yaw = 그 파레트가 놓인 자리의 theta.
+# 상자 월드 위치 = 파레트 xy + R(theta)·offset, 상자 월드 yaw = theta + yaw_rad.
+bin_on_pallet:                     # [D 제안] A §4.2.1 결정 배치 좌표를 파레트 좌표로 옮긴 값 (A 확인 요청 DA-06)
+  BOLT_A: {offset_m: [0.15, -0.075], yaw_rad: 0.0}
+  BOLT_B: {offset_m: [0.15, 0.075], yaw_rad: 0.0}
+bin_size_m: [0.16, 0.12, 0.08]     # sort_bin_* 바깥 크기
+
+slots:
+  # 셀 자리 [A 결정]. world 값은 창고 판과 같음(팔 받침 기준 그대로). 진입은 벨트와 나란히(world ±y),
+  # 벨트 끝 너머 회전 지점(TP_CELL_1·2)에서 벨트 옆 0.02 m 틈으로 직진 4.80 m(§4.6).
+  - slot_id: CELL_1
+    kind: CELL                     # CELL | STAGE | STORE | DRAIN | CHARGER | PARK
+    vda_node_id: CELL_1
+    pose: {x: 0.19, y: -0.50, theta: 1.5708}              # P1. −y 쪽(강의실 오른쪽)에서 +y 로 진입
+    classroom_pose: {x: 0.50, y: 3.165, theta: 3.1416}
+    zone_id: HZ_CELL_1
+    transport: true
+    bins:                          # B 관측 찾는 중심 (DB-05). z = 상자 가운데
+      - {part_class: BOLT_A, ref_center_m: [0.265, -0.35, 0.26], ref_yaw_rad: 1.5708}
+      - {part_class: BOLT_B, ref_center_m: [0.115, -0.35, 0.26], ref_yaw_rad: 1.5708}
+  - slot_id: CELL_2
+    kind: CELL
+    vda_node_id: CELL_2
+    pose: {x: 0.19, y: 0.50, theta: -1.5708}              # P2. +y 쪽(강의실 왼쪽)에서 −y 로 진입
+    classroom_pose: {x: -0.50, y: 3.165, theta: 0.0}
+    zone_id: HZ_CELL_2
+    transport: true
+    bins:
+      - {part_class: BOLT_A, ref_center_m: [0.115, 0.35, 0.26], ref_yaw_rad: 1.5708}
+      - {part_class: BOLT_B, ref_center_m: [0.265, 0.35, 0.26], ref_yaw_rad: 1.5708}
+  - slot_id: CELL_NUT              # N3: 너트는 운반하지 않음 [A 결정 D14]. 이동 로봇이 들어가지 않음
+    kind: CELL
+    vda_node_id: CELL_NUT
+    pose: {x: 0.55, y: 4.87, theta: 0.0}                  # 새 벨트 끝(4.80) + 0.07, 원래 0.70 과 같은 상대 위치. 로봇 도킹 자세 아님
+    classroom_pose: {x: -4.87, y: 3.525, theta: 1.5708}
+    zone_id: ""
+    transport: false
+    bins:
+      - {part_class: NUT, ref_center_m: [0.55, 4.87, 0.04], ref_yaw_rad: 0.0}
+
+  # 충전소 = 대기소 [사용자 결정: 같은 자리에 둘 다, 강의실 PARK_6]. 로봇만(파레트 없음).
+  # 방향 0° = 로봇 앞이 +x_c(열린 쪽). 충전소 기둥은 왼쪽 벽 쪽. 접근점에서 후진 0.65 m 로 들어감 [D 제안, A 확인 DA-14]
+  - slot_id: CHARGER_1
+    kind: CHARGER
+    vda_node_id: CHARGER_1
+    pose: {x: -7.425, y: 5.50, theta: -1.5708}
+    classroom_pose: {x: -5.50, y: -4.45, theta: 0.0}
+    zone_id: ""
+    transport: true
+  - slot_id: PARK                  # 대기소 = 충전소 자리, 사용자 결정
+    kind: PARK
+    vda_node_id: PARK
+    pose: {x: -7.425, y: 5.50, theta: -1.5708}
+    classroom_pose: {x: -5.50, y: -4.45, theta: 0.0}
+    zone_id: ""
+    transport: true
+
+  # 출하장 [사용자 결정: 강의실 PARK_7·PARK_8, 방향 0°]. 뒤벽 쪽 줄(y_c −4.45), 서쪽(−x_c)에서 +x_c 로 진입.
+  # SHIP_2 접근점은 SHIP_1 파레트와 0.02 m 라 SHIP_1 이 비어 있을 때만 SHIP_2 에 들어갈 수 있음(§4.6, 사용자·E 확인)
+  - slot_id: SHIP_1
+    kind: DRAIN
+    vda_node_id: SHIP_1
+    pose: {x: -7.425, y: 0.80, theta: -1.5708}
+    classroom_pose: {x: -0.80, y: -4.45, theta: 0.0}
+    zone_id: ""
+    transport: true
+  - slot_id: SHIP_2
+    kind: DRAIN
+    vda_node_id: SHIP_2
+    pose: {x: -7.425, y: -0.35, theta: -1.5708}
+    classroom_pose: {x: 0.35, y: -4.45, theta: 0.0}
+    zone_id: ""
+    transport: true
+
+  # STAGE(빈 파레트 대기)·STORE(보관): 미정, 사용자 결정 대기. 자리를 넣지 않음(§12).
+
+# 접근점(준비 자세, BD-02 v0) [D 제안, 측정 전]. 자리에서 진입 반대쪽으로 0.65 m, theta 는 자리와 같음.
+# 12/4 graph.yaml 로 옮김(그때 이 묶음은 지움).
+approach_points:
+  - {node_id: PRE_CELL_1,    slot_id: CELL_1,    pose: {x: 0.19,   y: -1.15, theta: 1.5708},  classroom_pose: {x: 1.15,  y: 3.165}}
+  - {node_id: PRE_CELL_2,    slot_id: CELL_2,    pose: {x: 0.19,   y: 1.15,  theta: -1.5708}, classroom_pose: {x: -1.15, y: 3.165}}
+  - {node_id: PRE_CHARGER_1, slot_id: CHARGER_1, pose: {x: -7.425, y: 4.85,  theta: -1.5708}, classroom_pose: {x: -4.85, y: -4.45}}   # 열린 쪽, 후진 진입
+  - {node_id: PRE_PARK,      slot_id: PARK,      pose: {x: -7.425, y: 4.85,  theta: -1.5708}, classroom_pose: {x: -4.85, y: -4.45}}
+  - {node_id: PRE_SHIP_1,    slot_id: SHIP_1,    pose: {x: -7.425, y: 1.45,  theta: -1.5708}, classroom_pose: {x: -1.45, y: -4.45}}
+  - {node_id: PRE_SHIP_2,    slot_id: SHIP_2,    pose: {x: -7.425, y: 0.30,  theta: -1.5708}, classroom_pose: {x: -0.30, y: -4.45}}   # SHIP_1 자리를 지나감
+
+# 회전 지점·통로 node (제자리 회전은 여기서만) [D 제안, 측정 전]. 12/4 graph.yaml 로 옮김.
+# 이어지는 길: TP_CELL_1 ─ 오른쪽 벽 통로 ─ AISLE_R_B ─ 뒤줄(y_c −3.89) ─ AISLE_M_B ─ 뒤줄 ─ AISLE_L_B ─ 왼쪽 벽 통로 ─ TP_CELL_2
+#              AISLE_M_B ─ TP_SHIP ─ (y_c −4.45) PRE_SHIP_1 → SHIP_1 → PRE_SHIP_2 → SHIP_2,  TP_SHIP ─ PRE_CHARGER_1(빈 로봇 회전 가능)
+# 벨트 앞(강의실 y 2.5~3.4)은 팔 받침이 가로막아 왼쪽·오른쪽을 잇지 못함.
+aisle_nodes:
+  - {node_id: TP_CELL_1, x: 0.19,   y: -5.30, classroom: {x: 5.30,  y: 3.165}}   # 벨트 끝 너머. 든 파레트 회전 최소 |y_w| 5.078
+  - {node_id: TP_CELL_2, x: 0.19,   y: 5.30,  classroom: {x: -5.30, y: 3.165}}   # 너트 상자 너머. 최소 |y_w| 5.122
+  - {node_id: AISLE_R_B, x: -6.865, y: -5.30, classroom: {x: 5.30,  y: -3.89}}   # 오른쪽 벽 통로 끝
+  - {node_id: AISLE_L_B, x: -6.865, y: 5.30,  classroom: {x: -5.30, y: -3.89}}   # 왼쪽 벽 통로 끝, 충전소 0.595 m
+  - {node_id: AISLE_M_B, x: -6.865, y: 1.65,  classroom: {x: -1.65, y: -3.89}}   # 가운데 왼쪽 통로 뒤
+  - {node_id: TP_SHIP,   x: -7.425, y: 1.65,  classroom: {x: -1.65, y: -4.45}}   # 출하 줄 회전 지점
+
+zones:                             # [D 제안] 자리별 구역. 윗판 + 0.06 m(창고 판과 같은 규칙, 셀 자리 world 값이 같아 값도 같음)
+  - zone_id: HZ_CELL_1
+    polygon: [[-0.11, -0.80], [0.49, -0.80], [0.49, -0.20], [-0.11, -0.20]]
+  - zone_id: HZ_CELL_2
+    polygon: [[-0.11, 0.20], [0.49, 0.20], [0.49, 0.80], [-0.11, 0.80]]
+
+walls:                             # sort_classroom.sdf 강의실 벽 안쪽 면. 강의실 x ±5.95, y ±4.95
+  inner_m: {x_min: -7.925, x_max: 1.975, y_min: -5.95, y_max: 5.95}
+  # 앞벽(x_w 1.975)에 문 틈 y_w −5.20~−4.20(강의실 x 4.20~5.20), 문판은 방 안 강의실 x 5.15~5.19 에 서 있음
+mapping_start_pose: {x: -2.975, y: 1.65, theta: 0.0}   # [D 제안] 강의실 (−1.65, 0.00), 앞벽 쪽을 봄. 가운데 왼쪽 통로 위
