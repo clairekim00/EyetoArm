@@ -41,7 +41,10 @@ PAIR_SPACING_M = 2 * LEG_HALF_SPACING_M
 PAIR_TOL_M = 0.04            # 짝 간격 허용(가안: 다리 폭 0.03 + 스캔 오차)
 LEG_MAX_WIDTH_M = 0.08       # 다리 후보 덩어리 최대 폭(가안)
 LEG_HALF_WIDTH_M = 0.015     # 라이다는 다리 앞면만 봄 → 덩어리 중심을 광선 방향으로 다리 반 폭만큼 밀어 다리 중심으로
-CLUSTER_GAP_M = 0.05         # 이웃 점을 한 덩어리로 묶는 거리(가안)
+CLUSTER_GAP_M = 0.05         # 이웃 점을 한 덩어리로 묶는 거리 상한(가안)
+CLUSTER_GAP_MIN_M = 0.02     # 이웃 점 묶는 거리 = max(이 값, 거리 × 광선 각 × CLUSTER_GAP_RAYS), 상한 CLUSTER_GAP_M.
+CLUSTER_GAP_RAYS = 3.0       # 같은 다리 안 이웃 점 간격은 거리 × 광선 각(0.45 m에서 약 0.008 m). 이웃 파레트 다리가
+                             # 7 cm 옆이면 빈 광선 없이 0.047 m 떨어져 찍혀 고정 0.05 m로는 한 덩어리가 됨(#274, Gazebo 녹화로 확인)
 MAX_RANGE_M = 2.0            # 이보다 먼 점은 보지 않음(준비 자세 0.65 m 앞이면 충분, 가안)
 MAX_FIRST_ANGLE_RAD = math.radians(35)   # 첫 추정: 파레트 방향이 로봇 앞에서 이 각도 안(가안, 거르기만)
 FIRST_MIN_X_M = 0.2          # 첫 추정: 파레트 가운데가 라이다 앞 이 거리~FIRST_MAX_X_M 안(가안). 멀리서 미리 잡지 않게(#274)
@@ -66,7 +69,7 @@ def scan_points(ranges, angle_min, angle_inc, range_min, range_max):
     return np.column_stack([r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), k[ok]])
 
 
-def leg_candidates(pts):
+def leg_candidates(pts, angle_inc=math.radians(1.0)):
     """스캔 순서대로 이웃 점을 묶어 폭이 좁은 덩어리의 중심을 돌려준다.
     사이에 빈 광선이 있으면 가까워도 나눔(#274: 이웃 파레트 다리가 약 4 cm 옆이라 한 덩어리로 묶여 둘 다 빠졌음)."""
     if len(pts) == 0:
@@ -76,7 +79,8 @@ def leg_candidates(pts):
         pts = np.column_stack([pts, np.arange(len(pts))])
     groups, cur = [], [pts[0]]
     for p in pts[1:]:
-        if p[2] - cur[-1][2] <= 1 and np.hypot(*(p[:2] - cur[-1][:2])) <= CLUSTER_GAP_M:
+        gap = min(CLUSTER_GAP_M, max(CLUSTER_GAP_MIN_M, np.hypot(*p[:2]) * angle_inc * CLUSTER_GAP_RAYS))
+        if p[2] - cur[-1][2] <= 1 and np.hypot(*(p[:2] - cur[-1][:2])) <= gap:
             cur.append(p)
         else:
             groups.append(cur)
@@ -165,7 +169,7 @@ class Tracker:
         if not self.is_under(odom):
             self.reset()
 
-    def update(self, pts, odom, t, carrying=False, moving=False):
+    def update(self, pts, odom, t, carrying=False, moving=False, angle_inc=math.radians(1.0)):
         """pts: 라이다 기준 점들, odom: base_link의 odom 자세(없으면 None → 움직임 없다고 봄), t: 시각(s),
         carrying: 파레트를 들고 있음(A attached) → 추정 = 로봇 가운데로 옮겨 두고 None(#277).
         moving: 로봇이 움직이는 중 → 추정이 없으면 새로 잡지 않음(#274). 이미 잡은 것은 계속 따라감."""
@@ -183,7 +187,7 @@ class Tracker:
                 last = _compose(_inverse(lidar), self.est)
         if last is None and moving:
             return None
-        h = choose(hypotheses(leg_candidates(pts)), last)
+        h = choose(hypotheses(leg_candidates(pts, angle_inc)), last)
         if h is not None:
             self.est, self.seen_t = _compose(lidar, h[:3]), t
         return h
@@ -335,7 +339,14 @@ def _selftest_274(trials=200):
     good2 = all(e is None for e in early[:-1]) and w is not None and math.hypot(w[0] - 1.0, w[1]) < 0.02
     print(f"[#274 approach while moving] picked while moving: {sum(e is not None for e in early[:-1])},"
           f" at staging -> {None if w is None else (round(w[0], 3), round(w[1], 3))}", "OK" if good2 else "FAIL")
-    return good and good2
+    # Gazebo 녹화에서 본 경우: 목표 왼쪽 앞다리와 이웃 오른쪽 앞다리가 빈 광선 없이 연속 광선에 0.047 m 떨어져 찍힘
+    rec = np.array([[0.272, 0.375, 144], [0.256, 0.365, 145], [0.246, 0.365, 146], [0.248, 0.382, 147],
+                    [0.247, 0.395, 148], [0.264, 0.439, 149], [0.255, 0.441, 150], [0.239, 0.432, 151],
+                    [0.236, 0.443, 152], [0.231, 0.453, 153]])
+    n_legs = len(leg_candidates(rec))
+    good3 = n_legs == 2
+    print(f"[#274 legs 7 cm apart, no empty ray (Gazebo bag)] legs found {n_legs} (need 2)", "OK" if good3 else "FAIL")
+    return good and good2 and good3
 
 
 def run_ros(ns):
@@ -402,7 +413,8 @@ def run_ros(ns):
             pts = scan_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max)
             t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
             had = self.tracker.est is not None
-            h = self.tracker.update(pts, self.odom, t, carrying=self.carrying, moving=self.moving)
+            h = self.tracker.update(pts, self.odom, t, carrying=self.carrying, moving=self.moving,
+                                    angle_inc=msg.angle_increment)
             if h is not None and not had:
                 e = self.tracker.est
                 self.get_logger().info(f"파레트 새로 잡음: 라이다 기준 ({h[0]:.2f}, {h[1]:.2f}) m, odom 기준 ({e[0]:.2f}, {e[1]:.2f}) m")
