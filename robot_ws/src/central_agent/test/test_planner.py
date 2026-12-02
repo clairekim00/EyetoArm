@@ -132,6 +132,8 @@ def test_full_swap_cycle_follows_design_5_3():
                            ('P1', 'CELL_BOLT_A', 'DRAIN'),             # 4
                            ('P4', 'STAGE_BOLT_A', 'CELL_BOLT_A'),      # 5
                            ('P1', 'DRAIN', 'STORE_1')]                 # 7
+    swap_plans = {t.plan_id for t in w.tasks.values() if t.kind == TaskKind.MOVE_PALLET}
+    assert swap_plans == {'SWAP/BOLT_A/1'}          # 교체 한 번의 네 작업은 같은 plan_id
     plans = [(d.part_class, d.value, d.generation) for d in sim.kinds(D.SET_SORT_PLAN)]
     assert plans == [('BOLT_A', SortPlan.HOLD, 2), ('BOLT_A', SortPlan.PLACE, 3)]   # 3·6
     assert w.place_table['BOLT_B'].generation == 1   # 다른 종류는 그대로
