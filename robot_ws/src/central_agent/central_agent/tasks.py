@@ -13,7 +13,7 @@ ALLOWED = {
     T.PENDING: {T.ASSIGNED, T.CANCELED},
     T.ASSIGNED: {T.WAIT_LOCK, T.DISPATCHED, T.PENDING, T.CANCELED},  # PENDING: 로봇이 못 쓰게 됨
     T.WAIT_LOCK: {T.DISPATCHED, T.PENDING, T.CANCELED},
-    T.DISPATCHED: {T.RUNNING, T.FAILED},
+    T.DISPATCHED: {T.RUNNING, T.FAILED, T.ASSIGNED, T.WAIT_LOCK},  # 뒤 둘: 못 보냄(#265)
     T.RUNNING: {T.SUCCEEDED, T.FAILED},
     T.FAILED: {T.PENDING, T.BLOCKED, T.CANCELED},                # CANCELED: 정지(STOPPING)
     T.BLOCKED: {T.PENDING, T.CANCELED},
@@ -72,6 +72,20 @@ def dispatch(task: Task, now_ns: int) -> None:
         task.order_id = f'{task.task_id}#{task.attempts}'
         task.dispatched_ns = now_ns
     _move(task, T.DISPATCHED, now_ns)
+
+
+def undispatch(task: Task, now_ns: int) -> None:
+    """order를 실제로 보내지 못함(MQTT 연결 없음, #265): 보내기 전 상태로 되돌린다.
+
+    로봇·예약·잠금은 그대로 두고, 시도 횟수와 orderId도 되돌린다 — 다음 tick에 같은 orderId로
+    다시 보낸다. 「못 보냄」은 실패가 아니므로 자동 재시도 1회(§8.2)를 쓰지 않는다.
+    """
+    if task.state != T.DISPATCHED:
+        raise TaskError(f'{task.task_id}: {task.state}는 보내기 전으로 되돌릴 수 없음')
+    _move(task, T.WAIT_LOCK if task.needs_zone_lock else T.ASSIGNED, now_ns)
+    task.attempts = max(0, task.attempts - 1)
+    task.order_id = f'{task.task_id}#{task.attempts}' if task.attempts else ''
+    task.dispatched_ns = 0
 
 
 def mark_running(task: Task, now_ns: int) -> None:

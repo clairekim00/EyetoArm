@@ -182,6 +182,26 @@ class AgentCore:
                 setattr(arm, name, resp[name])
         arm.last_seen_ns = now_ns
 
+    def on_unsent(self, topic: str, payload: dict, now_ns: int) -> str:
+        """노드가 MQTT로 실제로 보내지 못한 메시지(#265). 로그용 한 줄을 돌려준다.
+
+        order: 그 작업을 보내기 전으로 되돌려 다음 tick에 같은 orderId로 다시 보낸다.
+        instantActions(stopCharging): 다시 보내기 막음을 풀어 다음 tick에 다시 보낸다.
+        """
+        if topic.endswith('/order'):
+            oid = payload.get('orderId', '')
+            task = next((t for t in self.world.tasks.values()
+                         if t.order_id == oid and t.state == T.DISPATCHED), None)
+            if task is None:
+                return f'보내지 못한 order {oid}: 해당 작업 없음'
+            tasks.undispatch(task, now_ns)
+            return f'order {oid}를 보내지 못함(MQTT 연결 없음) → {task.task_id} {task.state}, 다시 보냄'
+        if topic.endswith('/instantActions'):
+            serial = topic.split('/')[-2]
+            self._stop_sent_ns.pop(serial, None)
+            return f'{serial} stopCharging을 보내지 못함(MQTT 연결 없음) → 다음 tick에 다시'
+        return f'보내지 못함 {topic}'
+
     def on_zone_lock(self, req: dict, now_ns: int) -> zonelock.LockReply:
         zone, who, serial = req.get('zone_id', ''), req.get('requester', ''), req.get('serial', '')
         if req.get('action') == 'RELEASE':

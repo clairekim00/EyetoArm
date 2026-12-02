@@ -32,6 +32,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from central_agent.calls import Calls
 from central_agent.config import AgentConfig, ConfigError, load_config
 from central_agent.core import AgentCore
+from central_agent.mqtt_send import publish
 from central_agent.registry import build_world
 
 try:
@@ -112,10 +113,9 @@ class CentralAgentNode(Node):
             client.subscribe(t, qos=1 if t == self.core.command_topic else 0)
         self.get_logger().info(f'MQTT 연결됨, 구독 {topics}')
 
-    def _mqtt_publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> None:
-        if self._mqtt is not None:
-            self._mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos,
-                               retain=retain)
+    def _mqtt_publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> bool:
+        """실제로 보냈으면 True. 연결이 없거나 paho가 없으면 False(#265)."""
+        return publish(self._mqtt, topic, payload, qos=qos, retain=retain)
 
     def _drain_inbox(self) -> None:
         """paho가 받아 둔 메시지를 실행기 스레드에서 처리한다(명령은 바로 응답)."""
@@ -186,7 +186,8 @@ class CentralAgentNode(Node):
         self._expire_calls()
         out = self.core.tick(now, time.time())
         for topic, payload in out.mqtt:
-            self._mqtt_publish(topic, payload)
+            if not self._mqtt_publish(topic, payload):     # order·stopCharging을 잃지 않게(#265)
+                self.get_logger().warn(self.core.on_unsent(topic, payload, now))
         if out.sort_plan:
             self._send_sort_plan(out.sort_plan)
         for line in out.events:

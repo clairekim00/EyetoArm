@@ -232,3 +232,92 @@ def test_issue_263_bad_request_is_not_remembered(core):
     assert bad['reason'] == 'BAD_COMMAND'
     good = core.on_command({'request_id': 'r2', 'command': 'START'}, 0, WALL)   # 고쳐 다시 보냄
     assert good['accepted'] and core.world.agent.mode == M.RUNNING
+
+
+# ---- #265: MQTT로 실제로 못 보낸 order·stopCharging을 잃지 않음 ----
+
+class FakeClient:
+    def __init__(self, connected=True, rc=0):
+        self.connected, self.rc, self.sent = connected, rc, []
+
+    def is_connected(self):
+        return self.connected
+
+    def publish(self, topic, text, qos=0, retain=False):
+        self.sent.append((topic, json.loads(text), qos, retain))
+        return type('Info', (), {'rc': self.rc})()
+
+
+def test_issue_265_publish_reports_not_sent():
+    from central_agent.mqtt_send import publish
+    assert publish(None, 't', {}) is False                        # paho 없음 → 보내지 않음
+    off = FakeClient(connected=False)
+    assert publish(off, 't', {'a': 1}) is False and off.sent == []
+    assert publish(FakeClient(rc=4), 't', {'a': 1}) is False      # MQTT_ERR_NO_CONN
+    ok = FakeClient()
+    assert publish(ok, 't', {'a': 1}, qos=1) is True and ok.sent == [('t', {'a': 1}, 1, False)]
+
+
+def _first_order(core):
+    cmd(core, 'START')
+    alive(core, SEC)
+    count(core, 'P1', 10, 1)
+    for i in range(2, 8):
+        alive(core, i * SEC)
+        orders = [m for t, m in core.tick(i * SEC, WALL + i).mqtt if t == ORDER_TOPIC]
+        if orders:
+            return i, orders[0]
+    raise AssertionError('order가 나오지 않음')
+
+
+def test_issue_265_unsent_order_goes_back_and_is_resent_with_same_order_id(core):
+    i, order = _first_order(core)
+    task = core.world.tasks[order['orderId'].split('#')[0]]
+    reserved = core.world.slots[task.to_slot].reserved_by
+    note = core.on_unsent(ORDER_TOPIC, order, i * SEC)            # 연결이 없어 못 보냄
+    assert '다시 보냄' in note
+    assert task.state in (T.ASSIGNED, T.WAIT_LOCK) and (task.attempts, task.order_id) == (0, '')
+    assert core.world.slots[task.to_slot].reserved_by == reserved == task.task_id
+    alive(core, (i + 1) * SEC)
+    again = [m for t, m in core.tick((i + 1) * SEC, WALL + i + 1).mqtt if t == ORDER_TOPIC]
+    assert [m['orderId'] for m in again] == [order['orderId']]  # 같은 orderId로 다시
+    assert again[0]['headerId'] == order['headerId'] + 1
+    assert task.state == T.DISPATCHED and task.attempts == 1
+    assert core.world.agent.auto_recovery_used == 0 and not task.fail_reason
+
+
+def test_issue_265_lost_order_after_reconnect_swap_finishes_without_user():
+    """이슈 재현을 메모리 루프로: 첫 order가 연결 없음으로 사라짐 → 다음 tick 다시 → 교체 끝까지."""
+    from test_fakes import Loop
+    loop = Loop()
+    loop.cmd('START')
+    dropped = []
+    real_on_order = loop.amr.on_order
+
+    def flaky(msg):                                    # 첫 order만 「연결 없음」으로 못 보냄
+        if not dropped:
+            dropped.append(msg['orderId'])
+            loop.core.on_unsent(ORDER_TOPIC, msg, loop.t * SEC)
+            return
+        real_on_order(msg)
+    loop.amr.on_order = flaky
+    loop.run(150, until=lambda lp: lp.world.place_table['BOLT_A'].pallet_id == 'P4'
+             and lp.world.pallets['P1'].state == 'EMPTY_READY'
+             and (lp.world.pallets['P1'].slot_id or '').startswith('STORE'))
+    assert dropped and loop.world.place_table['BOLT_A'].pallet_id == 'P4'
+    assert not [t for t in loop.world.tasks.values() if t.state == T.BLOCKED]
+    assert all(t.attempts == 1 for t in loop.world.tasks.values() if t.state == T.SUCCEEDED)
+
+
+def test_issue_265_unsent_stop_charging_is_resent_next_tick(core):
+    cmd(core, 'START')
+    core.world.amr_low['amr_1'] = True
+    count(core, 'P1', 10, 1)
+    sent = []
+    for i in range(1, 5):
+        alive(core, i * SEC, soc=0.45, charging=True, last_node='n_charger_1')
+        for t, m in core.tick(i * SEC, WALL + i).mqtt:
+            if t.endswith('/instantActions'):
+                sent.append(i)
+                core.on_unsent(t, m, i * SEC)                  # 연결이 없어 못 보냄
+    assert sent == [3, 4]                                      # 3 s 막음 없이 다음 tick에 다시
