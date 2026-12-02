@@ -1,23 +1,42 @@
-"""중앙 에이전트 ROS 2 노드 (골격).
+"""중앙 에이전트 ROS 2 노드 (E 상세설계 §3, 작업계획 12/5).
 
-설정에서 세계 상태를 만들고, tick마다 planner.decide → apply를 돈다(결정은 로그로만).
-입력 어댑터(get_run·BinCount·VDA state)와 출력 어댑터(놓을 상자 표·잠금·VDA order·상태)는
-작업계획 12/5~12/6에 붙인다(E 상세설계 §3). 운전 상태가 OFF라 지금은 결정이 없다.
+판단·변환은 core.AgentCore(ROS·MQTT 없음, 단위 시험)에 있고, 이 파일은 연결만 한다.
+- MQTT(paho-mqtt 1.6): VDA state·connection 구독, order·instantActions 발행,
+  화면 명령(eyetoarm/agent/command) 받고 응답·상태 스냅샷(retained) 발행.
+- ROS: C BinCount 구독, C ~/get_run 주기 조회, C ~/set_sort_plan 호출,
+  교대 구역 잠금 서비스, 놓을 상자 표·잠금 상태 발행.
 
-실행:  ros2 run central_agent agent_node
+스레드: paho 콜백은 받은 메시지를 큐에 넣기만 한다. 세계 상태는 ROS 실행기 스레드에서만 바꾼다.
+시간: 판단은 노드 시계(use_sim_time이면 SIM_TIME), VDA timestamp·wall_ns만 벽시계.
+
+실행:  ros2 run central_agent agent_node --ros-args -p use_sim_time:=true
        ros2 run central_agent agent_node --ros-args -p run_once:=true   # 첫 tick 뒤 끝냄(확인용)
 """
 
 from __future__ import annotations
 
+import json
+import queue
+import time
 from pathlib import Path
 
 import rclpy
+from eyetoarm_interfaces.msg import (
+    BinCount, PlaceTable, PlaceTableEntry, SortPlanEntry, ZoneLockState,
+)
+from eyetoarm_interfaces.srv import GetSortRun, SetSortPlan, ZoneLock
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
-from central_agent import planner
 from central_agent.config import AgentConfig, ConfigError, load_config
+from central_agent.core import AgentCore
 from central_agent.registry import build_world
+
+try:
+    import paho.mqtt.client as mqtt
+except ImportError:  # 시험·확인용으로 MQTT 없이도 뜨게
+    mqtt = None
 
 
 def _default_config_dir() -> str:
@@ -28,32 +47,190 @@ def _default_config_dir() -> str:
         return str(Path(__file__).resolve().parent.parent / 'config')
 
 
+def ros_to_dict(msg) -> dict:
+    return {name: getattr(msg, name) for name in msg.get_fields_and_field_types()}
+
+
+def _latched(depth: int = 1) -> QoSProfile:
+    return QoSProfile(depth=depth, reliability=ReliabilityPolicy.RELIABLE,
+                      durability=DurabilityPolicy.TRANSIENT_LOCAL)
+
+
 class CentralAgentNode(Node):
     def __init__(self) -> None:
         super().__init__('central_agent')
         config_dir = self.declare_parameter('config_dir', _default_config_dir()).value
         self._run_once = bool(self.declare_parameter('run_once', False).value)
         self.config: AgentConfig = load_config(config_dir)
-        self.world = build_world(self.config)
-        self.params = planner.Params.from_config(self.config)
+        self.core = AgentCore(self.config, build_world(self.config))
+        a, r = self.config.agent, self.config.agent['ros']
+        self._inbox: queue.Queue[tuple[str, bytes]] = queue.Queue()
+
+        # ROS 입력
+        self.create_subscription(BinCount, r['bin_count_topic'], self._on_bin_count,
+                                 _latched(int(r['bin_count_depth'])))
+        self._get_run = self.create_client(GetSortRun, r['get_run_service'])
+        self._set_plan = self.create_client(SetSortPlan, r['set_sort_plan_service'])
+        self._get_run_pending = False
+        self.create_service(ZoneLock, r['zone_lock_service'], self._on_zone_lock)
+        # ROS 출력
+        self._pub_table = self.create_publisher(PlaceTable, r['place_table_topic'], _latched())
+        self._pub_lock = self.create_publisher(ZoneLockState, r['zone_lock_state_topic'],
+                                               _latched(max(1, len(self.core.world.zone_locks))))
+
+        self._mqtt = self._start_mqtt(a['mqtt'])
+
         self._ticks = 0
+        self.create_timer(0.05, self._drain_inbox)
+        self.create_timer(float(a['get_run_poll_period_s']), self._poll_get_run)
+        self.create_timer(float(a['place_table_republish_s']), self._publish_table_and_locks)
+        self._tick_timer = self.create_timer(float(a['tick_period_s']), self._on_tick)
         self.get_logger().info(f'central_agent 시작 (설정 {config_dir}): {self.config.summary()}')
-        self._timer = self.create_timer(float(self.config.agent['tick_period_s']), self._on_tick)
+
+    # ---- MQTT ----
+
+    def _start_mqtt(self, m: dict):
+        if mqtt is None:
+            self.get_logger().warn('paho-mqtt 없음: VDA·화면 연결 없이 실행')
+            return None
+        client = mqtt.Client(client_id='central_agent', clean_session=True)
+        client.on_connect = self._mqtt_on_connect
+        client.on_message = lambda _c, _u, msg: self._inbox.put((msg.topic, msg.payload))
+        client.reconnect_delay_set(min_delay=1, max_delay=10)
+        client.connect_async(str(m['host']), int(m['port']), keepalive=30)
+        client.loop_start()
+        return client
+
+    def _mqtt_on_connect(self, client, _userdata, _flags, rc) -> None:
+        if rc != 0:
+            self.get_logger().error(f'MQTT 연결 실패 rc={rc}')
+            return
+        topics = [self.core.command_topic] + self.core.vda_subscriptions()
+        for t in topics:
+            client.subscribe(t, qos=1 if t == self.core.command_topic else 0)
+        self.get_logger().info(f'MQTT 연결됨, 구독 {topics}')
+
+    def _mqtt_publish(self, topic: str, payload: dict, qos: int = 0, retain: bool = False) -> None:
+        if self._mqtt is not None:
+            self._mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos,
+                               retain=retain)
+
+    def _drain_inbox(self) -> None:
+        """paho가 받아 둔 메시지를 실행기 스레드에서 처리한다(명령은 바로 응답)."""
+        now = self._now()
+        while True:
+            try:
+                topic, raw = self._inbox.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                msg = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                self.get_logger().warn(f'JSON 아님, 버림: {topic}')
+                msg = None
+            if topic == self.core.command_topic:
+                reply = self.core.on_command(msg, now, time.time())
+                self._mqtt_publish(self.core.reply_topic, reply, qos=1)
+                self.get_logger().info(f'명령 {msg} → {reply}')
+                self._publish_status()
+            elif msg is not None:
+                problem = self.core.on_vda(topic, msg, now)
+                if problem:
+                    self.get_logger().warn(problem)
+
+    # ---- ROS 입력 ----
+
+    def _on_bin_count(self, msg: BinCount) -> None:
+        res = self.core.on_bin_count(ros_to_dict(msg))
+        if res.anomaly:
+            self.get_logger().warn(f'개수 이상 {msg.bin_id} seq={msg.seq}: {res.reason}')
+
+    def _poll_get_run(self) -> None:
+        if self._get_run_pending or not self._get_run.service_is_ready():
+            return
+        self._get_run_pending = True
+        self._get_run.call_async(GetSortRun.Request()).add_done_callback(self._on_get_run)
+
+    def _on_get_run(self, future) -> None:
+        self._get_run_pending = False
+        resp = future.result()
+        if resp is not None:
+            self.core.on_get_run(ros_to_dict(resp), self._now())
+
+    def _on_zone_lock(self, req, resp):
+        r = self.core.on_zone_lock(ros_to_dict(req), self._now())
+        resp.granted, resp.lease_id, resp.lease_until_ns = r.granted, r.lease_id, r.lease_until_ns
+        resp.holder, resp.reason = r.holder, r.reason
+        self._publish_table_and_locks()
+        return resp
+
+    # ---- tick ----
 
     def _on_tick(self) -> None:
         self._ticks += 1
-        now_ns = self.get_clock().now().nanoseconds
-        decisions = planner.decide(self.world, now_ns, self.params)
-        planner.apply(self.world, decisions, now_ns, self.params)
-        for d in decisions:
-            self.get_logger().info(f'결정 {d.kind} {d.task_id or d.pallet_id or d.zone_id} '
-                                   f'{d.serial} {d.value}'.rstrip())
+        now = self._now()
+        out = self.core.tick(now, time.time())
+        for topic, payload in out.mqtt:
+            self._mqtt_publish(topic, payload)
+        if out.sort_plan:
+            self._send_sort_plan(out.sort_plan)
+        for line in out.events:
+            self.get_logger().info(line)
+        self._publish_status()
+        self._publish_table_and_locks()
         if self._ticks == 1:
-            self.get_logger().info(f'첫 tick: 운전 상태 {self.world.agent.mode}, '
-                                   f'결정 {len(decisions)}건 (입출력 어댑터는 12/5)')
+            self.get_logger().info(f'첫 tick: 운전 상태 {self.core.world.agent.mode}')
         if self._run_once:
-            self._timer.cancel()
+            self._tick_timer.cancel()
             raise SystemExit(0)
+
+    def _send_sort_plan(self, entries: list[dict]) -> None:
+        if not self._set_plan.service_is_ready():
+            self.get_logger().warn('C ~/set_sort_plan 없음: 다음 tick에 다시 보냄')
+            self._forget_sort_plan(entries)
+            return
+        req = SetSortPlan.Request(initiator='AGENT', entries=[
+            SortPlanEntry(part_class=e['part_class'], action=e['action'],
+                          place_table_generation=e['place_table_generation'])
+            for e in entries])
+        fut = self._set_plan.call_async(req)
+        fut.add_done_callback(lambda f: self._on_sort_plan(f, entries))
+
+    def _on_sort_plan(self, future, entries: list[dict]) -> None:
+        resp = future.result()
+        if resp is None or not resp.accepted:
+            reason = resp.reason if resp is not None else '응답 없음'
+            self.get_logger().warn(f'set_sort_plan 거부 {entries}: {reason} → 다음 tick에 다시')
+            self._forget_sort_plan(entries)
+
+    def _forget_sort_plan(self, entries: list[dict]) -> None:
+        """보내지 못한 계획은 「모름」으로 되돌려 planner가 다시 내게 한다."""
+        for e in entries:
+            self.core.world.sort_plan[e['part_class']] = ''
+
+    # ---- 출력 ----
+
+    def _publish_table_and_locks(self) -> None:
+        now = self._now()
+        t = self.core.place_table(now)
+        self._pub_table.publish(PlaceTable(publish_stamp_ns=t['publish_stamp_ns'], entries=[
+            PlaceTableEntry(**e) for e in t['entries']]))
+        for z in self.core.zone_lock_states(now):
+            self._pub_lock.publish(ZoneLockState(**z))
+
+    def _publish_status(self) -> None:
+        if self._mqtt is not None:
+            snap = self.core.status(self._now(), time.time_ns())
+            self._mqtt_publish(self.core.status_topic, snap, qos=1, retain=True)
+
+    def _now(self) -> int:
+        return self.get_clock().now().nanoseconds
+
+    def destroy_node(self) -> None:
+        if self._mqtt is not None:
+            self._mqtt.loop_stop()
+            self._mqtt.disconnect()
+        super().destroy_node()
 
 
 def main(args: list[str] | None = None) -> None:
@@ -65,7 +242,7 @@ def main(args: list[str] | None = None) -> None:
     except ConfigError as e:
         print(f'central_agent: 설정 오류: {e}')
         raise SystemExit(2) from e
-    except (KeyboardInterrupt, SystemExit):
+    except (KeyboardInterrupt, SystemExit, ExternalShutdownException):
         pass
     finally:
         if node is not None:

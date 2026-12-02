@@ -1,0 +1,209 @@
+"""노드 핵심(core.py) 시험: 화면 명령, VDA·C 입력, tick 출력, 상태 스냅샷 (작업계획 12/5)."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from central_agent.config import load_config
+from central_agent.core import AgentCore
+from central_agent.model import AgentMode as M, AmrView, TaskKind, TaskState as T
+from central_agent.registry import build_world
+from central_agent import tasks
+
+PKG = Path(__file__).resolve().parent.parent
+CONFIG_DIR = PKG / 'config'
+EXAMPLES = PKG.parents[2] / 'docs' / 'protocol' / 'examples' / 'agent_status'
+SEC = 1_000_000_000
+WALL = 1796187600.0
+
+_AMR_SRC = PKG.parent / 'eyetoarm_amr'
+if _AMR_SRC.is_dir():
+    sys.path.insert(0, str(_AMR_SRC))
+amr_vm = pytest.importorskip('eyetoarm_amr.vda_messages')
+BASE = amr_vm.BaseInfo('3.0.0', 'eyetoarm', 'amr_1')
+ORDER_TOPIC = 'vda5050/v3/eyetoarm/amr_1/order'
+
+
+@pytest.fixture
+def core():
+    cfg = load_config(CONFIG_DIR)
+    world = build_world(cfg)
+    world.amrs['amr_1'] = AmrView('amr_1')
+    return AgentCore(cfg, world)
+
+
+def cmd(core, command, now=0, **kw):
+    return core.on_command({'request_id': kw.pop('rid', ''), 'command': command, **kw}, now, WALL)
+
+
+def robot_state(order_id='', last_node='n_park', actions=None, loads=(), soc=0.9,
+                charging=False):
+    snap = {'orderId': order_id, 'orderUpdateId': 0, 'lastNodeId': last_node,
+            'lastNodeSequenceId': 0, 'nodeStates': [], 'edgeStates': [], 'driving': False,
+            'actionStates': [{'actionId': k, 'actionType': k.split('/')[-1], 'actionStatus': v}
+                             for k, v in (actions or {}).items()], 'errors': []}
+    return amr_vm.build_state(0, '2026-12-02T00:00:00.000Z', BASE, snap,
+                              loads=[{'loadId': x} for x in loads],
+                              power=amr_vm.power_supply(soc, charging),
+                              position=amr_vm.mobile_robot_position(0.0, -3.0, 0.0, 'map', True))
+
+
+def alive(core, now, **state_kw):
+    """분류 팔 조회·로봇 state가 막 들어온 것처럼."""
+    core.on_get_run({'active': True, 'locked': False}, now)
+    assert core.on_vda('vda5050/v3/eyetoarm/amr_1/state', robot_state(**state_kw), now) == ''
+
+
+def count(core, pallet_id, n, seq):
+    p = core.world.pallets[pallet_id]
+    return core.on_bin_count({'bin_id': p.bin.bin_id, 'part_class': p.part_class, 'count': n,
+                              'seq': seq, 'place_table_generation':
+                              core.world.place_table[p.part_class].generation, 'run_epoch': 1})
+
+
+# ---- 화면 명령 (EC-01) ----
+
+def test_mode_commands_and_bad_state(core):
+    r = cmd(core, 'START', rid='a')
+    assert (r['accepted'], r['mode'], r['run_id']) == (True, M.RUNNING, 'RUN-20261202-01')
+    assert cmd(core, 'START')['reason'] == 'BAD_STATE'
+    assert cmd(core, 'PAUSE')['mode'] == M.PAUSED
+    assert cmd(core, 'PAUSE')['reason'] == 'BAD_STATE'
+    assert cmd(core, 'RESUME')['mode'] == M.RUNNING
+    assert cmd(core, 'STOP')['mode'] == M.STOPPING
+    assert cmd(core, 'NOPE')['reason'] == 'BAD_COMMAND'
+    assert core.on_command('not json object', 0, WALL)['reason'] == 'BAD_COMMAND'
+
+
+def test_same_request_id_runs_once(core):
+    first = cmd(core, 'START', rid='gui-1')
+    cmd(core, 'STOP')
+    again = cmd(core, 'START', rid='gui-1')           # 다시 보냄: 실행하지 않고 처음 응답
+    assert again == first and core.world.agent.mode == M.STOPPING
+
+
+def test_set_max_count_and_auto_recovery(core):
+    assert cmd(core, 'SET_MAX_COUNT', part_class='BOLT_A', max_count=8)['accepted']
+    assert core.world.thresholds['BOLT_A'].max_count == 8
+    assert cmd(core, 'SET_MAX_COUNT', part_class='BOLT_A', max_count=0)['reason'] == 'BAD_VALUE'
+    assert cmd(core, 'SET_MAX_COUNT', part_class='SCREW',
+               max_count=5)['reason'] == 'UNKNOWN_PART_CLASS'
+    assert cmd(core, 'SET_MAX_COUNT', part_class='NUT',
+               max_count='5')['reason'] == 'BAD_COMMAND'
+    assert cmd(core, 'SET_AUTO_RECOVERY', flag=True)['accepted'] and core.world.agent.auto_recovery
+    assert cmd(core, 'SET_AUTO_RECOVERY', flag='yes')['reason'] == 'BAD_COMMAND'
+
+
+def test_retry_and_cancel_blocked_tasks(core):
+    w = core.world
+    a = tasks.new_task(w, TaskKind.GO_TO, 6, 0, to_slot='PARK', state=T.BLOCKED)
+    b = tasks.new_task(w, TaskKind.GO_TO, 6, 0, to_slot='PARK', state=T.BLOCKED)
+    assert cmd(core, 'RETRY', task_id=a.task_id)['accepted'] and a.state == T.PENDING
+    assert cmd(core, 'CANCEL', task_id=b.task_id)['accepted'] and b.state == T.CANCELED
+    assert cmd(core, 'RETRY', task_id=b.task_id)['reason'] == 'BAD_STATE'
+    assert cmd(core, 'RETRY', task_id='T99')['reason'] == 'UNKNOWN_TASK'
+
+
+# ---- 입력 ----
+
+def test_bad_vda_message_is_logged_not_applied(core):
+    assert 'actionStates' in core.on_vda('vda5050/v3/eyetoarm/amr_1/state',
+                                         {'serialNumber': 'amr_1'}, 1)
+    assert core.world.amrs['amr_1'].last_seen_ns is None
+
+
+def test_zone_lock_service(core):
+    r = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'ACQUIRE'}, SEC)
+    assert r.reason == 'AGENT_OFF'                    # 물류 연동이 꺼져 있으면 허가 안 함
+    cmd(core, 'START')
+    r = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'ACQUIRE'}, SEC)
+    assert r.granted
+    r2 = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'RELEASE',
+                            'lease_id': r.lease_id}, SEC)
+    assert r2.granted and core.world.zone_locks['HANDOVER'].holder == 'NONE'
+
+
+# ---- tick: 꽉 참 → 표에서 내림·HOLD → order → state로 성공 ----
+
+def test_full_bin_sends_hold_and_valid_order_then_succeeds(core):
+    cmd(core, 'START')
+    now = SEC
+    alive(core, now)
+    assert count(core, 'P1', 10, 1).applied
+    sent, plans = [], []
+    for i in range(1, 6):
+        now = (1 + i) * SEC
+        alive(core, now)
+        out = core.tick(now, WALL + i)
+        sent += [m for t, m in out.mqtt if t == ORDER_TOPIC]
+        plans += out.sort_plan
+    assert {'part_class': 'BOLT_A', 'action': 'HOLD', 'place_table_generation': 2} in plans
+    first = sent[0]
+    amr_vm.validate_order(first)                      # 로봇 쪽 형식 검사 통과
+    oid = first['orderId']
+    task = core.world.tasks[oid.split('#')[0]]
+    assert task.state == T.DISPATCHED and first['headerId'] == 0
+    nodes = [n['nodeId'] for n in first['nodes']]
+    acts = {a['actionId']: 'FINISHED' for n in first['nodes'] for a in n['actions']}
+    now += SEC
+    alive(core, now, order_id=oid, last_node=nodes[-1], actions=acts)
+    out = core.tick(now, WALL + 10)
+    assert task.state == T.SUCCEEDED
+    assert any(f'작업 {task.task_id} SUCCEEDED' in e for e in out.events)
+
+
+def test_order_build_error_fails_task(core):
+    cmd(core, 'START')
+    core.world.pallets['P4'].load_id = 'bad id'       # 미리 가져다 두기 대상 파레트
+    alive(core, SEC)
+    count(core, 'P1', 7, 1)                           # 꽉 참에 가까움 → P4를 STAGE로
+    events = []
+    for i in range(2, 5):
+        alive(core, i * SEC)
+        events += core.tick(i * SEC, WALL + i).events
+    t = next(t for t in core.world.tasks.values() if t.pallet_id == 'P4')
+    assert t.fail_reason == 'ORDER_BUILD_ERROR' and t.state in (T.FAILED, T.BLOCKED)
+    assert any('order 못 만듦' in e for e in events)
+
+
+def test_stop_charging_is_not_resent_every_tick(core):
+    cmd(core, 'START')
+    core.world.amr_low['amr_1'] = True
+    count(core, 'P1', 10, 1)
+    topics = []
+    for i in range(1, 7):                            # 로봇이 아직 충전 중이라고 계속 알림
+        alive(core, i * SEC, soc=0.45, charging=True, last_node='n_charger_1')
+        topics += [t for t, _ in core.tick(i * SEC, WALL + i).mqtt]
+    stops = [t for t in topics if t.endswith('/instantActions')]
+    assert len(stops) == 2                            # t=3 s에 보내고, 3 s 뒤(t=6 s)에 다시
+
+
+# ---- 상태 스냅샷 (#244 예시와 같은 모양) ----
+
+def same_shape(a, b, where='status'):
+    """키·값 형이 같은지. 빈 목록은 어떤 목록과도 같다고 본다."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        assert a.keys() == b.keys(), where
+        for k in a:
+            same_shape(a[k], b[k], f'{where}.{k}')
+    elif isinstance(a, list) and isinstance(b, list):
+        if a and b:
+            same_shape(a[0], b[0], f'{where}[0]')
+    else:
+        assert type(a) is type(b), where
+
+
+def test_status_snapshot_matches_published_example(core):
+    cmd(core, 'START')
+    alive(core, SEC)
+    count(core, 'P1', 10, 1)
+    for i in range(2, 5):
+        alive(core, i * SEC)
+        core.tick(i * SEC, WALL + i)
+    snap = core.status(5 * SEC, int((WALL + 5) * 1e9))
+    example = json.loads((EXAMPLES / 'status_running.json').read_text())
+    same_shape(snap, example)
+    assert snap['status_seq'] == 1 and core.status(5 * SEC, 0)['status_seq'] == 2
+    json.dumps(snap)                                  # JSON으로 보낼 수 있음

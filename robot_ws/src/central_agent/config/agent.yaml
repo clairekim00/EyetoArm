@@ -28,12 +28,22 @@ amr:
   order_accept_timeout_s: 10.0     # 임시(한 번 운반 시간을 잰 뒤)
   offline_grace_s: 5.0             # 임시
 
-mqtt:                              # VDA 5050 3.0.0 (계획 §2.8.1). 토픽 앞부분은 EC-02 회신 뒤 바꿈
-  host: localhost
+mqtt:                              # VDA 5050 3.0.0 (계획 §2.8.1). 토픽 앞부분은 EC-02 C 회신으로 확정
+  host: localhost                  # 임시(12/2 안건 #11·#14)
   port: 1883
   interface_name: vda5050
   major_version: v3
   manufacturer: eyetoarm
+  agent_prefix: eyetoarm/agent     # 화면 ↔ E: command·command_reply·status (EC-01 확정)
+
+ros:                               # 이름은 임시(12/2 안건 #2, 담당자 A 구현 #238과 같음)
+  bin_count_topic: /c_sort_goal_receiver/bin_count
+  get_run_service: /c_sort_goal_receiver/get_run
+  set_sort_plan_service: /c_sort_goal_receiver/set_sort_plan
+  place_table_topic: /central_agent/place_table
+  zone_lock_service: /central_agent/zone_lock
+  zone_lock_state_topic: /central_agent/zone_lock_state
+  bin_count_depth: 3               # A 값 「상자 수 이상」(안건 #9)
 
 state_file: data/central_agent/state.json   # §9
 event_log_dir: data/central_agent/logs      # §10
