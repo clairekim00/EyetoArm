@@ -127,6 +127,7 @@ class Pallet:
     bin: Bin
     slot_id: str | None = None      # 자리 위. 로봇 위면 None
     on_robot: str | None = None     # 로봇 serial. 자리 위면 None
+    load_id: str = ''               # VDA loadId = Gazebo 파레트 모델 이름. 비면 pallet_id
 
 
 @dataclass
