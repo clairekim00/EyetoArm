@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import sys
 import time
 
@@ -60,20 +61,21 @@ if not __package__:
 from PySide6.QtCore import QIODevice, QPoint, QPointF, QRect, QSaveFile, QSettings, Qt, QTimer
 from PySide6.QtGui import QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QScrollArea, QStackedWidget,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QScrollArea, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
 from eyetoarm.gui import motion, theme
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY
 from eyetoarm.gui.gz_view_relay import DEFAULT_PORT as VIEW_PORT
+from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
 from eyetoarm.gui.widgets import (
     Card, DisplayStage, KeyHint, NavRail, PageZoom, RingProgress, StageStrip, StatusChip, ThemeWipe, TrafficTable, label, pill,
 )
 from eyetoarm.tcp.protocol import MoveTarget
 
-PAGES = ["조작·설정", "운영 대시보드", "평가·기록"]
+PAGES = ["조작·설정", "운영 대시보드", "물류 관제", "평가·기록"]
 NOT_APPROVED = "TCP 명세 부록 A(분류 명령 개정 제안)가 C 승인 전입니다. 승인 전에는 실제 서버로 보내지 않습니다."
 NO_VALUE = "—"
 ACTION_NAMES = {"START": "START", "STOP": "STOP 정지", "RECOVER": "RECOVER"}
@@ -94,9 +96,12 @@ CHANNEL_NAMES = {"fixed": "탑뷰", "gripper": "그리퍼", "link": "링크"}
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, link, view, demo: bool = False, store=None) -> None:
+    def __init__(self, link, view, demo: bool = False, store=None, agent_status=None) -> None:
         super().__init__()
         self.link, self.view, self.demo = link, view, demo
+        self.agent_status = agent_status
+        self._agent_subscribed = False
+        self._agent_status_seq = -1
         self.store = None if demo else store   # 적용한 서버 주소 저장소(QSettings). 없으면 저장하지 않는다
         self.display = None
         # 3채널 표시 모델: 모의 영상(--demo) 또는 C 3채널 중계(--view relay, RelayViewReceiver)
@@ -184,9 +189,9 @@ class MainWindow(QMainWindow):
         self.stage = DisplayStage(demo=demo)    # 메인 디스플레이. 창에 하나만 있고 화면 사이를 옮겨 다닌다
         self.pages = QStackedWidget()
         self.page_zoom = PageZoom(self.pages)   # 화면 전환 모션(떠나는 화면의 그림이 줌되며 옅어진다)
-        self.key_hint = KeyHint(root)           # 단축키 표시(Ctrl+1~3)
+        self.key_hint = KeyHint(root)           # 단축키 표시(Ctrl+1~4)
         self._page_cards: list[list[QWidget]] = []
-        for build in (self._build_setup_page, self._build_operate_page, self._build_record_page):
+        for build in (self._build_setup_page, self._build_operate_page, self._build_logistics_page, self._build_record_page):
             page, cards = build()
             self.pages.addWidget(page)
             self._page_cards.append(cards)
@@ -233,6 +238,12 @@ class MainWindow(QMainWindow):
         self._update_status()
         self.link.start()
         self.view.start()
+        if self.agent_status is not None:
+            self.agent_status.transport_changed.connect(
+                self._show_agent_transport, Qt.ConnectionType.QueuedConnection)
+            self.agent_status.status_received.connect(
+                self._show_agent_status, Qt.ConnectionType.QueuedConnection)
+            self.agent_status.start()
 
     # ══ 제목줄: 화면 이름 + 분류 조작 버튼 ══════════════════════════════════
 
@@ -512,7 +523,162 @@ class MainWindow(QMainWindow):
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         return scroll, [holder, measure_card, stage_card, count_card, recent_card]
 
-    # ══ 화면 3: 평가·기록 ═══════════════════════════════════════════════════
+    # ══ 화면 3: 물류 관제 ═══════════════════════════════════════════════════
+
+    def _build_logistics_page(self) -> tuple[QWidget, list[QWidget]]:
+        """물류 관제 화면과 모의 모드의 AgentStatus 장면 선택을 구성한다."""
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(10)
+
+        mqtt_enabled = self.agent_status is not None
+        local_demo = self.demo and not mqtt_enabled
+        if local_demo:
+            scene_row = QHBoxLayout()
+            scene_label = label("모의 장면", "Caption")
+            self.logistics_scene = QComboBox()
+            scene_label.setBuddy(self.logistics_scene)
+            self.logistics_scene.setAccessibleName("물류 관제 모의 장면")
+            for name, filename in SCENES:
+                self.logistics_scene.addItem(name, filename)
+            scene_row.addWidget(scene_label)
+            scene_row.addWidget(self.logistics_scene)
+            scene_row.addStretch(1)
+            column.addLayout(scene_row)
+
+        summary = QHBoxLayout()
+        summary.setSpacing(10)
+        data_tag = "MQTT" if mqtt_enabled else "모의" if local_demo else "연동 전"
+        run_card = Card("물류 작업 상태", data_tag)
+        self.logistics_run_value = label("—", "Value")
+        self.logistics_run_value.setAccessibleName("물류 작업 상태 값")
+        run_card.body.addWidget(self.logistics_run_value)
+        self.logistics_status_note = label("작업 상태 데이터 연결 후 표시됩니다.", "Caption", wrap=True)
+        run_card.body.addWidget(self.logistics_status_note)
+
+        connection_card = Card("E 서버 연결")
+        self.logistics_connection_value = label(
+            "브로커 접속 중" if mqtt_enabled else "미연결" if local_demo else "연동 전", "Value", wrap=True)
+        self.logistics_connection_value.setAccessibleName("E 서버 연결 상태")
+        self.logistics_connection_value.setTextFormat(Qt.TextFormat.PlainText)
+        connection_card.body.addWidget(self.logistics_connection_value)
+        if local_demo:
+            connection_card.body.addWidget(label("로컬 JSON 예제 사용", "Caption"))
+        summary.addWidget(run_card, 1)
+        summary.addWidget(connection_card, 1)
+        column.addLayout(summary)
+
+        content = QGridLayout()
+        content.setSpacing(10)
+        map_card = Card("창고 지도", "표시 영역")
+        map_placeholder = QFrame()
+        map_placeholder.setObjectName("Card")
+        map_placeholder.setMinimumHeight(300)
+        map_layout = QVBoxLayout(map_placeholder)
+        map_layout.addStretch(1)
+        map_message = label("지도 데이터가 연결되면 이 영역에 로봇 위치와 경로를 표시합니다.", "Caption", wrap=True)
+        map_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        map_layout.addWidget(map_message)
+        map_layout.addStretch(1)
+        map_card.body.addWidget(map_placeholder, 1)
+
+        tasks_card = Card("작업 목록", data_tag)
+        self.logistics_tasks = label("작업 정보 연결 후 목록을 표시합니다.", "Caption", wrap=True)
+        tasks_card.body.addWidget(self.logistics_tasks)
+        tasks_card.body.addStretch(1)
+
+        bins_card = Card("적재함 현황", data_tag)
+        bins_card.body.addWidget(label("현재 개수 / 최대 개수", "Caption"))
+        self.logistics_bin_count = label("— / —", "Caption", wrap=True)
+        self.logistics_bin_count.setAccessibleName("현재 적재량과 최대 적재량")
+        bins_card.body.addWidget(self.logistics_bin_count)
+        bins_card.body.addStretch(1)
+
+        content.addWidget(map_card, 0, 0, 2, 1)
+        content.addWidget(tasks_card, 0, 1)
+        content.addWidget(bins_card, 1, 1)
+        content.setColumnStretch(0, 3)
+        content.setColumnStretch(1, 2)
+        content.setRowStretch(0, 1)
+        content.setRowStretch(1, 1)
+        column.addLayout(content, 1)
+
+        alerts_card = Card("알림", data_tag)
+        self.logistics_alerts = label("알림 데이터 연결 후 표시합니다.", "Caption", wrap=True)
+        alerts_card.body.addWidget(self.logistics_alerts)
+        alerts_card.body.addStretch(1)
+        alerts_card.setMinimumHeight(110)
+        column.addWidget(alerts_card)
+
+        for value in (self.logistics_run_value, self.logistics_status_note, self.logistics_tasks,
+                      self.logistics_bin_count, self.logistics_alerts):
+            value.setTextFormat(Qt.TextFormat.PlainText)
+        if local_demo:
+            self.logistics_scene.currentIndexChanged.connect(self._show_logistics_example)
+            self._show_logistics_example()
+
+        scroll = QScrollArea()
+        scroll.setWidget(page)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        return scroll, [run_card, connection_card, map_card, tasks_card, bins_card, alerts_card]
+
+    def _show_logistics_example(self) -> None:
+        filename = self.logistics_scene.currentData()
+        try:
+            display = load_example(filename)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.logistics_status_note.setText(f"{filename} 예제를 읽을 수 없습니다. {error}")
+            self.logistics_status_note.show()
+            self._clear_logistics_data()
+            return
+        self.logistics_status_note.hide()
+        self._render_logistics(display)
+
+    def _show_agent_transport(self, subscribed: bool, message: str) -> None:
+        self._agent_subscribed = subscribed
+        self.logistics_connection_value.setText(message)
+        self.logistics_status_note.setText("새 상태 수신 대기" if subscribed else "물류 상태 미확인")
+        self.logistics_status_note.show()
+        self._clear_logistics_data()
+
+    def _show_agent_status(self, payload: bytes, retained: bool) -> None:
+        if not self._agent_subscribed:
+            return
+        try:
+            status = json.loads(payload.decode("utf-8"))
+            sequence = status["status_seq"]
+            if type(sequence) is not int or sequence < 0:
+                raise ValueError("잘못된 status_seq")
+            if sequence <= self._agent_status_seq:
+                return
+            display = LogisticsDisplay.from_status(status)
+        except (ValueError, KeyError, TypeError) as error:
+            self.logistics_status_note.setText(f"잘못된 상태 메시지 · {error}")
+            self.logistics_status_note.show()
+            return
+        self._agent_status_seq = sequence
+        self.logistics_connection_value.setText("브로커 연결됨 · 상태 수신 이력 있음")
+        source = "브로커 보관 상태 · 새 상태 수신 대기" if retained else "AgentStatus 수신"
+        self.logistics_status_note.setText(f"{source} · 순번 {sequence}")
+        self.logistics_status_note.show()
+        self._render_logistics(display)
+
+    def _clear_logistics_data(self) -> None:
+        for value in (self.logistics_run_value, self.logistics_tasks,
+                      self.logistics_bin_count, self.logistics_alerts):
+            value.setText(NO_VALUE)
+
+    def _render_logistics(self, display: LogisticsDisplay) -> None:
+        self.logistics_run_value.setText(display.mode)
+        self.logistics_tasks.setText("\n".join(display.tasks) or "표시할 작업이 없습니다.")
+        self.logistics_bin_count.setText("\n".join(display.bins) or "표시할 적재함이 없습니다.")
+        self.logistics_alerts.setText("\n".join(display.alerts) or "표시할 알림이 없습니다.")
+
+    # ══ 화면 4: 평가·기록 ═══════════════════════════════════════════════════
 
     def _build_record_page(self) -> tuple[QWidget, list[QWidget]]:
         page = QWidget()
@@ -1464,6 +1630,8 @@ class MainWindow(QMainWindow):
         """[자원 정리] 이 창이 만든 타이머·소켓만 닫는다. C 서버·Gazebo·중계 프로세스는 건드리지 않는다."""
         self._refresh.stop()
         self._export_timer.stop()
+        if self.agent_status is not None:
+            self.agent_status.stop()
         self._stop_cycle("창 닫기")
         if self._csv_file is not None:
             self._csv_file.cancelWriting()
@@ -1516,10 +1684,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="중계 숫자 IP. 생략하면 relay 는 명령 서버 주소(--host 또는 client.json), camera 는 127.0.0.1")
     parser.add_argument("--view-port", type=int, default=None,
                         help=f"중계 포트 (기본: camera {VIEW_PORT}, relay {RELAY_PORT})")
-    parser.add_argument("--demo", action="store_true", help="모의 분류 조작·상태·화면 확인. 소켓을 열지 않음")
+    parser.add_argument("--demo", action="store_true", help="분류 조작·상태·화면을 로컬에서 모의 실행")
+    parser.add_argument("--mqtt-status", action="store_true", help="MQTT에서 E 상태 토픽을 구독")
+    parser.add_argument("--mqtt-host", default="127.0.0.1", help="MQTT 브로커 주소")
+    parser.add_argument("--mqtt-port", type=int, default=1883, help="MQTT 브로커 포트")
     parser.add_argument("--tcp-version", choices=("1.1", "1.2"), default=None,
                         help="명령 TCP 버전. 실제 모드 기본 1.2(START/STOP/E-STOP/RECOVER 실행 제어, 서버 1.2 필요). "
-                             "1.1 은 수동 MOVE/CANCEL 기존 경로. --demo 는 소켓을 쓰지 않음")
+                             "1.1 은 수동 MOVE/CANCEL 기존 경로. --demo 는 분류 TCP를 사용하지 않음")
     parser.add_argument("--no-motion", action="store_true", help="모션 줄이기 상태로 시작")
     parser.add_argument("--no-cover", action="store_true", help="표지 화면(UR5e 인사) 없이 바로 대시보드를 연다")
     parser.add_argument("--theme", choices=tuple(theme.PALETTES), default=None,
@@ -1532,10 +1703,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stable-count", type=int, default=3, help="동일 상태 반복 표시 억제 횟수 (기본 3)")
     parser.add_argument("--stable-ms", type=int, default=5000, help="동일 상태 반복 표시 억제 시간 ms (기본 5000)")
     args = parser.parse_args(argv)
+    agent_status = None
+    if args.mqtt_status:
+        if not args.mqtt_host.strip() or not 1 <= args.mqtt_port <= 65535:
+            parser.error("MQTT 브로커 주소와 포트(1~65535)를 확인하세요")
+        try:
+            from eyetoarm.gui.agent_mqtt import AgentStatusSubscriber
+        except ImportError:
+            parser.error("--mqtt-status 사용 환경에 paho-mqtt 2.x가 필요합니다")
     if args.stable_count < 1 or args.stable_ms < 0:
         parser.error("stable-count는 1 이상, stable-ms는 0 이상이어야 합니다")
     if args.demo and args.tcp_version == "1.2":
-        parser.error("--demo 는 소켓을 쓰지 않으므로 --tcp-version 1.2 와 함께 쓸 수 없습니다")
+        parser.error("--demo 는 분류 TCP를 사용하지 않으므로 --tcp-version 1.2 와 함께 쓸 수 없습니다")
     if args.tcp_version is None:   # 생략 시 실제 모드는 1.2, 모의는 소켓이 없으므로 1.1 값 그대로(사용하지 않음)
         args.tcp_version = "1.1" if args.demo else "1.2"
     if not args.demo and args.view != "window":   # 창·소켓을 만들기 전에 중계 주소를 검사한다
@@ -1588,7 +1767,9 @@ def main(argv: list[str] | None = None) -> int:
             from eyetoarm.gui.relay_view import RelayViewReceiver
             # C 영상 중계는 보통 명령 서버와 같은 C PC 에서 돈다. 따로 주면 그 주소를 쓴다
             view = RelayViewReceiver(args.view_host or link.host, args.view_port or RELAY_PORT)
-    window = MainWindow(link, view, demo=args.demo, store=store)
+    if args.mqtt_status:
+        agent_status = AgentStatusSubscriber(args.mqtt_host, args.mqtt_port)
+    window = MainWindow(link, view, demo=args.demo, store=store, agent_status=agent_status)
     window.set_theme_fx(str(store.value("theme_fx", "ink")), save=False)
     window.show()
     if args.page != 1:

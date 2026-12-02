@@ -1,7 +1,7 @@
 """D 운영 GUI 화면 부품. 통신을 모른다. 값을 받아 그리기만 한다.
 
 ┌─ 부품과 연동 파트 ─────────────────────────────────────────────────────────┐
-│ NavRail       상단 화면 선택(조작·설정 / 운영 대시보드 / 평가·기록)   [D]    │
+│ NavRail       상단 화면 선택(조작·설정 / 운영 대시보드 / 물류 관제 / 평가·기록) [D]│
 │ StatusChip    상단 상태띠 한 칸                                      [C 값]  │
 │ DisplayView   영상 표시면. 메인 = Gazebo 로봇 화면                   [D 임시]│
 │               보조 2칸 = 그리퍼·링크 영상 자리                       [C 예정]│
@@ -298,12 +298,12 @@ class Card(QFrame):
 class NavRail(QFrame):
     """화면 선택 띠(창 맨 위 한 줄). 캡슐 안의 흰 알약이 누른 탭으로 미끄러져 간다(theme.MS_NAV).
 
-    사용자 지정 2026-11-20: 참고 릴스처럼 좌측 세로 목록을 상단 탭으로 옮겼다. 고르는 방법(클릭·Ctrl+1~3)과
+    사용자 지정 2026-11-20: 참고 릴스처럼 좌측 세로 목록을 상단 탭으로 옮겼다. 고르는 방법(클릭·Ctrl+1~N)과
     신호(selected)는 그대로다. 이름 NavRail 은 다른 코드가 쓰고 있어 그대로 둔다.
     """
 
     selected = Signal(int)
-    shortcut_used = Signal(int)   # Ctrl+1~3 으로 골랐다. 창이 단축키 표시(KeyHint)를 띄운다
+    shortcut_used = Signal(int)   # Ctrl+1~N 으로 골랐다. 창이 단축키 표시(KeyHint)를 띄운다
 
     def __init__(self, items: list[str]) -> None:
         super().__init__()
