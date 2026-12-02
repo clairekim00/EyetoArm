@@ -118,3 +118,23 @@ def test_success_into_occupied_slot_raises(world):
                        from_slot='STORE_1', to_slot='STORE_2', target_state=P.EMPTY_READY)
     with pytest.raises(RegistryError):
         tasks.assign(world, t, 'amr_1', 1)              # P5가 있는 자리는 예약도 안 됨
+
+
+def test_charge_success_clears_reservation_for_next_charge(world):
+    for _ in range(2):                                  # 두 번째 충전도 같은 자리를 예약할 수 있음
+        t = tasks.new_task(world, TaskKind.CHARGE, Priority.CHARGE, 0, to_slot='CHARGER_1')
+        tasks.assign(world, t, 'amr_1', 1)
+        tasks.dispatch(t, 2)
+        tasks.mark_running(t, 3)
+        tasks.succeed(world, t, 4)
+        assert world.slots['CHARGER_1'].reserved_by is None
+        assert world.slots['CHARGER_1'].occupied_by is None
+
+
+def test_failed_task_can_be_canceled_when_stopping(world):
+    t = staging_task(world)
+    tasks.assign(world, t, 'amr_1', 1)
+    tasks.dispatch(t, 2)
+    tasks.fail(world, t, 3, 'DOCKING_FAILED')
+    tasks.cancel(world, t, 4, 'STOPPING')
+    assert t.state == T.CANCELED and t.finished_ns == 4

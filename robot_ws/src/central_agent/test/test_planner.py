@@ -65,6 +65,9 @@ class Sim:
             ds = decide(w, self.now, prm)
             apply(w, ds, self.now, prm)
             self.log += [(self.now // SEC, d) for d in ds]
+            for d in ds:
+                if d.kind == D.STOP_CHARGING:
+                    w.amrs[d.serial].charging = False
             self._robot()
             self._arm()
 
@@ -315,14 +318,37 @@ def test_carrying_robot_does_not_go_charge_mid_transport():
 
 # ---- 교대 구역 잠금 (§7) ----
 
-def test_lock_priority_switches_to_amr_on_near_full():
+def test_lock_priority_switches_to_amr_on_full_not_near_full():
     sim = Sim()
     sim.tick()
     assert sim.lock.priority == Holder.ARM
-    sim.count('P2', 7)
+    sim.count('P2', 7)                               # 꽉 참에 가까움: 미리 가져다 두기는 구역 밖
+    sim.tick(3)
+    assert sim.lock.priority == Holder.ARM
+    assert any(t.to_slot == 'STAGE_BOLT_B' for t in sim.world.tasks.values())
+    sim.count('P2', 10)
     sim.tick()
     assert sim.lock.priority == Holder.AMR
     assert [d.value for d in sim.kinds(D.SET_LOCK_PRIORITY)] == [Holder.AMR]
+
+
+def test_lock_priority_follows_real_zone_task():
+    sim = Sim(robot=False)                           # 배정 없이 작업만 있음
+    tasks.new_task(sim.world, TaskKind.GO_TO, Priority.PARK, 0, to_slot='PARK',
+                   zone_id='HANDOVER')
+    sim.tick()
+    assert sim.lock.priority == Holder.AMR
+
+
+def test_lock_priority_back_to_arm_while_nut_swap_waits_for_user():
+    sim = Sim()
+    sim.count('P3', 10)
+    sim.tick(4)
+    rm = next(t for t in sim.world.tasks.values() if t.to_slot == 'DRAIN')
+    assert rm.state == T.BLOCKED
+    assert Holder.AMR in [d.value for d in sim.kinds(D.SET_LOCK_PRIORITY)]
+    assert sim.lock.priority == Holder.ARM            # 사용자 대기 동안 분류 팔을 굶기지 않음
+    assert sim.lock.holder == Holder.ARM
 
 
 def test_arm_lock_is_not_taken_away():
@@ -389,3 +415,99 @@ def test_stopping_cancels_pending_and_turns_off():
     sim.tick()
     assert all(t.state == T.CANCELED for t in sim.world.tasks.values())
     assert sim.world.agent.mode == AgentMode.OFF
+
+
+# ---- 12/3: PAUSED·STOPPING 중 실패, 충전 중 끼워 넣기 ----
+
+def _running_task(sim):
+    sim.robot_ok = False
+    sim.count('P1', 7)
+    sim.tick(3)
+    t = next(iter(sim.world.tasks.values()))
+    tasks.mark_running(t, sim.now)
+    return t
+
+
+def test_failed_task_is_blocked_while_paused():
+    sim = Sim()
+    t = _running_task(sim)
+    sim.world.agent.mode = AgentMode.PAUSED
+    tasks.fail(sim.world, t, sim.now, 'DOCKING_FAILED')
+    sim.tick()
+    assert t.state == T.BLOCKED and t.fail_reason == 'DOCKING_FAILED'
+    assert [d.kind for n, d in sim.log if n == sim.now // SEC] == [D.BLOCK_TASK]  # 그 밖은 없음
+
+
+def test_failed_task_is_blocked_while_arm_is_stale():
+    sim = Sim()
+    t = _running_task(sim)
+    tasks.fail(sim.world, t, sim.now, 'DOCKING_FAILED')
+    sim.world.arm.last_seen_ns = sim.now - 10 * SEC
+    ds = decide(sim.world, sim.now, PRM)
+    assert [d.kind for d in ds] == [D.BLOCK_TASK]
+
+
+def test_stopping_cancels_failed_task_and_goes_off():
+    sim = Sim()
+    t = _running_task(sim)
+    tasks.fail(sim.world, t, sim.now, 'DOCKING_FAILED')
+    sim.world.agent.mode = AgentMode.STOPPING
+    sim.tick()
+    assert t.state == T.CANCELED
+    assert sim.world.agent.mode == AgentMode.OFF
+
+
+def test_stopping_blocks_failed_task_that_holds_pallet():
+    sim = Sim()
+    t = _running_task(sim)
+    tasks.mark_attached(sim.world, t)
+    tasks.fail(sim.world, t, sim.now, 'NAVIGATION_FAILED')
+    sim.world.agent.mode = AgentMode.STOPPING
+    sim.tick()
+    assert t.state == T.BLOCKED                       # 든 파레트는 사용자 복구
+    assert sim.world.agent.mode == AgentMode.OFF
+
+
+def _charging_sim(soc):
+    sim = Sim(soc=soc)
+    w, v = sim.world, sim.world.amrs['amr_1']
+    ch = w.slots['CHARGER_1']
+    v.x, v.y, v.last_node_id, v.charging = ch.x, ch.y, ch.vda_node_id, True
+    w.amr_low['amr_1'] = True                         # 낮음으로 충전하러 왔음
+    return sim
+
+
+def test_full_swap_interrupts_charging():
+    sim = _charging_sim(45.0)
+    sim.count('P1', 10)
+    sim.tick(4)                                       # 꽉 참 → 빼기 작업 → 충전 멈춤 → 배정
+    stops = sim.kinds(D.STOP_CHARGING)
+    assert [d.value for d in stops] == ['SWAP_WAITING']
+    first = sim.world.tasks[sim.kinds(D.ASSIGN)[0].task_id]
+    assert first.priority == Priority.SWAP and first.kind == TaskKind.MOVE_PALLET
+    sim.tick(30)
+    assert sim.world.place_table['BOLT_A'].active          # 교체 끝남
+    stage = next(t for t in sim.world.tasks.values() if t.to_slot == 'STAGE_BOLT_A')
+    assert stage.state == T.CANCELED                       # 셀이 먼저 비어 P4는 셀로 바로
+    assert sim.world.place_table['BOLT_A'].pallet_id == 'P4'
+    assert any(t.kind == TaskKind.CHARGE and t.state == T.SUCCEEDED
+               for t in sim.world.tasks.values())          # 그 뒤 다시 충전하러 감
+
+
+def test_near_full_staging_does_not_interrupt_charging():
+    sim = _charging_sim(45.0)
+    sim.count('P1', 7)
+    sim.tick(3)
+    assert not sim.kinds(D.STOP_CHARGING)
+    assert not sim.kinds(D.ASSIGN)
+
+
+@pytest.mark.parametrize('soc,prm', [
+    (29.0, PRM),                                      # 낮음 기준(30) 밑
+    (45.0, replace(PRM, drive_pct_per_m=5.0)),        # 운반 뒤 위험 기준(15) 밑
+])
+def test_full_swap_does_not_interrupt_charging_without_battery(soc, prm):
+    sim = _charging_sim(soc)
+    sim.count('P1', 10)
+    sim.tick(3, prm=prm)
+    assert not sim.kinds(D.STOP_CHARGING)

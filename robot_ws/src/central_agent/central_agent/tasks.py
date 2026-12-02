@@ -15,7 +15,7 @@ ALLOWED = {
     T.WAIT_LOCK: {T.DISPATCHED, T.PENDING, T.CANCELED},
     T.DISPATCHED: {T.RUNNING, T.FAILED},
     T.RUNNING: {T.SUCCEEDED, T.FAILED},
-    T.FAILED: {T.PENDING, T.BLOCKED},
+    T.FAILED: {T.PENDING, T.BLOCKED, T.CANCELED},                # CANCELED: 정지(STOPPING)
     T.BLOCKED: {T.PENDING, T.CANCELED},
 }
 
@@ -91,6 +91,8 @@ def succeed(world: World, task: Task, now_ns: int) -> None:
             mark_attached(world, task)
         registry.drop_from_robot(world, task.pallet_id, task.to_slot, task.target_state,
                                  task.task_id)
+    else:
+        _release(world, task)       # CHARGE·GO_TO: 자리를 차지하지 않으므로 예약만 푼다
     _move(task, T.SUCCEEDED, now_ns)
 
 
