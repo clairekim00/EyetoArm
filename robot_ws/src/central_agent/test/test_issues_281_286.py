@@ -180,6 +180,36 @@ def test_issue_284_restore_waits_for_sim_clock(tmp_path):
             rclpy.shutdown()
 
 
+# ---- #285 상태 파일·사건 기록 쓰기 오류에 노드가 종료됨 ----
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root는 쓰기 금지 폴더에도 씀')
+def test_issue_285_unwritable_state_dir_does_not_stop_agent(tmp_path):
+    ro = tmp_path / 'ro'
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        core = fresh_core(Store(ro / 'state.json'))
+        core.tick(SEC, 0.0)                                         # PermissionError가 나지 않음
+        reply = core.on_command({'request_id': 'r', 'command': 'START'}, SEC, 0.0)
+        assert reply['accepted']
+        assert core.store.error                                     # 실패는 남아 있음
+        assert core.status(2 * SEC, 0)['mode'] == AgentMode.RUNNING
+    finally:
+        ro.chmod(0o700)
+    core.tick(3 * SEC, 0.0)                                         # 다시 쓸 수 있으면 회복
+    assert core.store.error == '' and json.loads((ro / 'state.json').read_text())
+
+
+def test_issue_285_event_log_write_error_does_not_stop_agent():
+    def full(_line):
+        raise OSError(28, 'No space left on device')
+    log = EventLog(sink=full)
+    core = fresh_core(log=log)
+    core.on_command({'request_id': 'r', 'command': 'START'}, SEC, 0.0)
+    core.tick(SEC, 0.0)
+    assert log.error and 'No space' in log.error
+
+
 # ---- #286 다시 켠 직후 분류 팔 사본이 오래된 채 팔의 잠금을 LEASE_EXPIRED로 풂 ----
 
 def test_issue_286_restart_keeps_arm_lock_until_fresh_get_run():

@@ -163,6 +163,7 @@ class Store:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._last = ''
+        self.error = ''          # 마지막 쓰기 실패(디스크 가득·쓰기 금지 등). 성공하면 ''(#285)
 
     def load(self) -> dict | None:
         """없으면 None. 깨졌으면 .bad-<시각>으로 옮기고 RestoreError."""
@@ -181,15 +182,26 @@ class Store:
         return bad
 
     def write(self, data: dict) -> bool:
+        """바뀌었으면 쓰고 True. 쓰기 실패(OSError)는 노드를 멈추지 않도록 error에 남기고 False —
+        조정이 디스크 쓰기보다 중요하다. 다음 호출에서 다시 써 본다(#285)."""
         text = json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True)
         if text == self._last:
             return False
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f'.{self.path.name}.tmp')
-        with tmp.open('w', encoding='utf-8') as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.path)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp.open('w', encoding='utf-8') as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+        except OSError as e:
+            self.error = f'{type(e).__name__}: {e}'
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
         self._last = text
+        self.error = ''
         return True

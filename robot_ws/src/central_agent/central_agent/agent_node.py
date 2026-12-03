@@ -76,6 +76,7 @@ class CentralAgentNode(Node):
         self._store = store
         self._config_dir = config_dir
         self._mqtt = None
+        self._write_problems: list[str] = []
         self._restore = bool(self.declare_parameter('restore', True).value)
         if self._now() > 0:
             self._boot()
@@ -225,6 +226,13 @@ class CentralAgentNode(Node):
         now = self._now()
         self._expire_calls()
         out = self.core.tick(now, time.time())
+        problems = self.core.write_problems()
+        if problems != self._write_problems:             # 새로 났거나 풀렸을 때만(#285)
+            for p in problems:
+                self.get_logger().error(f'{p} — 조정은 계속함')
+            if not problems:
+                self.get_logger().info('상태 파일·사건 기록 쓰기 회복')
+            self._write_problems = problems
         for topic, payload in out.mqtt:
             if not self._mqtt_publish(topic, payload):     # order·stopCharging을 잃지 않게(#265)
                 self.get_logger().warn(self.core.on_unsent(topic, payload, now))

@@ -41,6 +41,7 @@ class EventLog:
         self.run_id = ''
         self._samples: deque[tuple[int, float]] = deque(maxlen=RTF_WINDOW)
         self.rtf: float | None = None
+        self.error = ''          # 처음 난 쓰기 실패(디스크 가득 등). 나도 노드는 계속 돈다(#285)
 
     @classmethod
     def to_dir(cls, log_dir: str | Path, wall: Callable[[], float] = time.time) -> 'EventLog':
@@ -70,7 +71,11 @@ class EventLog:
             return
         rec = {'event': event, 'run_id': self.run_id, 'sim_time_ns': sim_ns,
                'wall_time': round(self._wall(), 3), 'rtf': self.rtf, **fields}
-        self._sink(json.dumps(rec, ensure_ascii=False, separators=(',', ':')) + '\n')
+        try:
+            self._sink(json.dumps(rec, ensure_ascii=False, separators=(',', ':')) + '\n')
+        except OSError as e:
+            if not self.error:
+                self.error = f'{type(e).__name__}: {e}'
 
     def close(self) -> None:
         if self._file is not None:
