@@ -563,6 +563,9 @@ class MainWindow(QMainWindow):
         self.logistics_connection_value.setAccessibleName("E 서버 연결 상태")
         self.logistics_connection_value.setTextFormat(Qt.TextFormat.PlainText)
         connection_card.body.addWidget(self.logistics_connection_value)
+        self.logistics_robot_status = label("이동 로봇 상태 수신 대기", "Caption", wrap=True)
+        self.logistics_robot_status.setAccessibleName("이동 로봇 상태")
+        connection_card.body.addWidget(self.logistics_robot_status)
         if local_demo:
             connection_card.body.addWidget(label("로컬 JSON 예제 사용", "Caption"))
         summary.addWidget(run_card, 1)
@@ -615,7 +618,8 @@ class MainWindow(QMainWindow):
         alerts_card.setMinimumHeight(110)
         column.addWidget(alerts_card)
 
-        for value in (self.logistics_run_value, self.logistics_status_note, self.logistics_tasks,
+        for value in (self.logistics_run_value, self.logistics_status_note, self.logistics_robot_status,
+                      self.logistics_tasks,
                       self.logistics_bin_count, self.logistics_alerts):
             value.setTextFormat(Qt.TextFormat.PlainText)
         if local_demo:
@@ -673,11 +677,12 @@ class MainWindow(QMainWindow):
 
     def _clear_logistics_data(self) -> None:
         for value in (self.logistics_run_value, self.logistics_tasks,
-                      self.logistics_bin_count, self.logistics_alerts):
+                      self.logistics_robot_status, self.logistics_bin_count, self.logistics_alerts):
             value.setText(NO_VALUE)
 
     def _render_logistics(self, display: LogisticsDisplay) -> None:
         self.logistics_run_value.setText(display.mode)
+        self.logistics_robot_status.setText("\n".join(display.robots) or "이동 로봇 상태가 없습니다.")
         self.logistics_tasks.setText("\n".join(display.tasks) or "표시할 작업이 없습니다.")
         self.logistics_bin_count.setText("\n".join(display.bins) or "표시할 적재함이 없습니다.")
         self.logistics_alerts.setText("\n".join(display.alerts) or "표시할 알림이 없습니다.")

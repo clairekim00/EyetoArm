@@ -212,9 +212,10 @@ def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
         pos = msg.get('mobileRobotPosition')
         if pos is not None:
             new.update(x=float(pos['x']), y=float(pos['y']), theta=float(pos.get('theta', 0.0)),
+                       map_id=_str(pos.get('mapId', ''), 'mapId'),
                        localized=bool(pos['localized']))
         else:
-            new['localized'] = False    # 위치를 모름 → FAULT(planner)
+            new.update(localized=False, map_id='')
     except _BAD as e:
         raise StateError(f'state: 형식이 틀림 ({type(e).__name__}: {e})') from e
 

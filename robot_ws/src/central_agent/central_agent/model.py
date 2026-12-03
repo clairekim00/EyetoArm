@@ -246,6 +246,7 @@ class AmrView:
     x: float = 0.0
     y: float = 0.0
     theta: float = 0.0
+    map_id: str = ''
     localized: bool = False
     soc: float = 0.0                   # 배터리 %
     charging: bool = False

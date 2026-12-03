@@ -15,6 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/PlaceTable.msg"
   "msg/ZoneLockState.msg"
   "msg/AgentTask.msg"
+  "msg/AgentRobot.msg"
   "msg/BinInfo.msg"
   "msg/PalletInfo.msg"
   "msg/AgentStatus.msg"
