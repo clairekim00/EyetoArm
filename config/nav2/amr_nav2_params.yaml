@@ -59,7 +59,10 @@ bt_navigator:
     robot_base_frame: base_link
     odom_topic: odom
     bt_loop_duration: 10
-    default_server_timeout: 20
+    # BT가 계획·제어 서버의 goal 수락 응답을 기다리는 시간(ms). Nav2 기본 20이면 부하(load average 11~15) 때
+    # 「Timed out while waiting for action server to acknowledge goal request for compute_path_to_pose」로
+    # 주행이 바로 중단됨(B 시험 2026-12-03: 6회 중 5회). 200 = 제어 주기 50 ms의 4배
+    default_server_timeout: 200
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators:
@@ -410,12 +413,19 @@ docking_server:
       use_external_detection_pose: false
       use_battery_status: false
       use_stall_detection: false
-    # 내려놓기: 파레트를 들면 인식기가 아무것도 안 내므로(#277) 인식 없이 자리 자세로 들어감. A가 drop 전에
-    # dock_robot(use_dock_id false, dock_pose = 자리, dock_type place_dock)으로 부름(BA-08 요청).
-    # B 시험 2026-12-03 CELL_1 6회: 도킹 6/6, 방향 −0.2~+1.2°, 옆 +110~+182 mm(AMCL 오차, D DA-05 ≤ 0.011 m 못 지킴 — DB-03)
+    # 내려놓기(셀): 파레트를 들었을 때 벨트 레일 인식기(scripts/b_rail_dock_detector.py)가 detected_dock_pose를 냄.
+    # A가 drop 전에 dock_robot(use_dock_id false, dock_pose = 자리, dock_type place_dock)으로 부름(BA-08 요청).
+    # B 시험 2026-12-03 CELL_1 6회: 인식 없음이면 옆 +110~+182 mm(AMCL) → 레일 인식이면 옆 0.0~2.6 mm·방향 −1.6~+0.1°,
+    # 앞뒤 +2~+43 mm(레일로 못 고치는 AMCL 앞뒤 몫). 보정 이동·회전은 0(기본값은 AprilTag용)
     place_dock:
       plugin: opennav_docking::SimpleNonChargingDock
       docking_threshold: 0.02
       staging_x_offset: -0.65
-      use_external_detection_pose: false
+      use_external_detection_pose: true
+      external_detection_timeout: 1.0
+      external_detection_translation_x: 0.0
+      external_detection_translation_y: 0.0
+      external_detection_rotation_roll: 0.0
+      external_detection_rotation_pitch: 0.0
+      external_detection_rotation_yaw: 0.0
     dock_database: ''
