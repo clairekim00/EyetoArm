@@ -8,10 +8,10 @@
   ros__parameters:
     mqtt_host: 127.0.0.1
     mqtt_port: 1883
-    interface_name: vda5050     # 미정(담당자 C EC-02)
+    interface_name: vda5050     # 12/2 확정(안건 11): 토픽 vda5050/v3/eyetoarm/amr_1/…
     major_version: v3
-    manufacturer: EyetoArm      # 미정(EC-02)
-    serial_number: amr1         # 미정(EC-02)
+    manufacturer: eyetoarm      # 12/2 확정(안건 11)
+    serial_number: amr_1        # 12/2 확정(안건 11, E agent.yaml amr.serials와 같음)
     vda_version: 3.0.0
     state_period_s: 1.0         # 미정(E 제안 1 s)
     map_id: map                 # 가안
@@ -23,8 +23,9 @@
     charge_per_sec: 2.0         # 미정(참고값)
     low_threshold: 30.0         # 미정(참고값)
     recover_threshold: 60.0     # 미정(참고값)
-    charger_x: 0.0              # 미정(충전소 위치 없음)
-    charger_y: 0.0
+    charger_x: -7.425           # map 기준 D config/logistics/layout.yaml v0 CHARGER_1. BA-07로 진입 방향만 바뀜, xy 같음
+    charger_y: 5.50
+    charger_pose_source: amcl   # A 결정 2026-12-03(#562): 충전소 거리는 amcl_pose(map)로 잼. odom은 시작 자세가 원점이라 맞지 않음
     charger_radius: 0.8         # 미정(참고값)
     stopped_speed_mps: 0.03     # 미정(참고값)
 /**/lift:
@@ -34,7 +35,8 @@
     dock_check: distance        # 가안: 도킹 신호 형식 미정(12/2 계약) 동안 로봇-파레트 수평 거리로 확인(시뮬 전용)
     dock_tolerance_m: 0.10      # 가안: #506 도킹 자리 0.049 m
     dock_topic: dock/state      # dock_check: topic일 때(형식 가안)
-    lift_tolerance_m: 0.005     # A 결정 2026-12-01(#512): 0.03 m ±5 mm(짐 실은 운반 중 0.0270~0.0286 m 측정)
+    lift_up_m: 0.05             # A 결정 2026-12-02(가, #542 r1): 0.03 → 0.05. 들린 파레트 다리 밑 0.05 > 라이다 평면 0.04
+    lift_tolerance_m: 0.005     # A 결정 2026-12-01(#512): ±5 mm(0.03 m 때 짐 실은 운반 중 0.0270~0.0286 m 측정), 0.05 m에도 그대로
     attach_timeout_s: 3.0       # 미정(가안)
     detach_timeout_s: 3.0       # 미정(가안)
     lift_timeout_s: 5.0         # 미정(가안)
