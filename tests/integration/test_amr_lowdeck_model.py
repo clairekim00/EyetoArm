@@ -54,7 +54,7 @@ class AmrLowdeckModel(unittest.TestCase):
         self.assertEqual(lift.findtext("child"), "lift_link")
         self.assertEqual(floats(lift.findtext("axis/xyz")), [0, 0, 1])
         self.assertEqual(float(lift.findtext("axis/limit/lower")), 0.0)
-        self.assertAlmostEqual(float(lift.findtext("axis/limit/upper")), 0.03)
+        self.assertAlmostEqual(float(lift.findtext("axis/limit/upper")), 0.05)   # #542 r1: 0.03 → 0.05
 
     def test_collision_shapes_are_few_and_simple(self):
         """충돌 모양은 5개(상자 1·원기둥 2·구 2)이고 메시가 없으며, 들기 판에는 충돌이 없다."""
@@ -109,7 +109,8 @@ class AmrLowdeckModel(unittest.TestCase):
         x, _, z = floats(lidar.findtext("pose"))[:3]
         body = floats(base.find("collision[@name='body']/geometry/box/size").text)
         self.assertLessEqual(x, body[0] / 2)
-        plate_bottom = floats(self.model.find("link[@name='lift_link']/pose").text)[2] - .01
+        lift = self.model.find("link[@name='lift_link']")
+        plate_bottom = floats(lift.findtext("pose"))[2] - floats(lift.find("visual[@name='plate']/geometry/box/size").text)[2] / 2
         self.assertLess(z, plate_bottom)
 
     def test_sensor_frames_match_helper(self):

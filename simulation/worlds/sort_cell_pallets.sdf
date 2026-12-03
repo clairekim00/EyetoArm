@@ -1,0 +1,115 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+<!--
+    EyetoArm 분류 셀 + 앞자리 파레트 둘(4~5주차 물류 연동, 분류 쪽 확인용). sort_cell.sdf를 그대로 복사하고
+    고정 볼트 상자 두 개(bin_bolt_a·bin_bolt_b)만 파레트 P1·P2로 바꿨다. 이동 로봇은 넣지 않는다.
+    배치: A 결정 2026-12-02, 12/2 팀 회의 확정(로봇 실행 상세설계 §4.2.1). sort_cell.sdf를 고치면 이 파일도 맞춘다.
+    월드 이름은 sort_cell.sdf와 같은 sort_cell로 둔다. C 공급기·실행기·컨베이어가 /world/sort_cell/... 서비스를
+    고정해 쓰기 때문이다(#551). 두 월드는 함께 띄우지 않는다.
+    아래는 sort_cell.sdf의 원래 설명이다.
+    EyetoArm 분류 셀 외형 확인용 월드(D 데모, C 실행 구성의 대역).
+    배치·치수는 B 확정 전 임시값이다. 로봇은 launch에서 원점에 생성한다.
+    벨트 모델은 TrackController 시스템으로 구동한다. 속도·방향 초기값 및 제어 연결은 C 소유.
+  -->
+  <world name="sort_cell">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.85 0.88 0.92 1</background>
+      <grid>false</grid>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 3 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.4 0.3 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>6 6</size></plane></geometry></collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>6 6</size></plane></geometry>
+          <material><ambient>0.45 0.46 0.48 1</ambient><diffuse>0.62 0.63 0.65 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 컨베이어: Y 방향 진행(-Y → +Y), 중심 (0.55, 0), 벨트 윗면 Z 0.100 m -->
+    <include>
+      <uri>model://conveyor_belt</uri>
+      <name>conveyor</name>
+      <pose>0.55 0 0 0 0 1.5708</pose>
+    </include>
+
+    <!-- 앞자리 파레트 P1·P2(같은 모델 pallet_bolt_ab, 파레트마다 볼트 A·B 상자 둘을 팔 쪽 변에 나란히).
+         P1 가운데 (0.19, -0.50) yaw 0 → 상자 B (0.115, -0.35)·A (0.265, -0.35).
+         P2 가운데 (0.19, 0.50) yaw π(상자가 팔 쪽 -y 변에 오도록 돌림) → 상자 A (0.115, 0.35)·B (0.265, 0.35).
+         같은 모델을 돌린 것이라 P2는 A·B의 x 자리가 P1과 반대다(놓을 좌표는 놓을 상자 표가 줌).
+         파레트 x 끝 0.43과 벨트 x 0.45 사이 틈 0.02 m, 파레트 안쪽 변 |y| 0.26 m. 윗면 0.100 m(벨트 윗면과 같음, A 결정 2026-12-02 #542, 예전 0.22 m).
+         파레트는 정적이 아니다(이동 로봇이 붙여 옮김). 너트 상자는 운반하지 않으므로(N3) 그대로 둔다. -->
+    <include><uri>model://pallet_bolt_ab</uri><name>pallet_p1</name><pose>0.19 -0.50 0 0 0 0</pose></include>
+    <include><uri>model://pallet_bolt_ab</uri><name>pallet_p2</name><pose>0.19 0.50 0 0 0 3.141593</pose></include>
+    <!-- 너트 상자(벨트 끝) -->
+    <include><uri>model://sort_bin_nut</uri><name>bin_nut</name><pose>0.55 0.70 0 0 0 0</pose></include>
+
+    <!-- 벨트 끝 경사판(#375, A 결정 2026-11-24): 벨트 끝(y 0.63)과 너트 상자 벽(y 0.640) 사이 틈·벨트 아래로
+         작은 부품이 떨어지지 않게 상자 안으로 미끄러뜨린다. 35°, 두께 3 mm, 폭 140 mm, 마찰 0.3.
+         윗면은 y 0.628·z 0.0985(벨트 윗면 1.5 mm 아래)에서 y 0.680·z 0.062(상자 안)로 내려가고, 상자 벽 위(z 0.08)와 닿지 않는다.
+         팔 집는 구간(|y| <= 0.45) 밖이라 C 계획 장면에는 넣지 않는다(A 결정). -->
+    <model name="bin_chute">
+      <static>true</static>
+      <pose>0.55 0.65314 0.07907 -0.610865 0 0</pose>
+      <link name="link">
+        <collision name="plate">
+          <geometry><box><size>0.14 0.06348 0.003</size></box></geometry>
+          <surface><friction><ode><mu>0.3</mu><mu2>0.3</mu2></ode></friction></surface>
+        </collision>
+        <visual name="plate">
+          <geometry><box><size>0.14 0.06348 0.003</size></box></geometry>
+          <material><ambient>0.45 0.46 0.48 1</ambient><diffuse>0.70 0.71 0.73 1</diffuse><specular>0.3 0.3 0.3 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 외형 확인용 부품(벨트 위). 볼트는 옆으로 눕힌 자세(축이 X) -->
+    <include><uri>model://bolt_m3x20</uri><name>part_00</name><pose>0.55 -0.30 0.105 0 1.5708 0</pose></include>
+    <include><uri>model://bolt_m6x40</uri><name>part_01</name><pose>0.55 -0.15 0.105 0 1.5708 0</pose></include>
+    <include><uri>model://nut_m6</uri><name>part_02</name><pose>0.55 0.00 0.1005 0 0 0</pose></include>
+
+    <!-- 외형 확인 전용 카메라(D 검증용). 운영 카메라·센서 설정은 A 소유 -->
+    <model name="appearance_check_cam">
+      <static>true</static>
+      <pose>1.35 -0.75 0.85 0 0.50 2.55</pose>
+      <link name="link">
+        <sensor name="camera" type="camera">
+          <camera><horizontal_fov>1.0</horizontal_fov><image><width>1280</width><height>720</height></image>
+            <clip><near>0.05</near><far>10</far></clip></camera>
+          <always_on>1</always_on><update_rate>2</update_rate>
+          <topic>appearance_check/image</topic>
+        </sensor>
+      </link>
+    </model>
+
+    <!-- 로봇 정면(+X) 위의 고정 CCTV. 시야 중심은 벨트 높이에서 약 (0.12, 0.16, 0.10)m(로봇·벨트·상자를 함께 보는 GUI 시점에 맞춤, 2026-11-20).
+         Gazebo 영상만 발행하며 ROS 브리지·자동 뷰어 연결은 추가하지 않는다. -->
+    <include>
+      <uri>model://overview_camera</uri>
+      <name>overview_cam</name>
+      <pose>1.489 0.131 1.04 0 0.6025 3.1237</pose>
+    </include>
+  </world>
+</sdf>
