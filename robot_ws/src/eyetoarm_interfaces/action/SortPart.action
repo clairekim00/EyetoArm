@@ -26,6 +26,7 @@ float64[3] place_position_mm     # PICK_PLACE only
 float64[4] place_orientation_xyzw
 string calibration_id
 int64 valid_until_ns             # goal deadline (SIM_TIME). 0 = not set yet (C-9)
+int64 place_table_generation     # part_class의 놓을 상자 표 세대, 표가 없으면 0. 받을 때·놓기 직전 C 표와 다르면 PLACE_TABLE_STALE(§5.4 D7)
 ---
 # ---------- result (returned by C) ----------
 string status                    # SUCCEEDED | FAILED | CANCELED | EXPIRED

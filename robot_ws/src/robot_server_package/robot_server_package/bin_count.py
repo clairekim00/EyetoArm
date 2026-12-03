@@ -193,11 +193,19 @@ class BinCounter:
         return BinCountRecord(state.bin_id, part_class, state.count, self._seq, state.place_table_generation,
                               int(stamp_ns), sort_job_id, int(run_epoch))
 
-    def record(self, part_class, stamp_ns, sort_job_id, run_epoch):
+    def record(self, part_class, stamp_ns, sort_job_id, run_epoch, bin_id=None):
         """``part_class``의 상자에 부품 하나가 들어간 것을 확인함: 개수 +1, seq +1, 저장. 기록과 저장 오류
-        (저장됐으면 None)를 돌려준다. 저장이 실패해도 메모리 상태는 이 부품을 센다."""
+        (저장됐으면 None)를 돌려준다. 저장이 실패해도 메모리 상태는 이 부품을 센다.
+
+        ``bin_id``(#534): 실행기가 판정한 상자 이름(파레트 판의 P1-A 등). 지금 이 종류에 매긴 상자와 다르면
+        ``apply_assignment``와 같은 규칙으로(세대는 그대로) 그 상자로 바꾸고 0부터 센다. None이면 지금 상자."""
+        if bin_id is not None and (not isinstance(bin_id, str) or not bin_id):
+            raise BinCountError(f"bad bin_id {bin_id!r}")
         with self._lock:
             self._check_part(part_class)
+            if bin_id is not None:
+                current = self._bins[part_class]
+                self._bins[part_class], _ = apply_assignment(current, bin_id, current.place_table_generation)
             state = self._bins[part_class]
             if state.count >= UINT32_MAX:
                 raise BinCountError(f"count of {part_class} is at the uint32 limit")

@@ -13,12 +13,16 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from sensor_msgs.msg import JointState
 
+from .bin_layout import FIXED_LAYOUT, BinLayout, BinSpot
 from .contact_closer import CLOSE_LIMIT_NS, CLOSE_REAL_FACTOR, CLOSE_TARGET, ContactCloser
 from .stop_detector import STOP_LIMIT_NS, STOP_REAL_FACTOR, StopDetector
 from .track_stream_tracker import STILL_M, SimExecutionFeedback, SimTruthLog, TrackStreamTracker
 
-PARTS = {"BOLT_A": ("part_00", 0.0015, (0.72, -0.05)),
-         "BOLT_B": ("part_01", 0.003, (0.72, 0.17))}
+# 종류별 (시뮬 부품 이름, 반지름 m). 놓을 상자 자리는 #534부터 bin_layout 표(기본 FIXED_LAYOUT = 예전 고정 자리)로 받는다.
+PARTS = {"BOLT_A": ("part_00", 0.0015),
+         "BOLT_B": ("part_01", 0.003)}
+FIXED_BIN_SIZE_M = (.12, .16, .08)     # 상자 크기만 아는 xy(시험 등)를 바닥 0 고정 상자로 볼 때 쓰는 월드 크기
+RISE_FIRST_S = 1.2                     # #534: 놓는 높이까지 먼저 올리는 동작의 명목 시간(시뮬 = / ARM_SPEED_MULTIPLIER)
 # Grasp height offset per part (m), kept in the executor (#380, A decision 1). pick_bolt_demo.GRASP_HEIGHT_OFFSET
 # (C demo) is no longer read here and still has BOLT_A at -2 mm.
 # BOLT_A (M3x20) is -1 mm (A decision 2026-11-25, was -2 mm). At -2 mm the fingertips have 0.5 mm or less to the
@@ -75,6 +79,14 @@ FOLLOW_TURN_S = 1.                     # minimum duration of a move that also tu
 YAW_DEADBAND_RAD = np.radians(2.)      # re-aim the grasp only beyond this axis change
 
 
+def as_bin_spot(value):
+    """놓을 상자. BinSpot은 그대로, (x, y)만 주면 바닥 0·고정 상자 크기로 본다(#534 전 호출·시험과 같은 판정)."""
+    if isinstance(value, BinSpot):
+        return value
+    x, y = (float(v) for v in value)
+    return BinSpot("bin_xy", "BOLT_A", (x, y), 0., FIXED_BIN_SIZE_M)
+
+
 class SortFailure(RuntimeError):
     """A failure that can be returned to B as a reason code."""
 
@@ -121,7 +133,8 @@ class GazeboSortExecutor:
     """Use B's static pick target and verify it against the simulation."""
 
     def __init__(self, node, project_root: Path, *, moving=False, pose_source="sim",
-                 track_topic=TRACK_TOPIC, sim_truth_log=None, grasp_height_offset_m=None):
+                 track_topic=TRACK_TOPIC, sim_truth_log=None, grasp_height_offset_m=None,
+                 bin_layout: BinLayout | None = None):
         if pose_source not in POSE_SOURCES:
             raise ValueError(f"pose_source must be one of {POSE_SOURCES}: {pose_source!r}")
         self.node = node
@@ -137,8 +150,13 @@ class GazeboSortExecutor:
             self.grasp_height_offset[part] = float(value)
         self.arm = None
         self.moving = moving
+        # #534: 종류별 상자 목록. 없으면 1~3주차 고정 상자 표
+        self.bin_layout = FIXED_LAYOUT if bin_layout is None else bin_layout
+        self.placed_bin_id = None              # #534: 마지막 목표가 도착을 확인한 상자 이름(BinCount bin_id)
+        self._lift_z = None                    # #534: 이 목표의 B lift 높이(먼저 올림 auto 판정)
         self.cancel_requested = lambda: False
         self.home_after_cancel = lambda: False   # #394: set per goal; a cancel from A/B ends at home
+        self.place_table_current = lambda: True  # #535: 놓기 직전 표 세대 확인(목표마다 받음, 설계 §5.4 D7)
         self._active_grip_target = None
         self._contact_seen = False             # #380: the last close stopped on contact (fingers on a part)
         self._grip_watch = None                # #380: (closer, first result future) watched while the arm moves
@@ -171,6 +189,7 @@ class GazeboSortExecutor:
                 self.truth_log = SimTruthLog(self.sim_poses, open(sim_truth_log, "a", encoding="utf-8"))
         self.node.get_logger().info(f"SortPart executor pose_source={pose_source} moving={moving} "
                                     f"grasp_height_offset_mm={ {k: v * 1000. for k, v in self.grasp_height_offset.items()} }")
+        self.node.get_logger().info(f"SortPart bin layout {self.bin_layout.summary()} rise_first_s={RISE_FIRST_S}")
         if pose_source == "track" and not moving:
             self.node.get_logger().info(
                 f"SortPart static settle window_s={STILL_WINDOW_S} still_mm={STILL_M * 1000.:g} "
@@ -302,11 +321,11 @@ class GazeboSortExecutor:
             x, y, z = pose[:3, 3]
             if np.linalg.norm(pose[:3, 2] - DOWN) > .02:
                 raise SortFailure("RECOVERY_TOOL_NOT_VERTICAL")
+            bin_surface = self.bin_layout.recover_surface_z((x, y))
             if .47 <= x <= .63 and abs(y) <= .60:
                 surface = .100  # sort_cell conveyor top, with clearance from the edges
-            elif any(abs(x - bx) <= .025 and abs(y - by) <= .045
-                     for _, _, (bx, by) in PARTS.values()):
-                surface = .004  # bottom of a bolt bin, well inside its walls
+            elif bin_surface is not None:
+                surface = bin_surface  # #534: 표의 볼트 상자 바닥 + 0.004(벽에서 충분히 안쪽)
             else:
                 raise SortFailure("RECOVERY_NO_KNOWN_SUPPORT")
             release_z = surface + self.demo.FINGER_REACH + self.demo.TIP_CLEARANCE
@@ -563,9 +582,11 @@ class GazeboSortExecutor:
 
     def execute(self, goal, feedback: Callable[[str], None], cancel_requested: Callable[[], bool],
                 home_after_cancel: Callable[[], bool] = lambda: False,
-                *, wait_for_resume: Callable[[], bool] = lambda: False):
+                *, wait_for_resume: Callable[[], bool] = lambda: False,
+                place_table_current: Callable[[], bool] = lambda: True):
         self.cancel_requested = cancel_requested
         self.home_after_cancel = home_after_cancel
+        self.place_table_current = place_table_current
         self._check_cancel()
         if goal.goal_kind != "PICK_PLACE" or goal.part_class not in PARTS:
             raise SortFailure("UNSUPPORTED_GOAL_KIND")
@@ -574,15 +595,17 @@ class GazeboSortExecutor:
         if goal.frame_id != "base_link" or goal.timestamp_base != "SIM_TIME":
             raise SortFailure("UNSUPPORTED_FRAME_OR_CLOCK")
 
-        name, radius, bin_xy = PARTS[goal.part_class]
+        name, radius = PARTS[goal.part_class]
         observed = np.asarray(goal.observed_position_mm) / 1000.
         place = np.asarray(goal.place_position_mm) / 1000.
         heights = np.array([goal.approach_height_mm, goal.lift_height_mm]) / 1000.
         width = goal.opening_width_mm / 1000.
-        if (not np.all(np.isfinite(np.r_[observed, place, heights, width]))
-                or not 2 * radius < width <= .030
-                or np.any(np.abs(place[:2] - bin_xy) > [.035, .055])
-                or not .10 <= place[2] <= .24):
+        self.placed_bin_id = None
+        if not np.all(np.isfinite(np.r_[observed, place, heights, width])) or not 2 * radius < width <= .030:
+            raise SortFailure("INVALID_TARGET")
+        # #534: 놓는 점(xy·바닥 기준 높이)이 이 종류의 상자 가운데 하나에 맞아야 함. 맞는 상자가 판정 상자
+        bin_spot = self.bin_layout.match_place(goal.part_class, place)
+        if bin_spot is None:
             raise SortFailure("INVALID_TARGET")
         place_rotation = self._rotation(goal.place_orientation_xyzw)
 
@@ -629,10 +652,11 @@ class GazeboSortExecutor:
         self._goal_tracker = tracker
         try:
             return self._pick_and_place(goal, feedback, tracker, observed,
-                                        place, place_rotation, heights, radius, bin_xy, wait_for_resume)
+                                        place, place_rotation, heights, radius, bin_spot, wait_for_resume)
         finally:
             self._goal_tracker = None
             self._track = None
+            self.place_table_current = lambda: True
             tracker.close()
             self._finish_grip()
 
@@ -729,6 +753,7 @@ class GazeboSortExecutor:
         current = self.arm.joints()
         offset = self.demo.FINGER_REACH + self.demo.TIP_CLEARANCE - radius
         self._retreat_z = heights[0] + offset
+        self._lift_z = float(heights[1])
         candidates = []
         # Moving grasps apply the per-part correction incrementally in _moving_grasp.
         # Stationary grasps use the planned descent path, so apply it to that path's
@@ -762,7 +787,7 @@ class GazeboSortExecutor:
                     candidate_count=len(goal.grasp_pose_candidates), valid_candidate_count=len(candidates),
                     tool_pick_position_m=at_pick.tolist(), finger_offset_m=offset,
                     target_heights_m=heights.tolist(), grasp_height_offset_m=grasp_height_offset,
-                    gripper_opening_mm=goal.opening_width_mm)
+                    gripper_opening_mm=goal.opening_width_mm, bin_id=as_bin_spot(bin_xy).bin_id)
         feedback("EXECUTING")
         # #380 (b): check the deadline before opening a gripper left closed; the opening time does not
         # count against the goal (at most OPEN_GRACE_MAX_NS), and the wait after it is 0.1 s.
@@ -831,7 +856,12 @@ class GazeboSortExecutor:
 
     def _place_part(self, goal, feedback, checkpoint, place, place_rotation, bin_xy,
                     *, planned=None, resuming=False):
+        """쥔 부품을 상자에 놓는다. bin_xy는 BinSpot(#534) 또는 예전처럼 (x, y)."""
+        spot = as_bin_spot(bin_xy)
         result = checkpoint["part"]
+        if "arrival" not in checkpoint and not checkpoint.get("release_started") and not self.place_table_current():
+            # #535(설계 §5.4 D7): 놓기 직전 그 종류의 표 세대가 목표와 다름 → 놓지 않고 실패(든 부품은 지금 실패 경로)
+            raise SortFailure("PLACE_TABLE_STALE")
         feedback("PLACING")
         release_z = place[2] + self.demo.FINGER_REACH
         clearance = max(release_z, self._retreat_z or release_z)
@@ -849,22 +879,26 @@ class GazeboSortExecutor:
                 lowering = self._line(above, np.r_[place[:2], release_z], place_rotation, carry)
             else:
                 carry, lowering = planned
+                if self._lift_z is not None and self.bin_layout.needs_rise(spot, self._lift_z):
+                    carry, lowering = self._rise_before_carry(goal, place, place_rotation)
             self._follow([carry], 3.)
             self._follow(lowering, 1.5)
             held = result.pose()[0]
-            if np.any(np.abs(held[:2] - bin_xy) >= [.05, .07]) or held[2] <= .08:
+            if not spot.held_over(held):
                 raise SortFailure("PART_LOST_BEFORE_RELEASE")
             checkpoint["release_started"] = True
             self._release()
         if "arrival" not in checkpoint:
             try:
-                arrival = self._wait_for_bin(result, bin_xy)
+                arrival = self._wait_for_bin(result, spot)
             except SortFailure as exc:
                 if str(exc) == "BIN_ARRIVAL_UNCONFIRMED":
                     self._raise_if_stuck(goal, result)
                 raise
             checkpoint["arrival"] = arrival
-            self._event(goal, "bin_arrival", arrived_stamp_ns=arrival, final_part_position_m=result.pose()[0].tolist())
+            self._event(goal, "bin_arrival", arrived_stamp_ns=arrival, final_part_position_m=result.pose()[0].tolist(),
+                        bin_id=spot.bin_id)
+        self.placed_bin_id = spot.bin_id
         self._released_empty = not self.holding_object
         if planned is None:
             self._move_vertical(max(clearance, self.demo.forward(self.chain, self.arm.joints())[2, 3]), 1.5)
@@ -875,6 +909,26 @@ class GazeboSortExecutor:
         else:
             self._home_after_success(goal)      # #463 Q4/Q6: moving-belt runs only
         return checkpoint["arrival"]
+
+    def _rise_before_carry(self, goal, place, place_rotation):
+        """#534(#526 rise_first): 들어 올린 자리에서 놓는 높이(공구 = 놓는 점 + 손끝 길이)까지 같은 xy로 곧게 올린 뒤,
+        상자 위 자세와 내려가는 경로를 지금 관절에서 다시 푼다. 파레트 윗면이 0.22 m일 때는 바로 옮기면 손끝(약 0.25 m)이
+        상자 윗면(0.30 m)보다 낮은 채 옆 상자 위를 지났다. 윗면 0.100 m(#542)에서는 상자 윗면 0.18 m라 auto에서는 부르지 않는다.
+        (carry, lowering)을 돌려준다."""
+        release_z = place[2] + self.demo.FINGER_REACH
+        current = self.arm.joints()
+        pose = self.demo.forward(self.chain, current)
+        start = pose[:3, 3]
+        over_z = max(float(start[2]), release_z)       # _paths의 over_bin 높이와 같음
+        started_ns = self._now_ns()
+        if over_z - start[2] > .001:
+            self._follow(self._line(start, np.r_[start[:2], over_z], pose[:3, :3], current), RISE_FIRST_S)
+        over = np.r_[place[:2], over_z]
+        carry = self._solve(over, place_rotation, self.arm.joints())
+        lowering = self._line(over, np.r_[place[:2], release_z], place_rotation, carry)
+        self._event(goal, "rise_first", from_tool_z_m=float(start[2]), to_tool_z_m=over_z,
+                    nominal_s=RISE_FIRST_S, sim_spent_ns=max(0, self._now_ns() - started_ns))
+        return carry, lowering
 
     def _raise_if_stuck(self, goal, result):
         """#503 다 (#410, #477 ①): the release opened the fingers but the bound part is still at the fingertips
@@ -1394,6 +1448,8 @@ class GazeboSortExecutor:
             rclpy.spin_once(self.node, timeout_sec=.05)
 
     def _wait_for_bin(self, tracker, bin_xy):
+        """부품이 상자 안(바닥 위·벽 위 끝 아래)에 들어온 시각. bin_xy는 BinSpot(#534) 또는 예전처럼 (x, y)."""
+        spot = as_bin_spot(bin_xy)
         deadline = self.node.get_clock().now().nanoseconds + 3_000_000_000
         wall_end = time.monotonic() + 15.      # the old 150 polls x 0.1 s: guard against a stopped SIM clock
         previous = False
@@ -1404,7 +1460,7 @@ class GazeboSortExecutor:
             self._check_cancel()
             p = tracker.pose()[0]
             now = self.node.get_clock().now().nanoseconds
-            inside = bool(np.all(np.abs(p[:2] - bin_xy) < [.05, .07]) and .002 < p[2] < .07)
+            inside = bool(spot.arrived(p))     # #534: 그 상자 바닥 z 기준(고정 상자는 예전 .002 < z < .07과 같음)
             if inside and previous:
                 return now
             previous = inside

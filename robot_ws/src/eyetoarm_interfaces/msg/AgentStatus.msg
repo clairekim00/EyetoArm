@@ -9,6 +9,7 @@ string run_id
 bool auto_recovery               # auto recovery switch (plan 2.1), default false
 uint32 auto_recovery_used        # auto recoveries used in this run
 AgentTask[] tasks                # open tasks + tasks finished in the last few seconds
+AgentRobot[] robots              # latest VDA 5050 state per configured robot
 PalletInfo[] pallets
 ZoneLockState[] zone_locks
 PlaceTableEntry[] place_table    # current entries (per-class generation)

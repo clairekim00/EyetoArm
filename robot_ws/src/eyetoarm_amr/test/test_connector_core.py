@@ -44,8 +44,22 @@ def make_core(bus, nav_ok=True, loads=None):
 
 
 def test_topics_follow_vda_structure():
-    """토픽은 interfaceName/majorVersion/manufacturer/serialNumber/topic."""
-    assert TopicConfig().topic('order') == 'vda5050/v3/EyetoArm/amr1/order'
+    """토픽은 interfaceName/majorVersion/manufacturer/serialNumber/topic, 기본값은 12/2 확정 값."""
+    names = ('order', 'state', 'connection', 'instantActions')
+    assert [TopicConfig().topic(n) for n in names] == [f'vda5050/v3/eyetoarm/amr_1/{n}' for n in names]
+
+
+def test_config_file_defaults_match_confirmed_values():
+    """설정 파일 amr_nodes.yaml의 연결부 기본값이 12/2 확정 값(안건 11)과 E agent.yaml과 같다."""
+    import pathlib
+
+    import yaml
+    here = pathlib.Path(__file__).resolve().parents[1]
+    params = yaml.safe_load((here / 'config' / 'amr_nodes.yaml').read_text(encoding='utf-8'))
+    vda = params['/**/vda_connector']['ros__parameters']
+    topics = TopicConfig(vda['interface_name'], vda['major_version'], vda['manufacturer'], vda['serial_number'])
+    assert topics.topic('order') == 'vda5050/v3/eyetoarm/amr_1/order'
+    assert vda['vda_version'] == '3.0.0'
 
 
 def test_order_payload_runs_and_publishes_states():

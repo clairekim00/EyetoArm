@@ -24,6 +24,7 @@ ARM_REASONS = {"GRIPPER_JAMMED": "그리퍼 걸림"}
 class LogisticsDisplay:
     mode: str
     tasks: tuple[str, ...]
+    robots: tuple[str, ...]
     bins: tuple[str, ...]
     alerts: tuple[str, ...]
 
@@ -33,14 +34,33 @@ class LogisticsDisplay:
         if not isinstance(mode, str):
             raise ValueError("잘못된 mode")
         tasks = []
+        robots = []
         alerts = []
         blocked_ids = set(status["blocked_task_ids"])
         for task in status["tasks"]:
             task_id, state = task["task_id"], task["state"]
-            tasks.append(f"{task_id}  ·  {TASK_LABELS.get(state, state)}")
+            order_id = task.get("order_id", "")
+            order_text = f"  ·  주문 {order_id}" if order_id else ""
+            tasks.append(f"{task_id}  ·  {TASK_LABELS.get(state, state)}{order_text}")
             if task_id in blocked_ids or state == "FAILED":
                 reason = task["fail_reason"]
                 alerts.append(f"물류 작업 {task_id}  ·  {TASK_REASONS.get(reason, reason or '사유 미확인')}")
+
+        for robot in status.get("robots", []):
+            serial = robot["serial"]
+            connection = "오래된 상태" if robot.get("stale") else robot["connection"]
+            motion = "주행 중" if robot["driving"] else "정지"
+            order_id = robot.get("order_id", "")
+            order_text = f" · 주문 {order_id}" if order_id else " · 주문 없음"
+            battery = f" · 배터리 {robot['state_of_charge']:.0f}%"
+            charging = " · 충전 중" if robot["charging"] else ""
+            estop = " · 비상정지" if robot["estop"] else ""
+            pose = ""
+            if robot["localized"]:
+                pose = f" · 위치 ({robot['x']:.2f}, {robot['y']:.2f}) / {robot['map_id']}"
+            else:
+                pose = " · 위치 미확정"
+            robots.append(f"{serial} · {connection} · {motion}{order_text}{battery}{charging}{estop}{pose}")
 
         bins = []
         for pallet in status["pallets"]:
@@ -52,7 +72,7 @@ class LogisticsDisplay:
         if status["arm_lock_waiting_user"] is True:
             cause = status["arm_lock_cause"]
             alerts.append(f"분류 팔 복구 대기  ·  {ARM_REASONS.get(cause, cause or '원인 미확인')}")
-        return cls(MODE_LABELS.get(mode, mode), tuple(tasks), tuple(bins), tuple(alerts))
+        return cls(MODE_LABELS.get(mode, mode), tuple(tasks), tuple(robots), tuple(bins), tuple(alerts))
 
 
 def load_example(filename: str) -> LogisticsDisplay:

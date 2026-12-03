@@ -1,0 +1,10 @@
+# C 실행기 상자 자리 표: 고정 상자 판(1~3주차, sort_cell.sdf·frames.yaml bins와 같은 값, #534)
+#
+# 실행기 안의 기본 표(bin_layout.FIXED_LAYOUT)와 같다. 인자 없이 띄우면 이 값을 쓰므로 이 파일은 비교·확인용이다.
+format: eyetoarm.c_bin_layout
+version: 1
+name: fixed
+rise_first: auto
+bins:
+  - {bin_id: sort_bin_bolt_a, part_class: BOLT_A, center_xy_m: [0.72, -0.05], floor_z_m: 0.0, size_xyz_m: [0.12, 0.16, 0.08]}
+  - {bin_id: sort_bin_bolt_b, part_class: BOLT_B, center_xy_m: [0.72, 0.17], floor_z_m: 0.0, size_xyz_m: [0.12, 0.16, 0.08]}

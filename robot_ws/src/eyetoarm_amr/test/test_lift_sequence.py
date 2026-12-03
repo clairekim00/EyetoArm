@@ -12,9 +12,9 @@ DOCKED = lambda p: (True, '도킹됨')  # noqa: E731  도킹 확인 가짜
 
 
 class FakeGazebo:
-    """명령을 기록하고, 설정에 따라 붙음·들기 판 위치를 바로 돌려준다(올림은 명령보다 2 mm 낮게, 이득 조정 뒤 가정)."""
+    """명령을 기록하고, 설정에 따라 붙음·들기 판 위치를 바로 돌려준다(올림은 명령 0.05보다 2 mm 낮게, 이득 조정 뒤 가정)."""
 
-    def __init__(self, attach_ok=True, detach_ok=True, lift_ok=True, add_ok=True, docked=True, loaded_height=0.028):
+    def __init__(self, attach_ok=True, detach_ok=True, lift_ok=True, add_ok=True, docked=True, loaded_height=0.048):
         """각 확인을 돌려줄지 정한다."""
         self.log = []
         self.attach_ok, self.detach_ok, self.lift_ok, self.add_ok, self.docked = attach_ok, detach_ok, lift_ok, add_ok, docked
@@ -62,11 +62,11 @@ class FakeGazebo:
 
 
 def test_first_pick_uses_system_add_then_lifts():
-    """처음 pick: system/add로 붙이고(attach 토픽 아님) 들기 판을 올린다(0.028 m는 ±5 mm 안)."""
+    """처음 pick: system/add로 붙이고(attach 토픽 아님) 들기 판을 0.05 m로 올린다(0.048 m는 ±5 mm 안)."""
     g = FakeGazebo()
     res = g.seq.pick(P)
     assert res.ok, res.detail
-    assert g.log == [('add', P), ('lift', 0.03)]
+    assert g.log == [('add', P), ('lift', 0.05)]
     assert g.seq.holding == P and g.loads[0] == P
 
 
@@ -105,7 +105,7 @@ def test_system_add_failure_reported():
     g = FakeGazebo(add_ok=False)
     res = g.seq.pick(P)
     assert not res.ok and '플러그인 더하기 실패' in res.detail
-    assert ('lift', 0.03) not in g.log
+    assert ('lift', 0.05) not in g.log
 
 
 def test_pick_attach_timeout_does_not_lift():
@@ -113,7 +113,107 @@ def test_pick_attach_timeout_does_not_lift():
     g = FakeGazebo(attach_ok=False)
     res = g.seq.pick(P)
     assert not res.ok and '붙음 확인 시간 초과' in res.detail
-    assert ('lift', 0.03) not in g.log and g.seq.holding is None
+    assert ('lift', 0.05) not in g.log and g.seq.holding is None
+
+
+def test_attach_timeout_detach_confirmed_reports_not_attached():
+    """붙음 확인 시간 초과 → 떼기를 보내고 떨어짐 확인 → 「떼기 확인함」 실패, 붙음 False(연결부가 빠져나옴, #551 r2)."""
+    g = FakeGazebo(attach_ok=False)
+    res = g.seq.pick(P)
+
+    assert not res.ok and '붙음 확인 시간 초과' in res.detail and '떼기 확인함' in res.detail
+    assert g.log == [('add', P), ('detach', P)]
+    assert g.seq.attach_unknown is None
+    assert json.loads(g.seq.load_state_json()) == {'attached': False, 'pallet_id': None, 'lifted': False}
+
+
+def test_attach_timeout_detach_unconfirmed_reports_unknown():
+    """붙음 확인 시간 초과 → 떼기 보냈지만 떨어짐 확인 안 됨 → 「붙음 여부 모름」 실패, load_state attached null·그 파레트·
+    lifted false(키는 그대로). 그 파레트 state를 다시 받으면 모름이 풀리고 알림이 나간다."""
+    g = FakeGazebo(attach_ok=False, detach_ok=False)
+    res = g.seq.pick(P)
+
+    assert not res.ok and '떼기 확인 안 됨' in res.detail and '붙음 여부 모름' in res.detail
+    assert ('lift', 0.05) not in g.log and g.seq.attach_unknown == P
+    assert json.loads(g.seq.load_state_json()) == {'attached': None, 'pallet_id': P, 'lifted': False}
+    assert g.states[-1] == {'attached': None, 'pallet_id': P, 'lifted': False}     # 모름을 알림
+
+    g.seq.on_pallet_state(P, 'detached')
+    assert g.seq.attach_unknown is None
+    assert g.states[-1] == {'attached': False, 'pallet_id': None, 'lifted': False}
+
+
+def test_late_attached_after_timeout_is_detached():
+    """붙음 확인 시간 초과 뒤 늦게 온 attached는 보낸 떼기로 떨어진다: 떨어짐까지 기다려 붙지 않음으로 끝난다."""
+    g = FakeGazebo(attach_ok=False, detach_ok=False)
+
+    def late_then_detach(p):
+        """떼기 명령을 받은 뒤 늦은 attached가 먼저 오고, 다른 스레드에서 detached가 뒤따름."""
+        g.log.append(('detach', p))
+        g.seq.on_pallet_state(p, 'attached')
+        threading.Timer(0.05, g.seq.on_pallet_state, (p, 'detached')).start()
+    g.seq._io.publish_detach = late_then_detach
+
+    res = g.seq.pick(P)
+    assert not res.ok and '떼기 확인함' in res.detail
+    assert g.seq.holding is None and g.seq.attach_unknown is None
+    assert ('lift', 0.05) not in g.log
+    assert P in g.loads and g.loads[-1] is None          # 늦은 붙음과 떨어짐이 차례로 알려짐
+
+
+def gazebo_like_detach(g):
+    """Gazebo DetachableJoint처럼 떼기: 붙어 있을 때만 detached를 낸다(바뀔 때만 발행, 2026-12-02 확인)."""
+    def detach(p):
+        """붙어 있으면 detached, 이미 떨어져 있으면 메시지 없음."""
+        g.log.append(('detach', p))
+        if g.seq.holding == p:
+            g.seq.on_pallet_state(p, 'detached')
+    return detach
+
+
+def test_already_detached_pallet_without_new_message_is_unknown():
+    """① 한 번 떼어 둔 파레트(붙음 값 이미 False)의 붙음 확인 시간 초과: 떼기 뒤 새 detached가 없으면 「모름」(#551 r4).
+    이전 값 False를 떼기 확인으로 치지 않는다."""
+    g = FakeGazebo()
+    assert g.seq.pick(P).ok and g.seq.drop(P).ok        # 붙음 값이 False로 남음
+    g.attach_ok = False
+    g.seq._io.publish_detach = gazebo_like_detach(g)
+
+    res = g.seq.pick(P)
+    assert not res.ok and '떼기 확인 안 됨' in res.detail and '붙음 여부 모름' in res.detail
+    assert g.seq.attach_unknown == P
+    assert json.loads(g.seq.load_state_json())['attached'] is None
+
+
+def test_already_detached_pallet_with_new_detached_is_not_attached():
+    """② 이미 False인 파레트라도 떼기 뒤 새 detached 메시지를 받으면 「떼기 확인함」, 붙음 False."""
+    g = FakeGazebo()
+    assert g.seq.pick(P).ok and g.seq.drop(P).ok
+    g.attach_ok = False                                  # detach_ok는 참: 떼기마다 새 detached를 냄
+
+    res = g.seq.pick(P)
+    assert not res.ok and '떼기 확인함' in res.detail
+    assert g.seq.attach_unknown is None
+    assert json.loads(g.seq.load_state_json())['attached'] is False
+
+
+def test_late_attached_then_ignored_detach_is_unknown():
+    """③ 시간 초과 뒤 늦은 attached가 오고 바로 뒤 detach가 무시되어(붙이기 직후 떼기, 2026-12-02 확인) detached가 없으면
+    「모름」으로 실패하고 붙음 상태는 False로 알리지 않는다(연결부가 움직이지 않음)."""
+    g = FakeGazebo(attach_ok=False, detach_ok=False)
+    assert g.seq.pick(P).ok is False                     # 첫 pick: 붙지 않고 떼기 확인도 없음 → 모름
+    g.seq.on_pallet_state(P, 'detached')                 # 사람이 떼어 둠(모름 풂, 값 False)
+
+    def late_attach_detach_ignored(p):
+        """떼기 명령과 거의 같이 늦은 attached가 처리되고 떼기는 무시됨."""
+        g.log.append(('detach', p))
+        g.seq.on_pallet_state(p, 'attached')
+    g.seq._io.publish_detach = late_attach_detach_ignored
+
+    res = g.seq.pick(P)
+    assert not res.ok and '떼기 확인 안 됨' in res.detail and '붙음 여부 모름' in res.detail
+    assert json.loads(g.seq.load_state_json())['attached'] is not False
+    assert ('lift', 0.05) not in g.log
 
 
 def test_pick_lift_timeout_reports_attached():
@@ -248,17 +348,17 @@ def test_lifted_cleared_when_pallet_detaches_unexpectedly():
 
 
 def test_low_lift_fails_without_gain_fix():
-    """짐 실은 들기 판이 0.016 m에서 멈추면(#506 이득 그대로) 0.03 m ±5 mm 확인에 실패한다."""
+    """짐 실은 들기 판이 0.016 m에서 멈추면(#506 이득 그대로) 0.05 m ±5 mm 확인에 실패한다."""
     g = FakeGazebo(loaded_height=0.016)
     res = g.seq.pick(P)
     assert not res.ok and '올림 시간 초과' in res.detail
 
 
 def test_default_tolerance_is_5mm():
-    """기본 허용 ±5 mm(A 결정 #512): 짐 실은 0.0255 m는 통과, 0.0245 m는 실패."""
-    assert LiftConfig().lift_tolerance_m == 0.005
-    assert FakeGazebo(loaded_height=0.0255).seq.pick(P).ok
-    res = FakeGazebo(loaded_height=0.0245).seq.pick(P)
+    """기본 들기 0.05 m(#542 r1)·허용 ±5 mm(A 결정 #512): 짐 실은 0.0455 m는 통과, 0.0445 m는 실패."""
+    assert LiftConfig().lift_up_m == 0.05 and LiftConfig().lift_tolerance_m == 0.005
+    assert FakeGazebo(loaded_height=0.0455).seq.pick(P).ok
+    res = FakeGazebo(loaded_height=0.0445).seq.pick(P)
     assert not res.ok and '올림 시간 초과' in res.detail
 
 
@@ -271,8 +371,10 @@ def test_default_dock_check_refuses():
 
 
 def test_lift_tolerance_validated():
-    """허용치가 0 이하이거나 올림·내림 간격 절반 이상이면 설정 오류."""
+    """허용치가 0 이하이거나 올림·내림 간격 절반 이상이면 설정 오류(기본 0.05 m면 절반 0.025, #542 r1)."""
     with pytest.raises(ValueError):
         LiftConfig(lift_tolerance_m=0.0)
     with pytest.raises(ValueError):
-        LiftConfig(lift_tolerance_m=0.02)
+        LiftConfig(lift_tolerance_m=0.025)
+    with pytest.raises(ValueError):
+        LiftConfig(lift_up_m=0.03, lift_tolerance_m=0.02)     # 예전 0.03 m에서의 경계

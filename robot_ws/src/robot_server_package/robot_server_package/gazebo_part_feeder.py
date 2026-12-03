@@ -34,9 +34,32 @@ NUT_MODEL = "nut_m6"
 NUT_BIN_REGION = BIN_REGIONS[0]    # 주황 상자: 여기서 확인한 너트를 셈(#515, 설계 §9.3 후보 ①)
 BIN_FLOOR_Z = 0.003
 BIN_TOP_Z = 0.075
+# 정리 영역 = (가운데 xy, 반폭 xy, 머무는 시간 s, (아래 z, 위 z)). 고정 판은 위 상수 그대로다.
+FIXED_CLEAR_REGIONS = tuple((c, h, delay, (BIN_FLOOR_Z, BIN_TOP_Z)) for c, h, delay in BIN_REGIONS)
+# 상자 자리 표(bin_layout.py)에서 정리 영역을 만들 때의 여유. 고정 상자(0.12 × 0.16, 바닥 0)에서 위 상수와 같다.
+CLEAR_WALL_MARGIN_M = 0.005     # 반폭 − 0.005: (0.06, 0.08) → (0.055, 0.075)
+CLEAR_FLOOR_ABOVE_M = 0.003     # 바닥 + 0.003
+CLEAR_TOP_BELOW_M = 0.005       # 윗면 − 0.005: 0.08 → 0.075
+BOLT_CLEAR_DELAY_S = 2.0
 SPAWN_ATTEMPTS = 3       # #503 P6 (A decision): failed creates of one part before it is skipped
 SPAWN_RETRY_S = 1.0      # wall wait before the next attempt of a failed create
 LOG = logging.getLogger(__name__)
+
+
+def clear_regions(bin_layout=None):
+    """정리 영역 목록. 표가 없으면 ``FIXED_CLEAR_REGIONS``(예전 고정 상자 그대로).
+
+    표가 있으면 너트 상자(주황, 고정 자리)와 표의 볼트 상자마다 영역 하나씩이다(#551). C 실행기와 같은 표를 써서
+    파레트 상자(바닥 0.10) 안 부품도 지운다. 표 좌표는 base_link 기준이고 팔이 월드 원점에 있으므로 월드 좌표와 같다.
+    """
+    if bin_layout is None:
+        return FIXED_CLEAR_REGIONS
+    regions = [FIXED_CLEAR_REGIONS[0]]
+    for spot in bin_layout.bins:
+        hx, hy = spot.half_xy_m
+        regions.append((spot.center_xy_m, (hx - CLEAR_WALL_MARGIN_M, hy - CLEAR_WALL_MARGIN_M), BOLT_CLEAR_DELAY_S,
+                        (spot.floor_z_m + CLEAR_FLOOR_ABOVE_M, spot.top_z_m - CLEAR_TOP_BELOW_M)))
+    return tuple(regions)
 
 
 def gz(*args):
@@ -85,11 +108,15 @@ class InletMonitor:
 
 
 class GazeboPartFeeder:
-    def __init__(self, root, speed=0.012, interval=20.0):
+    # 정리 영역. 표를 받으면 __init__에서 바꾼다(클래스 값은 고정 판, #551).
+    clear_regions = FIXED_CLEAR_REGIONS
+
+    def __init__(self, root, speed=0.012, interval=20.0, bin_layout=None):
         self.models = Path(root) / "simulation" / "models"
         for model, _ in FEED_SEQUENCE:
             if not (self.models / model / "model.sdf").is_file():
                 raise FileNotFoundError(model)
+        self.clear_regions = clear_regions(bin_layout)
         self.inlet = InletMonitor()
         self.belt = self.inlet.node.advertise("/model/conveyor/link/link/track_cmd_vel", Double)
         self.speed = speed
@@ -135,9 +162,9 @@ class GazeboPartFeeder:
         for name, (x, y, z) in snapshot.items():
             if not name.startswith(f"part_supply_{self.run}_"):
                 continue
-            delay = next((delay for (cx, cy), (hx, hy), delay in BIN_REGIONS
+            delay = next((delay for (cx, cy), (hx, hy), delay, (low_z, high_z) in self.clear_regions
                           if abs(x - cx) <= hx and abs(y - cy) <= hy
-                          and BIN_FLOOR_Z <= z <= BIN_TOP_Z), None)
+                          and low_z <= z <= high_z), None)
             if delay is None:
                 self.bin_entered.pop(name, None)
                 continue

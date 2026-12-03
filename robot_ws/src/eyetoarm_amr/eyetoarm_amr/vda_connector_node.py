@@ -1,11 +1,14 @@
 """VDA 5050 연결부 노드(A1). 로봇 이름공간(예 `amr1`) 안에서 돈다.
 
-MQTT  구독 <앞부분>/order (QoS 0), 발행 <앞부분>/state (QoS 0), <앞부분>/connection (QoS 1, retained,
-      마지막 메시지 CONNECTION_BROKEN). 앞부분은 설정(미정, 담당자 C EC-02).
+MQTT  구독 <앞부분>/order·<앞부분>/instantActions (QoS 0, instant action은 stopCharging·cancelOrder만), 발행 <앞부분>/state (QoS 0), <앞부분>/connection (QoS 1, retained,
+      마지막 메시지 CONNECTION_BROKEN). 앞부분은 12/2 확정 `vda5050/v3/eyetoarm/amr_1`(안건 11, 설정으로 바꿀 수 있음).
 ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(std_srvs/Trigger, settings.action_map),
       구독 battery_state·lift/load_state·amcl_pose(위치, 받으면 localized=true).
       dock_mode nav2이면 pick 앞에 dock_robot·drop 뒤에 undock_robot(nav2_msgs), 도킹 신호 dock/state 발행
       (docking.py, B 요청 BA-01, #522). 기본 none은 도킹 없이 지금 동작 그대로.
+      dock_id는 pick이 붙은 nodeId(BA-04). undock_robot이 두 번 실패하면 「파레트 밑」으로 새 order를 거부하고(BA-05)
+      서비스 ~/clear_under_pallet(std_srvs/Trigger, 이름 임시)로 사람이 확인한 뒤 푼다.
+      startCharging 앞에도 충전소 dock_robot, 충전소에 도킹해 있으면 다음 order 주행 앞에 undock_robot(BA-07, #558).
 
 교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
 zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
@@ -32,7 +35,7 @@ from std_srvs.srv import Trigger
 
 from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
-from eyetoarm_amr.docking import DockConfig, DockPorts, with_docking
+from eyetoarm_amr.docking import DockConfig, DockPorts, UnderPallet, charger_before_drive, with_docking
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import load_settings
@@ -58,10 +61,10 @@ class VdaConnectorNode(Node):
         p = {
             'config_file': '',
             'mqtt_host': '127.0.0.1', 'mqtt_port': 1883, 'mqtt_keepalive_s': 10,
-            'interface_name': 'vda5050',      # 미정(EC-02)
+            'interface_name': 'vda5050',      # 12/2 확정(안건 11)
             'major_version': 'v3',
-            'manufacturer': 'EyetoArm',       # 미정(EC-02)
-            'serial_number': 'amr1',          # 미정(EC-02)
+            'manufacturer': 'eyetoarm',       # 12/2 확정(안건 11)
+            'serial_number': 'amr_1',         # 12/2 확정(안건 11)
             'vda_version': '3.0.0',
             'state_period_s': 1.0,            # 미정(E 제안 1 s, EA-04). VDA: 30 s 이하
             'map_id': 'map',                  # 가안
@@ -106,6 +109,7 @@ class VdaConnectorNode(Node):
         self._lock = threading.Lock()
         self._power = vm.power_supply(0.0, False)
         self._loads: list[dict] = []
+        self._load_attached: bool | None = None   # 들기 노드 붙음 상태(None = 못 받음·해석 실패, 도킹 판단용 #551)
         self._position: dict | None = None
         group = ReentrantCallbackGroup()
         self.create_subscription(BatteryState, 'battery_state', self._on_battery, LATCHED, callback_group=group)
@@ -118,34 +122,44 @@ class VdaConnectorNode(Node):
         self._client_group = group
         self._clients_lock = threading.Lock()
         self._action_services: dict[str, object] = {}     # 서비스 이름 → 클라이언트({loadId}를 채운 이름별로 처음 쓸 때 만듦)
+        self._nav_lock = threading.Lock()
+        self._nav_handle = None                            # 달리는 Nav2 목표(cancelOrder가 취소)
 
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
         topics = TopicConfig(g('interface_name'), g('major_version'), g('manufacturer'), g('serial_number'))
         base = vm.BaseInfo(g('vda_version'), g('manufacturer'), g('serial_number'))
         dock_ports = None
+        under_pallet = UnderPallet()
         if dock_cfg.mode == 'nav2':
             dock_client = Nav2DockClient(self, g('dock_action'), g('undock_action'), self._nav_wait,
                                          float(g('dock_timeout_s')), float(g('undock_timeout_s')), group)
             self._pub_dock = self.create_publisher(String, g('dock_topic'), LATCHED)
             self._pub_dock.publish(String(data=''))                  # 시작할 때는 도킹 아님
             dock_ports = DockPorts(dock=dock_client.dock, undock=dock_client.undock,
-                                   announce=lambda p: self._pub_dock.publish(String(data=p)))
+                                   announce=lambda p: self._pub_dock.publish(String(data=p)),
+                                   node_id=lambda: self._core.runner.action_node_id, under_pallet=under_pallet,
+                                   attached=self._get_attached)
         self._zone_lock = self._make_zone_lock(g, settings.zone_of_node, group)
         ports = Ports(navigate=self._navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
-                      zone_lock=self._zone_lock)
+                      zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
+                      order_block=under_pallet.order_block,
+                      before_drive=charger_before_drive(dock_cfg, dock_ports))
         self._core = ConnectorCore(
             topics, base,
             lambda on_change: OrderRunner(ports, settings.action_map, settings.node_table, on_change,
                                           drive_to_first_node=bool(g('drive_to_first_node'))),
             self._mqtt_publish,
-            Sources(loads=self._get_loads, power=self._get_power, position=self._get_position))
+            Sources(loads=self._get_loads, power=self._get_power, position=self._get_position),
+            run_action=self._run_action, stop_charging_service=settings.action_map['stopCharging'],
+            under_pallet=under_pallet)
+        self.create_service(Trigger, '~/clear_under_pallet', self._on_clear_under_pallet, callback_group=group)
 
         # 5) MQTT: 마지막 메시지 CONNECTION_BROKEN, 연결되면 order 구독·ONLINE
         self._mqtt = mqtt.Client(client_id=f'{topics.manufacturer}_{topics.serial_number}', clean_session=True)
         self._mqtt.will_set(topics.topic('connection'), self._core.connection_payload('CONNECTION_BROKEN'),
                             qos=1, retain=True)
         self._mqtt.on_connect = self._on_mqtt_connect
-        self._mqtt.on_message = lambda _c, _u, m: self._core.on_order_payload(m.payload)
+        self._mqtt.on_message = self._on_mqtt_message
         self._mqtt.on_disconnect = lambda _c, _u, rc: self.get_logger().warn(f'MQTT 끊김 rc={rc}')
         self._mqtt.connect_async(g('mqtt_host'), int(g('mqtt_port')), int(g('mqtt_keepalive_s')))
         self._mqtt.loop_start()
@@ -190,9 +204,14 @@ class VdaConnectorNode(Node):
         if rc != 0:
             self.get_logger().error(f'MQTT 연결 실패 rc={rc}')
             return
-        client.subscribe(self._core.topics.topic('order'), qos=0)
+        client.subscribe([(self._core.topics.topic('order'), 0), (self._core.topics.topic('instantActions'), 0)])
         self._core.publish_connection('ONLINE')
         self._core.publish_state()
+
+    def _on_mqtt_message(self, _client, _userdata, msg) -> None:
+        """받은 MQTT 메시지를 토픽에 따라 order·instantActions로 나눈다(paho 수신 스레드, 오래 막지 않음)."""
+        if not self._core.on_mqtt_message(msg.topic, msg.payload):
+            self.get_logger().warn(f'모르는 MQTT 토픽 {msg.topic}')
 
     def _mqtt_publish(self, topic: str, payload: str, qos: int, retain: bool) -> None:
         """MQTT 발행(연결 전이면 paho가 버린다: 기록만)."""
@@ -214,6 +233,12 @@ class VdaConnectorNode(Node):
         self._mqtt.disconnect()
         self._mqtt.loop_stop()
 
+    def _on_clear_under_pallet(self, _request, response):
+        """사용자 확인 서비스: 로봇이 파레트 밑에서 나온 것을 사람이 확인한 뒤 부른다(BA-05)."""
+        response.success, response.message = self._core.clear_under_pallet()
+        self.get_logger().warn(f'clear_under_pallet: {response.message}')
+        return response
+
     # ── 다른 노드 값 ───────────────────────────────────────────────────
     def _on_battery(self, msg: BatteryState) -> None:
         """잔량·충전 기억, 충전 여부가 바뀌면 state(VDA 사건)."""
@@ -229,14 +254,23 @@ class VdaConnectorNode(Node):
         try:
             data = json.loads(msg.data)
             loads = [{'loadId': str(data['pallet_id'])}] if data.get('attached') else []
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             self.get_logger().error(f'lift/load_state 해석 실패: {exc}: {msg.data!r}')
+            with self._lock:
+                self._load_attached = None        # 붙음 여부 모름(#551: 들기 실패 때 움직이지 않는 쪽)
             return
+        attached = data.get('attached')
         with self._lock:
             changed = loads != self._loads
             self._loads = loads
+            self._load_attached = attached if isinstance(attached, bool) else None
         if changed:
             self._core.publish_state()
+
+    def _get_attached(self) -> bool | None:
+        """도킹 쪽이 읽는 들기 노드 붙음 상태(True·False, 모르면 None, #551)."""
+        with self._lock:
+            return self._load_attached
 
     def _on_pose(self, msg: PoseWithCovarianceStamped) -> None:
         """지도 위치(amcl) → mobileRobotPosition."""
@@ -275,7 +309,9 @@ class VdaConnectorNode(Node):
         goal.pose.pose.orientation.z = math.sin(target.theta / 2.0)
         goal.pose.pose.orientation.w = math.cos(target.theta / 2.0)
 
-        # 2) 보내고 받아들여졌는지
+        # 2) 보내고 받아들여졌는지(취소가 이미 왔으면 보내지 않음)
+        if self._core.runner.cancel_requested:
+            return Outcome(False, 'cancelOrder: 주행 시작 안 함')
         send = self._nav.send_goal_async(goal)
         if not wait_future(send, self._nav_wait) or send.result() is None:
             return Outcome(False, 'Nav2 목표 전송 응답 없음')
@@ -283,15 +319,35 @@ class VdaConnectorNode(Node):
         if not handle.accepted:
             return Outcome(False, 'Nav2가 목표를 거부')
 
-        # 3) 결과(한도 넘으면 취소)
-        result = handle.get_result_async()
-        if not wait_future(result, self._nav_timeout):
+        # 3) 목표를 기억한 뒤 취소 여부를 다시 본다: 취소가 목표 기억 전에 왔으면 여기서 취소(놓치지 않게)
+        with self._nav_lock:
+            self._nav_handle = handle
+        if self._core.runner.cancel_requested:
             handle.cancel_goal_async()
-            return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청')
+
+        # 4) 결과(한도 넘으면 취소)
+        try:
+            result = handle.get_result_async()
+            if not wait_future(result, self._nav_timeout):
+                handle.cancel_goal_async()
+                return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청')
+        finally:
+            with self._nav_lock:
+                self._nav_handle = None
         status = result.result().status
+        if status == GoalStatus.STATUS_CANCELED:
+            return Outcome(False, 'Nav2 목표 취소됨')
         if status != GoalStatus.STATUS_SUCCEEDED:
             return Outcome(False, f'Nav2 상태 {status}')
         return Outcome(True, f'{node_id} 도착')
+
+    def _cancel_navigation(self) -> None:
+        """cancelOrder: 달리는 Nav2 목표가 있으면 취소를 요청한다(결과는 _navigate가 받음, 기다리지 않음)."""
+        with self._nav_lock:
+            handle = self._nav_handle
+        if handle is not None:
+            handle.cancel_goal_async()
+            self.get_logger().info('cancelOrder: Nav2 목표 취소 요청')
 
     def _run_action(self, service: str, action_type: str, params: dict) -> Outcome:
         """동작 서비스(Trigger) 하나를 부른다. loadId는 서비스 이름으로 이미 반영됐고 나머지 매개변수는 기록만."""
