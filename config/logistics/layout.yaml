@@ -46,7 +46,7 @@ slots:
     classroom_pose: {x: -0.50, y: 3.165, theta: 0.0}
     zone_id: HZ_CELL_2
     transport: true
-    bins:
+    bins:                          # ref_yaw_rad = 상자 world yaw. 이 자리 θ −π/2 라 θ + yaw_rad(0) = −π/2 이지만 상자가 180° 대칭이라 +π/2(CELL_1 과 같은 값)로 적음. 읽는 코드 없음(#302 7)
       - {part_class: BOLT_A, ref_center_m: [0.115, 0.35, 0.26], ref_yaw_rad: 1.5708}
       - {part_class: BOLT_B, ref_center_m: [0.265, 0.35, 0.26], ref_yaw_rad: 1.5708}
   - slot_id: CELL_NUT              # N3: 너트는 운반하지 않음 [A 결정 D14]. 이동 로봇이 들어가지 않음

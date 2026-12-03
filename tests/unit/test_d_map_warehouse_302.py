@@ -1,0 +1,337 @@
+"""scripts/d_map_warehouse.py 이슈 #302 회귀 시험 (지도·좌표 기능 D). Gazebo·ROS 없이 순수 함수만 봄."""
+from __future__ import annotations
+
+import importlib.util
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "d_map_warehouse.py"
+WORLDS = ROOT / "simulation" / "worlds"
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("d_map_warehouse_302_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+D = load()
+
+MAP_YAML = ("image: a.pgm\nmode: trinary\nresolution: 0.050\norigin: [-5.1, -7.634, 0.0]\nnegate: 0\n"
+            "occupied_thresh: 0.65\nfree_thresh: 0.196\n")
+
+
+class StartAndRoute(unittest.TestCase):
+    """#1: 시작 자세·경로를 layout.yaml 에서 읽음."""
+
+    def test_start_from_layout(self):
+        _, start, _ = D.load_layout()
+        self.assertEqual(D.START, start)
+        self.assertEqual(D.START, (-2.975, 1.65, 0.0))
+
+    def test_route_go_points_are_layout_or_mapping_nodes(self):
+        known = {**D._NODES, **D.MAP_ONLY, "START": D.START[:2]}
+        for step in D.ROUTE:
+            if step[0] == "go":
+                self.assertEqual(known[step[3]], (step[1], step[2]))
+
+
+class ShiftOrigin(unittest.TestCase):
+    """#3: origin 을 못 찾거나 못 바꾸면 실패."""
+
+    def write(self, text):
+        d = Path(tempfile.mkdtemp())
+        p = d / "m.yaml"
+        p.write_text(text)
+        return p
+
+    def test_shifts_top_level_origin(self):
+        p = self.write(MAP_YAML)
+        before, after = D.shift_origin(p, -2.975, 1.65)
+        self.assertEqual(before, [-5.1, -7.634, 0.0])
+        self.assertEqual(after, [-8.075, -5.984, 0.0])
+        self.assertIn("origin: [-8.075, -5.984, 0.0]", p.read_text())
+
+    def test_indented_origin_is_failure(self):
+        text = "image: a.pgm\nresolution: 0.05\n  origin: [-1.0, -2.0, 0.0]\n"
+        p = self.write(text)
+        with self.assertRaises(ValueError):
+            D.shift_origin(p, -1.3, 0.0)
+        self.assertEqual(p.read_text(), text)  # 건드리지 않음
+
+    def test_missing_origin_is_failure(self):
+        p = self.write("image: a.pgm\nresolution: 0.05\n")
+        with self.assertRaises(ValueError):
+            D.shift_origin(p, -1.3, 0.0)
+
+    def test_unreadable_origin_is_failure(self):
+        for bad in ("origin: -1.0, -2.0\n", "origin: [-1.0, x, 0.0]\n", "origin: [-1.0, -2.0]\n"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    D.shift_origin(self.write("image: a.pgm\n" + bad), -1.3, 0.0)
+
+    def test_two_origins_is_failure(self):
+        with self.assertRaises(ValueError):
+            D.shift_origin(self.write(MAP_YAML + "origin: [0, 0, 0]\n"), -1.3, 0.0)
+
+
+class MapPaths(unittest.TestCase):
+    """#4: --out 이름에 점이 있어도 map_saver 가 쓰는 파일을 찾음."""
+
+    def test_dotted_name(self):
+        pgm, yml = D.map_paths(Path("/x/sort_classroom_v0.1"))
+        self.assertEqual(yml, Path("/x/sort_classroom_v0.1.yaml"))
+        self.assertEqual(pgm, Path("/x/sort_classroom_v0.1.pgm"))
+
+    def test_plain_name(self):
+        self.assertEqual(D.map_paths("/x/sort_classroom_v0")[1], Path("/x/sort_classroom_v0.yaml"))
+
+
+class RunDefaults(unittest.TestCase):
+    """#2: world 이름은 SDF 에서, 있는 지도는 덮어쓰지 않음."""
+
+    def test_world_name_from_sdf(self):
+        self.assertEqual(D.resolve_world_name(WORLDS / "sort_classroom.sdf"), "sort_cell")
+        self.assertEqual(D.resolve_world_name(WORLDS / "sort_warehouse.sdf"), "sort_warehouse")
+
+    def test_world_name_given_must_match(self):
+        self.assertEqual(D.resolve_world_name(WORLDS / "sort_classroom.sdf", "sort_cell"), "sort_cell")
+        with self.assertRaises(ValueError):
+            D.resolve_world_name(WORLDS / "sort_classroom.sdf", "sort_warehouse")
+
+    def test_existing_map_refused_without_force(self):
+        d = Path(tempfile.mkdtemp())
+        out = d / "m"
+        self.assertEqual(D.check_out(out), [])
+        (d / "m.yaml").write_text(MAP_YAML)
+        with self.assertRaises(ValueError):
+            D.check_out(out)
+        self.assertEqual(D.check_out(out, force=True), [str(d / "m.yaml")])
+
+    def test_committed_maps_refused_by_default(self):
+        for name in ("sort_warehouse_v0", "sort_classroom_v0"):
+            out = ROOT / "config" / "logistics" / "map" / name
+            if Path(str(out) + ".yaml").exists():
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    D.check_out(out)
+
+    def test_parser_defaults(self):
+        import sys
+        old = sys.argv
+        try:
+            sys.argv = ["d_map_warehouse.py", "run", "--log-dir", "/tmp/x"]
+            captured = {}
+            orig_run = D.run
+            D.run = lambda a: captured.setdefault("a", a) and 0
+            try:
+                with self.assertRaises(SystemExit):
+                    D.main()
+            finally:
+                D.run = orig_run
+        finally:
+            sys.argv = old
+        a = captured["a"]
+        self.assertIsNone(a.world_name)
+        self.assertFalse(a.force)
+        self.assertTrue(a.world.endswith("sort_classroom.sdf"))
+
+
+class RunRoute(unittest.TestCase):
+    """#5: 첫 시간 초과에서 멈춤."""
+
+    def test_stops_at_first_failure(self):
+        done = []
+
+        def step(s):
+            done.append(s)
+            return s != "b"
+        msgs = []
+        self.assertFalse(D.run_route(["a", "b", "c", "d"], step, report=msgs.append))
+        self.assertEqual(done, ["a", "b"])
+        self.assertEqual(len(msgs), 1)
+
+    def test_all_ok(self):
+        self.assertTrue(D.run_route(["a", "b"], lambda s: True, report=lambda m: None))
+
+
+class OdomToWorld(unittest.TestCase):
+    """#6: odom → world 에 시작 yaw 회전."""
+
+    def test_yaw_zero_is_translation(self):
+        x, y, yaw = D.odom_to_world((-2.975, 1.65, 0.0), 1.0, 0.5, 0.2)
+        self.assertAlmostEqual(x, -1.975)
+        self.assertAlmostEqual(y, 2.15)
+        self.assertAlmostEqual(yaw, 0.2)
+
+    def test_rotated_start(self):
+        x, y, yaw = D.odom_to_world((1.0, 2.0, math.pi / 2), 1.0, 0.0, math.pi)
+        self.assertAlmostEqual(x, 1.0)
+        self.assertAlmostEqual(y, 3.0)
+        self.assertAlmostEqual(abs(yaw), math.pi / 2)
+        self.assertLess(yaw, 0)
+
+
+# ---------- reviewer 반영 (2026-12-03) ----------
+class FakePopen:
+    """run() 이 부르는 프로세스를 흉내 냄. rc 는 명령 종류로 정함."""
+    calls = []
+    rc = {"drive": 0, "map_saver": 0, "lifecycle": 0}
+    saver_yaml = MAP_YAML
+
+    def __init__(self, cmd, **kw):
+        self.cmd = list(cmd)
+        self.pid = 4242
+        FakePopen.calls.append(self.cmd)
+        if "map_saver_cli" in self.cmd:
+            out = self.cmd[self.cmd.index("-f") + 1]
+            Path(out + ".yaml").write_text(FakePopen.saver_yaml)
+            Path(out + ".pgm").write_bytes(b"P5\n1 1\n255\n\xfe")
+
+    def kind(self):
+        if "map_saver_cli" in self.cmd:
+            return "map_saver"
+        if "drive" in self.cmd:
+            return "drive"
+        if "lifecycle" in self.cmd:
+            return "lifecycle"
+        return "long"
+
+    def wait(self, timeout=None):
+        return FakePopen.rc.get(self.kind(), 0)
+
+    def poll(self):
+        return 0
+
+
+class RunExitCodes(unittest.TestCase):
+    """run() 의 종료 코드: 1 주행 실패(지도 저장 안 함), 5 Gazebo 전 거부, 6 원점 이동 실패."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        self.dir = Path(tempfile.mkdtemp())
+        FakePopen.calls = []
+        FakePopen.rc = {"drive": 0, "map_saver": 0, "lifecycle": 0}
+        FakePopen.saver_yaml = MAP_YAML
+        self.args = SimpleNamespace(world=str(WORLDS / "sort_classroom.sdf"), world_name=None, out=str(self.dir / "m"),
+                                    force=False, log_dir=str(self.dir / "log"), wait_s=0, settle_s=0,
+                                    drive_timeout_s=5, slam_set=None, domain_id=99)
+        self.patches = [mock.patch.object(D.subprocess, "Popen", FakePopen),
+                        mock.patch.object(D.time, "sleep", lambda s: None),
+                        mock.patch.object(D.os, "killpg", lambda pid, sig: None)]
+        for pt in self.patches:
+            pt.start()
+
+    def tearDown(self):
+        for pt in self.patches:
+            pt.stop()
+
+    def saver_called(self):
+        return any("map_saver_cli" in c for c in FakePopen.calls)
+
+    def test_ok(self):
+        self.assertEqual(D.run(self.args), 0)
+        self.assertIn("origin: [-8.075, -5.984, 0.0]", (self.dir / "m.yaml").read_text())
+
+    def test_drive_failure_rc1_no_save(self):
+        FakePopen.rc["drive"] = 1
+        self.assertEqual(D.run(self.args), 1)
+        self.assertFalse(self.saver_called())
+        self.assertFalse((self.dir / "m.yaml").exists())
+
+    def test_refuse_before_gazebo_rc5(self):
+        (self.dir / "m.yaml").write_text(MAP_YAML)
+        self.assertEqual(D.run(self.args), 5)
+        self.assertEqual(FakePopen.calls, [])
+        self.args.world_name = "sort_warehouse"
+        self.args.force = True
+        self.assertEqual(D.run(self.args), 5)
+        self.assertEqual(FakePopen.calls, [])
+
+    def test_shift_origin_error_rc6(self):
+        FakePopen.saver_yaml = "image: m.pgm\nresolution: 0.05\n  origin: [-1.0, -2.0, 0.0]\n"
+        self.assertEqual(D.run(self.args), 6)
+        self.assertTrue(self.saver_called())
+
+
+def synthetic_map(res, face_x, rows_hit, n_rows=40, free=-1):
+    """x = face_x 에 세로 면이 있는 가짜 지도. rows_hit 개 칸줄에만 점유 칸."""
+    import numpy as np
+    w = int(round(2.0 / res))
+    meta = {"resolution": res, "origin": [-1.0, 0.0, 0.0], "occupied_thresh": 0.65, "free_thresh": 0.196}
+    occ = np.zeros((n_rows, w), dtype=bool)
+    col = int((face_x - (-1.0)) // res)  # 면을 담는 칸
+    for r in range(rows_hit):
+        occ[r, col] = True
+        occ[r, col + (1 if free < 0 else -1)] = True  # 벽 두께
+    span = (0.0, n_rows * res)
+    return meta, occ, span
+
+
+class FaceEstimate(unittest.TestCase):
+    """면 읽기: 칸 가운데(치우침 없음, 오차 ±res/2), 최소 줄 수·비율."""
+
+    def test_reads_cell_containing_face(self):
+        for res in (0.05, 0.025):
+            for face_x in (0.30, 0.312, 0.324):
+                meta, occ, span = synthetic_map(res, face_x, rows_hit=40)
+                v, n, n_all = D.face_estimate(meta, occ, "x", face_x, -1, span)
+                with self.subTest(res=res, face_x=face_x):
+                    self.assertLessEqual(abs(v - face_x), res / 2 + 1e-9)
+                    self.assertEqual((n, n_all), (40, 40))
+
+    def test_free_side_first_hit(self):
+        meta, occ, span = synthetic_map(0.05, 0.30, rows_hit=40, free=+1)
+        v, _, _ = D.face_estimate(meta, occ, "x", 0.30, +1, span)
+        self.assertLessEqual(abs(v - 0.30), 0.025 + 1e-9)
+
+    def test_too_few_lines_is_unreadable(self):
+        meta, occ, span = synthetic_map(0.05, 0.30, rows_hit=D.MIN_LINES - 1)
+        self.assertIsNone(D.face_estimate(meta, occ, "x", 0.30, -1, span)[0])
+
+    def test_low_ratio_is_unreadable(self):
+        meta, occ, span = synthetic_map(0.05, 0.30, rows_hit=15, n_rows=40)  # 15/40 < 50 %
+        self.assertIsNone(D.face_estimate(meta, occ, "x", 0.30, -1, span)[0])
+        meta, occ, span = synthetic_map(0.05, 0.30, rows_hit=20, n_rows=40)
+        self.assertIsNotNone(D.face_estimate(meta, occ, "x", 0.30, -1, span)[0])
+
+    def test_judge_unreadable_corner_fails(self):
+        import numpy as np
+        meta = {"resolution": 0.05, "origin": [-9.0, -7.0, 0.0]}
+        occ = np.zeros((280, 240), dtype=bool)
+        _, rows, ok = D.judge_map(meta, occ)
+        self.assertFalse(ok)
+        self.assertTrue(all(r["dist"] is None for r in rows))
+
+
+class PgmToGrid(unittest.TestCase):
+    def test_trinary_and_row_order(self):
+        import numpy as np
+        meta = {"occupied_thresh": 0.65, "free_thresh": 0.196, "negate": 0}
+        img = np.array([[0, 254], [205, 254]], dtype=np.uint8)  # 위 줄: 점유·빈, 아래 줄: 모름·빈
+        self.assertEqual(D.pgm_to_grid(meta, img).tolist(), [-1, 0, 100, 0])
+
+
+class MappingPointSymmetry(unittest.TestCase):
+    """오른쪽 매핑 지점(−_Y_ML)은 책상 c1·c3 이 world y 에 대칭이라는 가정에 기댐 (reviewer 6)."""
+
+    def test_desk_columns_symmetric(self):
+        import xml.etree.ElementTree as ET
+        w = ET.parse(WORLDS / "sort_classroom.sdf").getroot().find("world")
+        pose = {m.get("name"): [float(v) for v in m.findtext("pose").split()] for m in w.findall("model")
+                if m.get("name", "").startswith("desk_")}
+        for r in range(1, 5):
+            c1, c2, c3 = (pose[f"desk_r{r}_c{c}"] for c in (1, 2, 3))
+            with self.subTest(row=r):
+                self.assertAlmostEqual(c1[1], -c3[1])
+                self.assertAlmostEqual(c2[1], 0.0)
+        self.assertEqual(D.P["FRONT_R"], (D.FRONT_X, -D.P["FRONT_L"][1]))
+        self.assertEqual(D.P["AISLE_MR_B"][1], -D.START[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
