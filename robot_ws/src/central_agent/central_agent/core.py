@@ -497,6 +497,8 @@ class AgentCore:
             'mode': a.mode, 'run_id': a.run_id, 'auto_recovery': a.auto_recovery,
             'auto_recovery_used': a.auto_recovery_used,
             'tasks': [self._task(t) for t in sorted(shown, key=lambda t: int(t.task_id[1:]))],
+            'robots': [self._robot(robot, now_ns)
+                       for robot in sorted(w.amrs.values(), key=lambda item: item.serial)],
             'pallets': [self._pallet(p) for p in sorted(w.pallets.values(),
                                                         key=lambda p: p.pallet_id)],
             'zone_locks': self.zone_lock_states(now_ns),
@@ -509,15 +511,27 @@ class AgentCore:
             'arm_lock_cause': arm.lock_cause if arm.locked else '',
         }
 
-    @staticmethod
-    def _task(t) -> dict:
+    def _task(self, t) -> dict:
+        robot = self.world.amrs.get(t.robot)
+        order_update_id = (robot.order_update_id
+                           if robot is not None and robot.order_id == t.order_id else 0)
         return {'task_id': t.task_id, 'kind': t.kind, 'plan_id': t.plan_id,
                 'priority': t.priority, 'robot_serial': t.robot, 'pallet_id': t.pallet_id,
                 'from_slot': t.from_slot, 'to_slot': t.to_slot,
                 'needs_zone_lock': t.needs_zone_lock, 'state': t.state, 'order_id': t.order_id,
-                'order_update_id': 0, 'attempts': t.attempts, 'max_attempts': MAX_ATTEMPTS,
+                'order_update_id': order_update_id, 'attempts': t.attempts, 'max_attempts': MAX_ATTEMPTS,
                 'fail_reason': t.fail_reason, 'created_stamp_ns': t.created_ns,
                 'dispatched_stamp_ns': t.dispatched_ns, 'finished_stamp_ns': t.finished_ns}
+
+    def _robot(self, robot: AmrView, now_ns: int) -> dict:
+        return {'serial': robot.serial, 'connection': robot.connection,
+                'order_id': robot.order_id, 'order_update_id': robot.order_update_id,
+                'last_node_id': robot.last_node_id, 'driving': robot.driving,
+                'x': robot.x, 'y': robot.y, 'theta': robot.theta, 'map_id': robot.map_id,
+                'localized': robot.localized,
+                'stale': robot.is_stale(now_ns, self.params.stale_ns),
+                'state_of_charge': robot.soc, 'charging': robot.charging,
+                'estop': robot.estop, 'last_seen_ns': robot.last_seen_ns or 0}
 
     def _pallet(self, p) -> dict:
         th = self.world.thresholds[p.part_class]
