@@ -66,6 +66,17 @@ def dump(world: World, extra: dict | None = None) -> dict:
     }
 
 
+def _known_robots(world: World, data: dict) -> None:
+    """작업·잠금이 가리키는 로봇이 지금 설정(amr.serials)에 있어야 한다(#281). 보내기 전 작업은
+    PENDING으로 되돌리므로 상관없다."""
+    used = {d['robot'] for d in data['tasks']
+            if d.get('robot') and d.get('state') not in (T.ASSIGNED, T.WAIT_LOCK)}
+    used |= {d['holder_serial'] for d in data['zone_locks'].values() if d.get('holder_serial')}
+    unknown = sorted(used - set(world.amrs))
+    if unknown:
+        raise RestoreError(f'설정에 없는 로봇 {unknown}')
+
+
 def restore(world: World, data: dict) -> dict:
     """설정으로 만든 world에 저장 내용을 덮어쓴다. extra(core 카운터)를 돌려준다."""
     if data.get('version') != VERSION:
@@ -73,6 +84,7 @@ def restore(world: World, data: dict) -> dict:
     _same_ids('파레트', world.pallets, data['pallets'])
     _same_ids('자리', world.slots, data['slots'])
     _same_ids('구역', world.zone_locks, data['zone_locks'])
+    _known_robots(world, data)
 
     a = data['agent']
     mode = a['mode']
