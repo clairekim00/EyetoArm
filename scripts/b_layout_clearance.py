@@ -1,6 +1,6 @@
 """D 경로 그래프가 Nav2로 지나갈 수 있는 폭인지 월드 파일에서 미리 재는 도구 (B파트 담당자, 인식·주행).
 
-지도(SLAM)가 나오기 전에, 월드 SDF의 형상을 라이다 높이(기본 0.08 m, amr_lowdeck/model.sdf 9행)에서 잘라
+지도(SLAM)가 나오기 전에, 월드 SDF의 형상을 라이다 높이(기본 0.04 m, simulation/models/amr_lowdeck/model.sdf 75행 lidar 센서 pose)에서 잘라
 2D 점유 격자(0.05 m, Nav2 costmap과 같음)를 만들고, D layout.yaml의 node를 잇는 길을 따라 가장 가까운 장애물까지
 거리(여유)를 잰다. ROS·Gazebo 없이 돈다.
 
@@ -33,7 +33,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "simulation" / "models"
 RES = 0.05
-LIDAR_Z = 0.08
+LIDAR_Z = 0.04       # A #309: 라이다 평면 0.08 → 0.04 m (scripts/amr_sdf.py:23 SENSOR_FRAMES lidar_link)
 # footprint_padding: 설정 파일에 없어 Nav2 기본 0.01이나,
 # published_footprint 실측 0.43×0.33(B §3.3)에 맞춰 0.015로 봄(보수적)
 PADDING = 0.015
