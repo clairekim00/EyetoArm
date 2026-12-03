@@ -327,8 +327,23 @@ class AgentCore:
                                              'last_run_id': self._last_run_id})
 
     def save(self) -> None:
-        if self.store is not None:
-            self.store.write(self.state_snapshot())
+        """쓰기 실패는 Store가 잡는다(#285). 처음 실패·회복만 사건 기록에 남긴다."""
+        if self.store is None:
+            return
+        before = self.store.error
+        self.store.write(self.state_snapshot())
+        if self.store.error != before and bool(self.store.error) != bool(before):
+            self.log.write('state_save', self._now_ns, ok=not self.store.error,
+                           problem=self.store.error)
+
+    def write_problems(self) -> list[str]:
+        """지금 남아 있는 저장·기록 실패(노드가 로그로 알림). 없으면 []."""
+        out = []
+        if self.store is not None and self.store.error:
+            out.append(f'상태 파일 저장 실패({self.store.path}): {self.store.error}')
+        if self.log.error:
+            out.append(f'사건 기록 쓰기 실패({self.log.path}): {self.log.error}')
+        return out
 
     def restore(self, now_ns: int) -> str:
         """켤 때 한 번: 상태 파일이 있으면 복원. 결과 한 줄(로그용)."""

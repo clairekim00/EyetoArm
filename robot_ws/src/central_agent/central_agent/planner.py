@@ -157,37 +157,39 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
                 out.append(Decision(D.CANCEL_TASK, task_id=t.task_id, value='STOPPING'))
             elif t.state == T.FAILED:      # 파레트를 든 채 실패: 취소할 수 없음 → 사용자 복구
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason))
-        out += _lock_decisions(world, now_ns, active=False)
+        out += _lock_decisions(world, now_ns, prm, active=False)
         if not any(t.state in T.ON_ROBOT for t in world.tasks.values()):
             out.append(Decision(D.SET_MODE, value=AgentMode.OFF))
         return out
 
     # 실패한 작업: 자동 재시도 1회 또는 사용자 결정 대기(§8.2, recovery). 새 작업을 내는 것이
     # 아니므로 PAUSED·분류 팔 사본 오래됨에도 한다(화면 blocked_task_ids). PAUSED면 사용자.
+    # 상한은 apply에서야 올라가므로, 이번 tick에 낸 자동 복구만큼 남은 상한을 줄여 넘긴다(#282).
+    limit = prm.auto_recovery_limit
     if mode in (AgentMode.RUNNING, AgentMode.PAUSED):
         for t in world.open_tasks():
             if t.state != T.FAILED:
                 continue
-            why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns,
-                                           prm.auto_recovery_limit)
+            why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns, limit)
             if why:
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason,
                                     note=why))
             else:
                 out.append(Decision(D.AUTO_RETRY, task_id=t.task_id, value=t.fail_reason))
+                limit -= 1
 
     # §6.1 ① 운전 중이 아님 ② 분류 팔 사본 오래됨 → 새 작업·잠금 허가 없음
     if mode == AgentMode.PAUSED:
         # 새로 허가·넘김 요청은 안 하지만, 로봇이 구역 일을 마쳤으면 잠금을 풀고 넘김 요청을
         # 내려 분류 팔이 일시정지 동안에도 구역을 쓰게 한다.
-        return out + _lock_decisions(world, now_ns, active=False)
+        return out + _lock_decisions(world, now_ns, prm, active=False)
     if mode != AgentMode.RUNNING or world.arm.is_stale(now_ns, prm.stale_ns):
         return out
 
     avail = {s: availability(world, s, now_ns, prm) for s in world.amrs}
 
     # 분류 팔 잠금 자동 복구(§8.1): 스위치·C 판정·잠금당 1회·상한·교대 구역에 로봇 없음
-    if recovery.arm_should_recover(world, prm.auto_recovery_limit):
+    if recovery.arm_should_recover(world, limit):
         out.append(Decision(D.RECOVER_ARM, value=recovery.arm_lock_key(world),
                             generation=world.arm.lock_id))
 
@@ -205,7 +207,7 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
     out += _swap_decisions(world, now_ns)
     out += _battery_tasks(world, avail, prm)
     out += _park_tasks(world, avail)
-    out += _lock_decisions(world, now_ns)
+    out += _lock_decisions(world, now_ns, prm)
     # 같은 tick에 취소한 작업은 배정·보내기 후보에서 뺀다(apply가 취소를 먼저 반영하므로, #261)
     canceled = {d.task_id for d in out if d.kind == D.CANCEL_TASK}
     out += _assign(world, avail, now_ns, prm, canceled)
@@ -367,7 +369,8 @@ def _park_tasks(world: World, avail: dict[str, str]) -> list[Decision]:
     return out
 
 
-def _lock_decisions(world: World, now_ns: int, active: bool = True) -> list[Decision]:
+def _lock_decisions(world: World, now_ns: int, prm: Params,
+                    active: bool = True) -> list[Decision]:
     """§7: 우선 쪽, 넘김 요청, 이동 로봇에 미리 주기, 반납 확인.
 
     이동 로봇 우선은 어떤 파레트라도 FULL이 되거나 그 구역을 지나는 작업이 실제로 생길 때부터
@@ -378,7 +381,7 @@ def _lock_decisions(world: World, now_ns: int, active: bool = True) -> list[Deci
     로봇에 보낸(DISPATCHED·RUNNING) 구역 작업만 구역 일로 본다. 반납·넘김 요청 내리기는 한다.
     """
     if not active:
-        return _lock_housekeeping(world, now_ns)
+        return _lock_housekeeping(world, now_ns, prm)
     out: list[Decision] = []
     user_wait = {t.pallet_id for t in world.open_tasks() if t.state in (T.BLOCKED, T.FAILED)}
     any_full = any(
@@ -406,13 +409,10 @@ def _lock_decisions(world: World, now_ns: int, active: bool = True) -> list[Deci
             r = lock.holder_serial
             busy = any(t.robot == r and t.zone_id == zid and t.state in T.ON_ROBOT
                        for t in world.tasks.values())
-            v = world.amrs.get(r)
-            outside = v is not None and v.last_node_id not in zone_nodes
-            if not busy and outside:
+            if not busy and amr_outside(world, r, zone_nodes):
                 out.append(Decision(D.RELEASE_LOCK, zone_id=zid, value='AMR_DONE'))
         # 분류 팔의 임대가 끝났고 구역 밖·빈손이면 푼다(쥔 쪽에게서 빼앗지 않음, §7 규칙 2·4)
-        if lock.holder == Holder.ARM and zonelock.lease_expired(lock, now_ns) \
-                and not world.arm.in_handover_zone and not world.arm.holding_part:
+        if lock.holder == Holder.ARM and arm_lease_done(world, lock, now_ns, prm):
             out.append(Decision(D.RELEASE_LOCK, zone_id=zid, value='LEASE_EXPIRED'))
         # 넘김이 끝났으면(이동 로봇 일 없음) 넘김 요청을 내림 → 분류 팔이 다시 받음
         if lock.handover_requested and not waiting and lock.holder != Holder.AMR and not any(
@@ -421,7 +421,22 @@ def _lock_decisions(world: World, now_ns: int, active: bool = True) -> list[Deci
     return out
 
 
-def _lock_housekeeping(world: World, now_ns: int) -> list[Decision]:
+def amr_outside(world: World, serial: str, zone_nodes: set[str]) -> bool:
+    """로봇이 교대 구역 node 밖에 있다고 안다. 위치를 모르면(다시 켠 뒤 state를 아직 못 받음,
+    last_node_id 빈 값) 밖으로 보지 않는다 — 구역 안에 서 있을 수 있다(#283)."""
+    v = world.amrs.get(serial)
+    return v is not None and v.last_node_id != '' and v.last_node_id not in zone_nodes
+
+
+def arm_lease_done(world: World, lock, now_ns: int, prm: Params) -> bool:
+    """분류 팔 임대가 끝났고 팔이 구역 밖·빈손이다. 팔 사본이 오래됐으면(다시 켠 뒤 get_run 응답
+    전 포함) 위치·손을 모르므로 풀지 않는다(#286)."""
+    arm = world.arm
+    return (zonelock.lease_expired(lock, now_ns) and not arm.is_stale(now_ns, prm.stale_ns)
+            and not arm.in_handover_zone and not arm.holding_part)
+
+
+def _lock_housekeeping(world: World, now_ns: int, prm: Params) -> list[Decision]:
     """운전 중이 아닐 때의 잠금 정리: 분류 팔 우선, 일 마친 로봇의 잠금 반납, 넘김 요청 내림."""
     out: list[Decision] = []
     sent = (T.DISPATCHED, T.RUNNING)
@@ -435,11 +450,9 @@ def _lock_housekeeping(world: World, now_ns: int) -> list[Decision]:
             r = lock.holder_serial
             busy = any(t.robot == r and t.zone_id == zid and t.state in sent
                        for t in world.tasks.values())
-            v = world.amrs.get(r)
-            if not busy and v is not None and v.last_node_id not in zone_nodes:
+            if not busy and amr_outside(world, r, zone_nodes):
                 out.append(Decision(D.RELEASE_LOCK, zone_id=zid, value='AMR_DONE'))
-        if lock.holder == Holder.ARM and zonelock.lease_expired(lock, now_ns) \
-                and not world.arm.in_handover_zone and not world.arm.holding_part:
+        if lock.holder == Holder.ARM and arm_lease_done(world, lock, now_ns, prm):
             out.append(Decision(D.RELEASE_LOCK, zone_id=zid, value='LEASE_EXPIRED'))
         if lock.handover_requested and lock.holder != Holder.AMR and not moving:
             out.append(Decision(D.CLEAR_HANDOVER, zone_id=zid))
