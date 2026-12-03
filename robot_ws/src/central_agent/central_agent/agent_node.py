@@ -73,11 +73,33 @@ class CentralAgentNode(Node):
                                             str(self.config.agent['state_file'])).value
         store = Store(resolve_dir(state_file)) if state_file else None
         self.core = AgentCore(self.config, build_world(self.config), self.log, store)
-        if bool(self.declare_parameter('restore', True).value):
+        self._store = store
+        self._config_dir = config_dir
+        self._mqtt = None
+        self._restore = bool(self.declare_parameter('restore', True).value)
+        if self._now() > 0:
+            self._boot()
+        else:
+            # use_sim_time인데 /clock을 아직 못 받음: 시계 0으로 복원하면 켠 시각·로봇 마지막 수신
+            # 시각이 0이 되어 첫 tick에 보낸 작업을 CONNECTION_LOST로 실패시킨다(#284). 입력·타이머도
+            # 복원 전 세계에 닿지 않게 함께 미룬다. 시뮬 시계 타이머는 /clock이 와야 돈다.
+            self.get_logger().info('use_sim_time: /clock을 받은 뒤 복원·시작')
+            self._clock_timer = self.create_timer(0.05, self._wait_clock)
+
+    def _wait_clock(self) -> None:
+        if self._now() <= 0:
+            return
+        self.destroy_timer(self._clock_timer)
+        self._boot()
+
+    def _boot(self) -> None:
+        """상태 파일 복원(시계가 돈 뒤) → 입력·출력·타이머 시작."""
+        if self._restore:
             restored = self.core.restore(self._now())
         else:
             restored = '복원 안 함(restore:=false): 새로 시작, 상태 파일은 덮어씀'
         self.get_logger().info(restored)
+        config_dir, store = self._config_dir, self._store
         a, r = self.config.agent, self.config.agent['ros']
         self._inbox: queue.Queue[tuple[str, bytes]] = queue.Queue()
 

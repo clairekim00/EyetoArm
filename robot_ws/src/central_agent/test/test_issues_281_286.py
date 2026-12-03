@@ -138,6 +138,48 @@ def test_issue_283_running_unknown_robot_node_is_not_outside():
     assert not kinds(out, D.RELEASE_LOCK, 'AMR_DONE')
 
 
+# ---- #284 use_sim_time에서 다시 켜면 진행 중 운반을 CONNECTION_LOST로 실패 ----
+
+def test_issue_284_restore_waits_for_sim_clock(tmp_path):
+    rclpy = pytest.importorskip('rclpy')
+    from rclpy.parameter import Parameter
+    from rosgraph_msgs.msg import Clock
+    from central_agent import agent_node
+
+    loop = Loop()
+    loop.cmd('START')
+    loop.cmd('SET_MAX_COUNT', part_class='NUT', max_count=8)
+    loop.run(60, until=lambda lp: any(t.to_slot == 'DRAIN' and t.state == T.RUNNING
+                                      for t in lp.world.tasks.values()))
+    state = tmp_path / 'state.json'
+    Store(state).write(loop.core.state_snapshot())
+    os.environ['ROS_DOMAIN_ID'] = str(100 + os.getpid() % 100)     # 다른 /clock과 안 섞이게
+    rclpy.init(args=['--ros-args', '-p', f'state_file:={state}', '-p', f'event_log_dir:={tmp_path}',
+                     '-p', 'use_sim_time:=true'])
+    node = clock_node = None
+    try:
+        node = agent_node.CentralAgentNode()
+        assert node.core.world.agent.mode == AgentMode.OFF          # /clock 전에는 복원 안 함
+        clock_node = rclpy.create_node('fake_clock')
+        pub = clock_node.create_publisher(Clock, '/clock', 10)
+        for _ in range(200):
+            msg = Clock()
+            msg.clock.sec = 600
+            pub.publish(msg)
+            rclpy.spin_once(node, timeout_sec=0.05)
+            if node.core.world.agent.mode != AgentMode.OFF:
+                break
+        assert node.core.world.agent.mode == AgentMode.PAUSED
+        assert node.core._boot_ns >= 600 * SEC                       # 0이 아님
+        assert node.core.world.amrs['amr_1'].last_seen_ns >= 600 * SEC
+    finally:
+        for n in (node, clock_node):
+            if n is not None:
+                n.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
 # ---- #286 다시 켠 직후 분류 팔 사본이 오래된 채 팔의 잠금을 LEASE_EXPIRED로 풂 ----
 
 def test_issue_286_restart_keeps_arm_lock_until_fresh_get_run():
