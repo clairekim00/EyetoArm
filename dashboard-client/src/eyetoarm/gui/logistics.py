@@ -18,6 +18,61 @@ TASK_LABELS = {"RUNNING": "진행 중", "PENDING": "대기", "DISPATCHED": "전�
 PART_LABELS = {"BOLT_A": "볼트 A", "BOLT_B": "볼트 B", "NUT": "너트"}
 TASK_REASONS = {"NUT_SWAP_NEEDS_USER": "너트 교체 확인", "NODE_UNREACHABLE": "목적지 도달 실패"}
 ARM_REASONS = {"GRIPPER_JAMMED": "그리퍼 걸림"}
+ROBOT_CONNECTION_LABELS = {
+    "ONLINE": "연결됨",
+    "OFFLINE": "연결 끊김",
+    "CONNECTION_BROKEN": "연결 끊김",
+    "CONNECTIONBROKEN": "연결 끊김",
+}
+
+
+def _robot_line(robot: dict) -> str:
+    """Show only current motion/pose when the snapshot is fresh and usable."""
+    serial = robot.get("serial") or "로봇 미확인"
+    stale = bool(robot.get("stale", True))
+    connection = robot.get("connection") or "UNKNOWN"
+    if stale:
+        connection_text = "오래된 상태"
+        motion_text = "주행 상태 미확인"
+        order_text = "주문 상태 미확인"
+    else:
+        connection_text = ROBOT_CONNECTION_LABELS.get(connection, f"연결 상태 미확인({connection})")
+        if connection == "ONLINE":
+            motion_text = "주행 중" if robot.get("driving") else "정지"
+            order_id = robot.get("order_id")
+            order_text = f"주문 {order_id}" if order_id else "주문 없음"
+        else:
+            motion_text = "주행 상태 미확인"
+            order_text = "주문 상태 미확인"
+
+    parts = [serial, connection_text, motion_text, order_text]
+    soc = robot.get("state_of_charge")
+    if isinstance(soc, (int, float)) and 0 <= soc <= 100:
+        parts.append(f"배터리 {soc:.0f}%")
+    else:
+        parts.append("배터리 미확인")
+    if robot.get("charging") and not stale and connection == "ONLINE":
+        parts.append("충전 중")
+    if robot.get("estop"):
+        parts.append("비상정지(마지막 수신 기준)" if stale else "비상정지")
+
+    if not stale and connection == "ONLINE" and robot.get("localized"):
+        x, y, map_id = robot.get("x"), robot.get("y"), robot.get("map_id")
+        if all(isinstance(value, (int, float)) for value in (x, y)) and map_id:
+            parts.append(f"위치 ({x:.2f}, {y:.2f}) / {map_id}")
+        else:
+            parts.append("위치 미확인")
+    else:
+        parts.append("위치 미확정" if not robot.get("localized") else "마지막 위치(현재 위치 아님)")
+
+    errors = robot.get("error_types") or []
+    levels = robot.get("error_levels") or []
+    error_details = [f"{error_type} ({levels[index]})" if index < len(levels) and levels[index]
+                     else str(error_type) for index, error_type in enumerate(errors) if error_type]
+    if error_details:
+        suffix = " (마지막 수신 기준)" if stale else ""
+        parts.append(f"오류 {', '.join(error_details)}{suffix}")
+    return " · ".join(parts)
 
 
 @dataclass(frozen=True)
@@ -47,20 +102,7 @@ class LogisticsDisplay:
                 alerts.append(f"물류 작업 {task_id}  ·  {TASK_REASONS.get(reason, reason or '사유 미확인')}")
 
         for robot in status.get("robots", []):
-            serial = robot["serial"]
-            connection = "오래된 상태" if robot.get("stale") else robot["connection"]
-            motion = "주행 중" if robot["driving"] else "정지"
-            order_id = robot.get("order_id", "")
-            order_text = f" · 주문 {order_id}" if order_id else " · 주문 없음"
-            battery = f" · 배터리 {robot['state_of_charge']:.0f}%"
-            charging = " · 충전 중" if robot["charging"] else ""
-            estop = " · 비상정지" if robot["estop"] else ""
-            pose = ""
-            if robot["localized"]:
-                pose = f" · 위치 ({robot['x']:.2f}, {robot['y']:.2f}) / {robot['map_id']}"
-            else:
-                pose = " · 위치 미확정"
-            robots.append(f"{serial} · {connection} · {motion}{order_text}{battery}{charging}{estop}{pose}")
+            robots.append(_robot_line(robot))
 
         bins = []
         for pallet in status["pallets"]:

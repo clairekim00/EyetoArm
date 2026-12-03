@@ -14,4 +14,6 @@ bool stale
 float32 state_of_charge
 bool charging
 bool estop
+string[] error_types
+string[] error_levels
 int64 last_seen_ns
