@@ -32,10 +32,22 @@ B 요청 BA-05(A 결정 2026-12-02, #540): `undock_robot`이 실패하면 한 �
 - 빠져나오기: 도킹해 있는 동안 새 order가 로봇을 움직이기 전(주행 앞, OrderRunner Ports.before_drive)과
   pick의 `dock_robot` 앞에 `undock_robot`(2회까지). 두 번 실패면 그 order를 실패로 끝낸다(CHARGER_UNDOCK_FAILED).
   새 order는 막지 않으므로 다음 order에서 다시 시도한다. instant action `stopCharging`은 충전만 멈추고 빠져나오지 않는다.
+
+셀 내려놓기 전 도킹(B 요청 BA-08 수락, A 결정 2026-12-03 「나」, #568). 설정 표(`place_dock.poses`)에 있는 자리의 `drop`만:
+- `dock_robot`(use_dock_id false, dock_pose = 그 자리 자세, dock_type `place_dock`, 준비 자세로 가지 않음) → 성공하면
+  들기 `drop` → 도킹 신호 풂 → `undock_robot`(dock_type `place_dock`, 2회까지, BA-05). dock_type을 채우는 까닭: 도킹 서버가
+  다시 켜져 마지막 도킹 종류를 잊어도 도킹 종류가 둘 이상이라 빈 값으로는 못 찾음(BA-08 본문).
+- 첫 `dock_robot` 실패 → `undock_robot`(dock_type `place_dock`) 한 번으로 지금 자세에서 직선 후진 → `dock_robot` 한 번 더.
+  직선 후진 근거: opennav_docking 1.3.14 `docking_server.cpp` 602~632행(목표 dock_type 우선, 지금 로봇 자세를 기준으로
+  준비 자세를 계산), `simple_non_charging_dock.cpp` 135~143행(같은 방향으로 staging_x_offset만큼 뒤, 방향 그대로).
+- 후진이 실패하거나 두 번째 `dock_robot`도 실패하면 파레트를 든 채 멈춘다: 들기 `drop`을 부르지 않고 `drop` 실패,
+  PLACE_DOCK_FAILED(FATAL)로 새 order 거부, 사용자 확인 서비스(파레트 밑 표시와 같은 clear_under_pallet)로 푼다.
+- 표에 없는 자리(출하장 등)·edge의 `drop`은 지금 그대로(도킹 없이 drop → undock 빈 dock_type).
 """
 from __future__ import annotations
 
 import copy
+import math
 import threading
 from dataclasses import dataclass, field
 from typing import Callable
@@ -55,14 +67,41 @@ CLEAR_HINT = '로봇이 파레트 밑에서 빠져나왔는지 사람이 확인�
 # 이름이 없어 이 프로젝트가 정한 이름. 수준 CRITICAL: VDA 6.6.5.1·errorLevel 정의 「지금 order는 이어 갈 수 없지만 새 order는
 # 받을 수 있음」. 다음 order에서 다시 빠져나오기를 시도하므로 새 order를 막는 FATAL(UNDER_PALLET)과 다르다.
 CHARGER_UNDOCK_FAILED = 'CHARGER_UNDOCK_FAILED'
+# 셀 내려놓기 도킹이 (후진 뒤 재시도까지) 실패해 파레트를 든 채 멈춤(#568). UNDER_PALLET처럼 VDA5050_EN.md 6.6.5.4 표에
+# 맞는 미리 정한 이름이 없어 이 프로젝트가 정한 이름. 수준 FATAL: VDA 6.6.5.1 「사용자 개입이 필요하고 새 order를 받을 수 없음」
+# (파레트를 든 채 셀 앞에 있어 다른 order로 움직이면 벨트·통로에 닿을 수 있음).
+PLACE_DOCK_FAILED = 'PLACE_DOCK_FAILED'
+PLACE_DOCK_HINT = ('로봇이 파레트를 든 채 셀 자리 앞에 멈춤. 사람이 로봇·파레트 위치를 확인하고 정리한 뒤 '
+                   '연결부 서비스 clear_under_pallet(std_srvs/Trigger)를 부름')
+DEFAULT_PLACE_DOCK_TYPE = 'place_dock'   # B config/nav2/amr_nav2_params.yaml의 도킹 종류 이름
+
+
+@dataclass(frozen=True)
+class PlacePose:
+    """내려놓기 도킹 목표 자세(자리 자세, BA-08). 단위 m·rad."""
+
+    x: float
+    y: float
+    theta: float
+    frame: str = 'map'
+
+    def __post_init__(self):
+        """유한한 수와 비어 있지 않은 frame만."""
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                   for v in (self.x, self.y, self.theta)):
+            raise ValueError(f'내려놓기 자세는 유한한 수: {self!r}')
+        if not _name(self.frame):
+            raise ValueError(f'내려놓기 자세 frame이 잘못됨: {self.frame!r}')
 
 
 @dataclass(frozen=True)
 class DockConfig:
-    """도킹 방식과 nodeId → dock_id 덮어쓰기 표(BA-04)."""
+    """도킹 방식, nodeId → dock_id 덮어쓰기 표(BA-04), 내려놓기 도킹 자리 표(BA-08)."""
 
     mode: str = 'none'                                   # 'none' | 'nav2'
     dock_ids: dict[str, str] = field(default_factory=dict)   # 표에 없으면 nodeId 그대로(BA-04)
+    place_docks: dict[str, PlacePose] = field(default_factory=dict)   # nodeId → 자리 자세. 표에 있는 자리의 drop만 도킹
+    place_dock_type: str = DEFAULT_PLACE_DOCK_TYPE
 
     def __post_init__(self):
         """모르는 방식이나 비어 있는 이름은 설정 오류."""
@@ -71,6 +110,11 @@ class DockConfig:
         for node_id, dock_id in self.dock_ids.items():
             if not _name(node_id) or not _name(dock_id):
                 raise ValueError(f'dock_ids 항목이 잘못됨: {node_id!r} → {dock_id!r}')
+        for node_id, pose in self.place_docks.items():
+            if not _name(node_id) or not isinstance(pose, PlacePose):
+                raise ValueError(f'place_docks 항목이 잘못됨: {node_id!r} → {pose!r}')
+        if not _name(self.place_dock_type):
+            raise ValueError(f'place_dock_type이 잘못됨: {self.place_dock_type!r}')
 
     def dock_id_for(self, node_id: str) -> str:
         """그 자리(node)의 dock_id."""
@@ -84,6 +128,9 @@ def _name(value) -> bool:
 
 class UnderPallet:
     """「파레트 밑에 있음」 표시(BA-05). 빠져나오기가 두 번 실패하면 켜지고, 사용자가 확인 서비스로 끈다.
+
+    #568: 같은 표시를 「파레트를 든 채 셀 앞에 멈춤」(PLACE_DOCK_FAILED)에도 쓴다. 둘 다 로봇이 파레트와 붙어 있거나 밑에
+    있어 사람이 확인하기 전에는 움직이면 안 되는 상태라, 새 order 거부·FATAL·확인 서비스가 같다. 오류 이름과 안내만 다르다.
 
     켜져 있는 동안: 새 order는 거부(order_block), state `errors`에 FATAL 오류 하나(errors).
     FATAL을 고른 근거: VDA5050_EN.md 6.6.5.1 「FATAL = 사용자 개입이 필요하고 새 order를 받을 수 없음」
@@ -102,10 +149,11 @@ class UnderPallet:
         with self._lock:
             return self._error is not None
 
-    def mark(self, description: str, references: list[tuple[str, str]]) -> None:
-        """켠다(이미 켜져 있으면 설명을 새것으로)."""
-        err = vm.make_error(UNDER_PALLET, 'FATAL', description, references)
-        err['errorHint'] = CLEAR_HINT
+    def mark(self, description: str, references: list[tuple[str, str]],
+             error_type: str = UNDER_PALLET, hint: str = CLEAR_HINT) -> None:
+        """켠다(이미 켜져 있으면 새것으로). error_type은 UNDER_PALLET 또는 PLACE_DOCK_FAILED(#568)."""
+        err = vm.make_error(error_type, 'FATAL', description, references)
+        err['errorHint'] = hint
         with self._lock:
             self._error = err
 
@@ -125,6 +173,8 @@ class UnderPallet:
         with self._lock:
             if self._error is None:
                 return ''
+            if self._error['errorType'] == PLACE_DOCK_FAILED:
+                return f'파레트를 든 채 멈춤(내려놓기 도킹 실패), 사용자 확인 전 새 order 받지 않음: {self._error["errorDescription"]}'
             return f'로봇이 파레트 밑에 있음(빠져나오기 실패), 사용자 확인 전 새 order 받지 않음: {self._error["errorDescription"]}'
 
 
@@ -181,19 +231,28 @@ class DockPorts:
     # 넣지 않으면 늘 모름 → 들기 실패 때 움직이지 않는 쪽(#551)
     attached: Callable[[], bool | None] = lambda: None
     charger: ChargerDock = field(default_factory=ChargerDock)   # 충전소에 도킹해 있는지(#558)
+    # 내려놓기 도킹(BA-08, #568): (자리 자세, dock_type) → dock_robot 결과(use_dock_id false). 내려놓기 표가 있으면 필수
+    dock_at: Callable[[PlacePose, str], Outcome] | None = None
+    # dock_type을 채운 undock_robot(BA-08). 내려놓기 표가 있으면 필수
+    undock_as: Callable[[str], Outcome] | None = None
 
 
 RunAction = Callable[[str, str, dict], Outcome]
 
 
-def _undock_tries(ports: DockPorts) -> tuple[bool, list[str]]:
+def _undock_once(ports: DockPorts, dock_type: str = '') -> Outcome:
+    """undock_robot 한 번. dock_type이 있으면 그 종류로(BA-08), 없으면 빈 값(서버가 마지막 도킹 종류를 씀). 예외도 실패."""
+    try:
+        return ports.undock_as(dock_type) if dock_type else ports.undock()
+    except Exception as exc:                      # 예외도 실패: 로봇은 파레트 밑일 수 있으니 표시를 건너뛰지 않음
+        return Outcome(False, f'undock_robot 예외 {type(exc).__name__}: {exc}')
+
+
+def _undock_tries(ports: DockPorts, dock_type: str = '') -> tuple[bool, list[str]]:
     """undock_robot: 실패하면 한 번만 다시(직선 후진만, BA-05). (성공 여부, 실패 설명들)."""
     failures = []
     for _ in range(UNDOCK_TRIES):
-        try:
-            undocked = ports.undock()
-        except Exception as exc:                  # 예외도 실패: 로봇은 파레트 밑일 수 있으니 표시를 건너뛰지 않음
-            undocked = Outcome(False, f'undock_robot 예외 {type(exc).__name__}: {exc}')
+        undocked = _undock_once(ports, dock_type)
         if undocked.ok:
             return True, failures
         failures.append(undocked.detail)
@@ -240,6 +299,8 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         return run_action
     if ports is None:
         raise ValueError('dock_mode nav2에는 도킹 함수(DockPorts)가 필요함')
+    if cfg.place_docks and (ports.dock_at is None or ports.undock_as is None):
+        raise ValueError('내려놓기 도킹 표(place_docks)에는 dock_at·undock_as 도킹 함수가 필요함')
 
     def run(service: str, action_type: str, params: dict) -> Outcome:
         """pick 앞에 도킹, drop 뒤에 도킹 풀기, startCharging 앞에 충전소 도킹."""
@@ -275,9 +336,45 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
             return None
         return value if isinstance(value, bool) else None
 
-    def _undock() -> tuple[bool, list[str]]:
+    def _undock(dock_type: str = '') -> tuple[bool, list[str]]:
         """undock_robot(2회까지, BA-05)."""
-        return _undock_tries(ports)
+        return _undock_tries(ports, dock_type)
+
+    def _dock_at(pose: PlacePose) -> Outcome:
+        """내려놓기 dock_robot 한 번. 예외도 실패(파레트를 든 채 멈춤 처리를 건너뛰지 않게)."""
+        try:
+            return ports.dock_at(pose, cfg.place_dock_type)
+        except Exception as exc:
+            return Outcome(False, f'dock_robot 예외 {type(exc).__name__}: {exc}')
+
+    def _place_dock(node_id: str, params: dict) -> tuple[bool, str]:
+        """셀 자리 내려놓기 도킹(BA-08, A 결정 「나」). (도킹했는지, 설명). 실패면 PLACE_DOCK_FAILED를 켠 뒤 돌아온다."""
+        pose = cfg.place_docks[node_id]
+        dock_type = cfg.place_dock_type
+
+        # 1) 첫 도킹
+        first = _dock_at(pose)
+        if first.ok:
+            return True, ''
+
+        # 2) 한 번 물러남: dock_type을 준 undock_robot = 지금 자세에서 직선 후진(재시도 없음)
+        backed = _undock_once(ports, dock_type)
+        if not backed.ok:
+            why = f'첫 dock_robot 실패: {first.detail}; 물러나기(undock_robot {dock_type}) 실패: {backed.detail}'
+            return False, _stop_holding(why, params)
+
+        # 3) 다시 도킹(한 번)
+        second = _dock_at(pose)
+        if second.ok:
+            return True, f'내려놓기 도킹 재시도 뒤 성공(첫 실패: {first.detail})'
+        why = f'dock_robot 2회 실패(사이에 물러남): {first.detail} / {second.detail}'
+        return False, _stop_holding(why, params)
+
+    def _stop_holding(why: str, params: dict) -> str:
+        """파레트를 든 채 멈춤: PLACE_DOCK_FAILED(FATAL)를 켜고 drop 실패 설명을 돌려준다."""
+        ports.under_pallet.mark(f'셀 내려놓기 도킹 실패, 붙인 뒤(파레트 든 채) 멈춤, 내려놓지 않음: {why}',
+                                _refs(params), error_type=PLACE_DOCK_FAILED, hint=PLACE_DOCK_HINT)
+        return f'drop 안 함(붙인 뒤, 파레트 든 채 멈춤, 사용자 확인, D8): {why}'
 
     def _pick(service: str, action_type: str, params: dict) -> Outcome:
         """도킹 → 도킹 신호 → 들기 pick. 들기 실패면 붙음 상태에 따라 빠져나오거나 파레트 밑 표시(#551)."""
@@ -329,7 +426,16 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         return Outcome(False, f'pick 실패(붙이기 전, 빠져나옴{retried}): {picked.detail}')
 
     def _drop(service: str, action_type: str, params: dict) -> Outcome:
-        """들기 drop → 도킹 신호 풂 → undock_robot. drop 실패면 움직이지 않고 파레트 밑 표시(#551)."""
+        """(셀 자리면 내려놓기 도킹 →) 들기 drop → 도킹 신호 풂 → undock_robot. drop 실패면 움직이지 않고 파레트 밑 표시(#551)."""
+        # 0) 셀 자리: 내려놓기 도킹(BA-08). 실패면 drop을 부르지 않고 파레트를 든 채 멈춤
+        node_id = ports.node_id()
+        undock_type, docked_note = '', ''
+        if node_id and node_id in cfg.place_docks:
+            docked, docked_note = _place_dock(node_id, params)
+            if not docked:
+                return Outcome(False, docked_note)
+            undock_type = cfg.place_dock_type
+
         # 1) 내림·떼기(실패면 도킹 풀지 않고 파레트 밑 표시, 사용자 확인)
         dropped = _lift(service, action_type, params)
         if not dropped.ok:
@@ -339,8 +445,8 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         # 2) 도킹 신호 풂(떨어진 파레트에 다시 붙지 않게)
         ports.announce('')
 
-        # 3) undock_robot: 실패하면 한 번만 다시(직선 후진만, BA-05)
-        undocked, failures = _undock()
+        # 3) undock_robot: 실패하면 한 번만 다시(직선 후진만, BA-05). 셀 자리면 dock_type place_dock(BA-08)
+        undocked, failures = _undock(undock_type)
         if not undocked:
             # 4) 두 번 모두 실패: 로봇은 파레트 밑에 그대로 → 새 order를 막고 사용자 확인(D8)
             why = ' / '.join(failures)
@@ -348,7 +454,8 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
             return Outcome(False, f'내림·뗌은 끝, undock_robot {UNDOCK_TRIES}회 실패(파레트 밑, 사용자 확인, D8): {why}')
 
         retried = f' (재시도 뒤 성공, 첫 실패: {failures[0]})' if failures else ''
-        return Outcome(True, f'{dropped.detail}; 도킹 풂{retried}'.lstrip('; '))
+        note = f'; {docked_note}' if docked_note else ''
+        return Outcome(True, f'{dropped.detail}; 도킹 풂{retried}{note}'.lstrip('; '))
 
     def _start_charging(service: str, action_type: str, params: dict) -> Outcome:
         """충전소 dock_robot → 충전 서비스. 충전 실패면 빠져나옴(#558). 파레트 밑 표시는 하지 않는다."""

@@ -7,7 +7,8 @@ BA-04(dock_id = pick이 붙은 nodeId, 표는 덮어쓰기)·BA-05(undock 재시
 import pytest
 
 from eyetoarm_amr import vda_messages as vm
-from eyetoarm_amr.docking import UNDER_PALLET, DockConfig, DockPorts, UnderPallet, check_lift_dock_mode, with_docking
+from eyetoarm_amr.docking import (PLACE_DOCK_FAILED, UNDER_PALLET, DockConfig, DockPorts, PlacePose, UnderPallet,
+                                  check_lift_dock_mode, with_docking)
 from eyetoarm_amr.order_runner import NavTarget, OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import DEFAULT_ACTION_MAP, parse_settings
 
@@ -466,3 +467,217 @@ def test_node_table_still_used():
         del n['nodePosition']
     assert runner.receive(msg)
     assert runner.run() == 'SUCCEEDED'
+
+
+# ── 셀 내려놓기 전 도킹(B 요청 BA-08, A 결정 2026-12-03 「나」, #568) ─────────────────────────────────
+
+CELL_POSE = PlacePose(0.19, -0.50, 1.5708)
+PLACE = DockConfig('nav2', place_docks={'CELL_1': CELL_POSE})
+
+
+class PlaceRobot(Robot):
+    """내려놓기 도킹(dock_at)·종류를 준 undock(undock_as)까지 기록하는 가짜."""
+
+    def __init__(self, place_ok=(True,), back_ok=True, **kw):
+        """place_ok: dock_at 결과를 부를 때마다 차례로(다 쓰면 마지막 값). back_ok: undock_as 결과(늘 같음 또는 목록)."""
+        super().__init__(**kw)
+        self.place_results = list(place_ok)
+        self.back_results = list(back_ok) if isinstance(back_ok, (list, tuple)) else [back_ok]
+
+    def dock_at(self, pose, dock_type):
+        """내려놓기 dock_robot 기록."""
+        self.log.append(('dock_at', pose, dock_type))
+        ok = self.place_results.pop(0) if len(self.place_results) > 1 else self.place_results[0]
+        return Outcome(True, 'dock 성공') if ok else Outcome(False, 'dock_robot 실패: error_code=903')
+
+    def undock_as(self, dock_type):
+        """dock_type을 준 undock_robot 기록."""
+        self.log.append(('undock_as', dock_type))
+        ok = self.back_results.pop(0) if len(self.back_results) > 1 else self.back_results[0]
+        return Outcome(True, 'undock 성공') if ok else Outcome(False, 'undock_robot 실패: error_code=905')
+
+    def ports(self):
+        """DockPorts(내려놓기 도킹 함수 포함)."""
+        p = super().ports()
+        p.dock_at, p.undock_as = self.dock_at, self.undock_as
+        return p
+
+
+def cell_order(order_id='o1', drop_node='CELL_1'):
+    """A에서 pick, 셀 자리(drop_node)에서 drop인 order."""
+    msg = move_pallet_order(order_id)
+    msg['nodes'][1]['nodeId'] = drop_node
+    return msg
+
+
+def run_cell(robot, cfg=PLACE, drop_node='CELL_1'):
+    """셀 자리 drop order 하나를 끝까지 돌린다."""
+    runner = robot.make_runner(cfg)
+    assert runner.receive(cell_order(drop_node=drop_node))
+    return runner.run(), runner.snapshot()
+
+
+def drop_part(robot):
+    """기록에서 셀 자리 주행 뒤(drop 차례) 부분."""
+    return robot.log[robot.log.index(('nav', 'CELL_1')) + 1:]
+
+
+def test_cell_drop_docks_then_drops_then_undocks_with_place_type():
+    """셀 자리 drop: dock_at(자리 자세, place_dock) → 들기 drop → 신호 풂 → undock(place_dock) 순서, 빈 undock 없음."""
+    robot = PlaceRobot()
+    result, snap = run_cell(robot)
+
+    assert result == 'SUCCEEDED'
+    assert drop_part(robot) == [('dock_at', CELL_POSE, 'place_dock'), ('srv', f'lift/{P}/drop'),
+                                ('dock_state', ''), ('undock_as', 'place_dock')]
+    assert ('undock',) not in robot.log
+    assert snap['actionStates'][1]['actionStatus'] == 'FINISHED'
+
+
+def test_drop_outside_place_table_is_unchanged():
+    """표에 없는 자리(출하장 SHIP_1)의 drop은 지금 그대로: 도킹 없이 drop → 신호 풂 → 빈 undock."""
+    robot = PlaceRobot()
+    runner = robot.make_runner(PLACE)
+    assert runner.receive(cell_order(drop_node='SHIP_1'))
+
+    assert runner.run() == 'SUCCEEDED'
+    assert robot.log[-3:] == [('srv', f'lift/{P}/drop'), ('dock_state', ''), ('undock',)]
+    assert not any(e[0] in ('dock_at', 'undock_as') for e in robot.log)
+
+
+def test_empty_place_table_keeps_old_drop_at_cell():
+    """내려놓기 표가 비면(코드 기본) 셀 자리도 지금 그대로(도킹 함수 없이도 시작함)."""
+    robot = Robot()
+    runner = robot.make_runner(NAV2)
+    assert runner.receive(cell_order())
+
+    assert runner.run() == 'SUCCEEDED'
+    assert robot.log[-3:] == [('srv', f'lift/{P}/drop'), ('dock_state', ''), ('undock',)]
+
+
+def test_first_place_dock_fails_backs_off_then_second_succeeds():
+    """첫 dock_at 실패 → undock(place_dock)로 한 번 물러남 → dock_at 다시 성공 → drop → undock(place_dock)."""
+    robot = PlaceRobot(place_ok=(False, True))
+    result, snap = run_cell(robot)
+
+    assert result == 'SUCCEEDED'
+    assert drop_part(robot) == [('dock_at', CELL_POSE, 'place_dock'), ('undock_as', 'place_dock'),
+                                ('dock_at', CELL_POSE, 'place_dock'), ('srv', f'lift/{P}/drop'),
+                                ('dock_state', ''), ('undock_as', 'place_dock')]
+    assert not robot.under_pallet.active
+    assert '재시도 뒤 성공' in snap['actionStates'][1]['actionResult']
+
+
+def test_second_place_dock_failure_stops_holding_pallet():
+    """두 번째 dock_at도 실패: 들기 drop 안 부름, drop FAILED, PLACE_DOCK_FAILED FATAL(붙인 뒤), 도킹 신호 그대로."""
+    robot = PlaceRobot(place_ok=(False,))
+    result, snap = run_cell(robot)
+
+    assert result == 'FAILED'
+    assert drop_part(robot) == [('dock_at', CELL_POSE, 'place_dock'), ('undock_as', 'place_dock'),
+                                ('dock_at', CELL_POSE, 'place_dock')]
+    assert ('srv', f'lift/{P}/drop') not in robot.log
+    drop = snap['actionStates'][1]
+    assert drop['actionStatus'] == 'FAILED' and 'error_code=903' in drop['actionResult']
+
+    (err,) = robot.under_pallet.errors()
+    assert err['errorType'] == PLACE_DOCK_FAILED and err['errorLevel'] == 'FATAL'
+    assert '붙인 뒤(파레트 든 채)' in err['errorDescription'] and '붙이기 전' not in err['errorDescription']
+    assert 'clear_under_pallet' in err['errorHint']
+    refs = {(r['referenceKey'], r['referenceValue']) for r in err['errorReferences']}
+    assert refs == {('nodeId', 'CELL_1'), ('loadId', P)}
+
+
+def test_place_dock_failure_rejects_new_order_until_cleared():
+    """내려놓기 도킹 두 번 실패 뒤 새 order 거부(이유에 「파레트를 든 채」), 확인(clear) 뒤 받음."""
+    robot = PlaceRobot(place_ok=(False,))
+    runner = robot.make_runner(PLACE)
+    assert runner.receive(cell_order('o1'))
+    assert runner.run() == 'FAILED'
+
+    assert not runner.receive(cell_order('o2'))
+    assert '파레트를 든 채' in robot.under_pallet.order_block()
+
+    assert robot.under_pallet.clear()
+    assert runner.receive(cell_order('o3'))
+
+
+def test_backoff_failure_stops_without_second_dock():
+    """물러나기(undock place_dock) 실패: 다시 도킹하지 않고(재시도 없음) drop 안 함, PLACE_DOCK_FAILED."""
+    robot = PlaceRobot(place_ok=(False, True), back_ok=False)
+    result, snap = run_cell(robot)
+
+    assert result == 'FAILED'
+    assert drop_part(robot) == [('dock_at', CELL_POSE, 'place_dock'), ('undock_as', 'place_dock')]
+    (err,) = robot.under_pallet.errors()
+    assert err['errorType'] == PLACE_DOCK_FAILED
+    assert 'error_code=905' in snap['actionStates'][1]['actionResult']
+
+
+def test_place_dock_exception_counts_as_failure():
+    """dock_at이 예외를 내도 실패로 보고 같은 순서(물러남 → 재시도 → 멈춤)를 따른다."""
+    robot = PlaceRobot()
+
+    def boom(pose, dock_type):
+        """예외를 내는 내려놓기 도킹."""
+        robot.log.append(('dock_at', pose, dock_type))
+        raise RuntimeError('액션 클라이언트 고장')
+
+    robot.dock_at = boom
+    result, _ = run_cell(robot)
+
+    assert result == 'FAILED'
+    assert drop_part(robot) == [('dock_at', CELL_POSE, 'place_dock'), ('undock_as', 'place_dock'),
+                                ('dock_at', CELL_POSE, 'place_dock')]
+    assert robot.under_pallet.errors()[0]['errorType'] == PLACE_DOCK_FAILED
+
+
+def test_after_place_dock_undock_retries_once_with_place_type():
+    """셀 drop 뒤 undock 첫 실패는 같은 place_dock으로 한 번 다시(BA-05), 두 번 실패면 UNDER_PALLET."""
+    robot = PlaceRobot(back_ok=[False, True])
+    assert run_cell(robot)[0] == 'SUCCEEDED'
+    assert drop_part(robot)[-2:] == [('undock_as', 'place_dock'), ('undock_as', 'place_dock')]
+
+    robot = PlaceRobot(back_ok=False)
+    assert run_cell(robot)[0] == 'FAILED'
+    assert drop_part(robot)[-2:] == [('undock_as', 'place_dock'), ('undock_as', 'place_dock')]
+    assert robot.under_pallet.errors()[0]['errorType'] == UNDER_PALLET
+
+
+def test_place_table_needs_place_ports():
+    """내려놓기 표가 있는데 dock_at·undock_as가 없으면 시작하지 않음(조용히 도킹을 건너뛰지 않게)."""
+    with pytest.raises(ValueError):
+        with_docking(Robot().run_action, PLACE, Robot().ports())
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'place_docks': {'': CELL_POSE}},
+    {'place_docks': {'CELL_1': (0.19, -0.5, 1.57)}},
+    {'place_dock_type': ''},
+    {'place_dock_type': ' place_dock'},
+])
+def test_bad_place_dock_config_rejected(kwargs):
+    """빈 nodeId, PlacePose가 아닌 값, 빈·공백 붙은 dock_type은 설정 오류."""
+    with pytest.raises(ValueError):
+        DockConfig('nav2', **kwargs)
+
+
+@pytest.mark.parametrize('args', [(float('nan'), 0.0, 0.0), (0.0, float('inf'), 0.0), (0.0, 0.0, True)])
+def test_place_pose_rejects_non_finite(args):
+    """자리 자세는 유한한 수만(NaN·무한대·bool 거부)."""
+    with pytest.raises(ValueError):
+        PlacePose(*args)
+
+
+def test_settings_place_dock_section():
+    """설정 place_dock: poses → PlacePose(frame 기본 map), dock_type 기본 place_dock, 잘못된 값은 ValueError."""
+    s = parse_settings({'place_dock': {'poses': {'CELL_1': {'x': 0.19, 'y': -0.5, 'theta': 1.5708}}}}, 'map')
+    assert s.place_docks == {'CELL_1': PlacePose(0.19, -0.5, 1.5708, 'map')}
+    assert s.place_dock_type == 'place_dock'
+    assert parse_settings({}, 'map').place_docks == {}
+
+    for bad in ({'poses': {'CELL_1': {'x': 0.19, 'y': -0.5}}},
+                {'poses': {'CELL_1': {'x': '0.19', 'y': -0.5, 'theta': 0.0}}},
+                {'poses': [1]}, {'dock_type': ''}, 'x'):
+        with pytest.raises(ValueError):
+            parse_settings({'place_dock': bad}, 'map')

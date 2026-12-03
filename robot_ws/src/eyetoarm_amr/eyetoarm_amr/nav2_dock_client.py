@@ -5,17 +5,22 @@
   (node 도착은 이미 `navigate_to_pose`로 했으므로 대기 자세로 다시 가지 않는다).
 - undock: `dock_type`은 비운다(같은 서버로 도킹했으면 서버가 마지막 도킹 정보를 쓴다). `max_undocking_time`은 정의 기본 30 s.
   실패 뒤 재시도는 docking.py(BA-05).
+- dock_at(셀 내려놓기, BA-08, #568): `use_dock_id` false, `dock_pose` = 자리 자세(frame 포함), `dock_type` = `place_dock`,
+  `navigate_to_staging_pose` false. 서버가 이 목표로 임시 자리를 만든다(opennav_docking 1.3.14 `docking_server.cpp` 374~388행).
+- undock_as: `dock_type`을 채운 undock(도킹 서버가 다시 켜져 마지막 도킹 종류를 잊어도 빠져나오게, 602~605행).
 - 결과: 상태 SUCCEEDED이고 `success` true일 때만 성공. 그 밖은 `error_code`·`error_msg`를 설명에 담아 실패.
   서버 없음·목표 거부·시간 초과(취소 요청)도 실패.
 """
 from __future__ import annotations
 
+import math
 import threading
 
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import DockRobot, UndockRobot
 from rclpy.action import ActionClient
 
+from eyetoarm_amr.docking import PlacePose
 from eyetoarm_amr.order_runner import Outcome
 
 
@@ -57,9 +62,29 @@ class Nav2DockClient:
         goal.navigate_to_staging_pose = False
         return self._call(self._dock, goal, self._dock_timeout, f'{self._dock_name}({dock_id})')
 
+    def dock_at(self, pose: PlacePose, dock_type: str) -> Outcome:
+        """자리 자세로 도킹한다(도킹 목록의 dock_id가 아니라 목표에 준 자세, BA-08)."""
+        goal = DockRobot.Goal()
+        goal.use_dock_id = False
+        goal.dock_pose.header.frame_id = pose.frame
+        goal.dock_pose.pose.position.x = pose.x
+        goal.dock_pose.pose.position.y = pose.y
+        goal.dock_pose.pose.orientation.z = math.sin(pose.theta / 2.0)
+        goal.dock_pose.pose.orientation.w = math.cos(pose.theta / 2.0)
+        goal.dock_type = dock_type
+        goal.navigate_to_staging_pose = False
+        name = f'{self._dock_name}({dock_type} {pose.frame} {pose.x:.3f},{pose.y:.3f},{pose.theta:.4f})'
+        return self._call(self._dock, goal, self._dock_timeout, name)
+
     def undock(self) -> Outcome:
         """도킹을 푼다."""
         return self._call(self._undock, UndockRobot.Goal(), self._undock_timeout, self._undock_name)
+
+    def undock_as(self, dock_type: str) -> Outcome:
+        """그 도킹 종류로 도킹을 푼다(dock_type을 채움, BA-08)."""
+        goal = UndockRobot.Goal()
+        goal.dock_type = dock_type
+        return self._call(self._undock, goal, self._undock_timeout, f'{self._undock_name}({dock_type})')
 
     def _call(self, client: ActionClient, goal, timeout_s: float, name: str) -> Outcome:
         """목표 하나를 보내고 결과까지 기다린다. 한도를 넘으면 취소를 요청하고 실패."""
