@@ -439,7 +439,16 @@ def run(args):
 
 
 # ---------- §5.4 「지도 = 월드」 ----------
-# 월드 파일 값(라이다 높이 0.08 m에서 자른 겉모양, scripts/b_layout_clearance.py 와 같은 방법으로 읽은 값).
+def _lidar_z():
+    """라이다 평면 높이(m) = scripts/amr_sdf.py SENSOR_FRAMES lidar_link z (12/3 bfa1217: 0.08 → 0.04)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from amr_sdf import SENSOR_FRAMES
+    return {f: z for f, x, y, z in SENSOR_FRAMES}["lidar_link"]
+
+
+LIDAR_Z = _lidar_z()
+FACES_Z = 0.04   # 아래 FACES 를 잰 높이. LIDAR_Z 와 다르면 check 가 경고(시험 test_faces_match_world_slice 가 다시 잼)
+# 월드 파일 값(라이다 높이 FACES_Z 에서 자른 겉모양, scripts/b_layout_clearance.py 의 Slicer 로 읽은 값).
 # 면: (축, 월드 값, 빈 쪽 부호, 면을 따라 읽는 범위). 빈 쪽 부호 −1 = 면의 −쪽에서 라이다가 봄.
 FACES = {
     # 앞벽 안쪽 면(강의실 y_c 4.95). 벨트(y −4.82~4.82)가 가려 벨트 끝 너머 두 토막만 보임. 문 틈 y −5.20~−4.20 과
@@ -449,7 +458,9 @@ FACES = {
     "wall_left": ("y", 5.95, -1, (-6.90, 1.50)),      # 왼쪽 벽(x_c −5.95). 충전소 기둥 x −7.625~−7.225 은 뺌
     "wall_right": ("y", -5.95, +1, (-7.50, 1.00)),    # 오른쪽 벽(x_c 5.95)
     "belt_west": ("x", 0.42, -1, (-4.60, -1.00)),     # 벨트 받침 겉모양(frame.stl) 로봇 쪽 면, 상류 절반
-    "belt_up_end": ("y", -4.82, -1, (0.44, 0.66)),    # 벨트 받침 상류 끝 면
+    # 벨트 받침 상류 끝 면. 끝 가로대 면이라 높이에 따라 다름: 0.04 m −4.7925, 0.08 m −4.800. −4.82 는 옆 레일 끝(x 0.42~0.445,
+    # 0.66~0.685)뿐이라 읽는 범위 밖(12/3 고침, 그전 표 값 −4.82 는 0.08 m 에서도 0.02 m 바깥이었음)
+    "belt_up_end": ("y", -4.7925, -1, (0.44, 0.66)),
     "charger_front": ("y", 5.825, -1, (-7.60, -7.25)),  # 충전소 기둥 앞면(열린 쪽, 폭 0.40 m)
     # 충전소 기둥 끝 면(x −7.225)은 두께 0.05 m 라 칸줄이 1~2줄뿐이어서 최소 줄 수(MIN_LINES)를 채울 수 없음.
     # 강의실 월드의 다른 고정 물체(문판 0.04 m, 책상 다리 0.04 m, 너트 상자 0.12 m)도 두 면이 다 넓은 것이 없어,
@@ -554,10 +565,44 @@ def judge_map(meta, occ, tol=0.03):
     return faces, rows, ok_all
 
 
+def map_lidar_z(yaml_path):
+    """지도 .pgm 머리 주석의 `lidar_z=<m>`(scripts/d_map_odom_grid.py 가 씀). 없으면 None."""
+    import re
+    y = Path(yaml_path)
+    meta = yaml.safe_load(y.read_text())
+    img_path = (y.parent / meta["image"]) if not Path(meta["image"]).is_absolute() else Path(meta["image"])
+    with open(img_path, "rb") as f:
+        head = f.read(4096)
+    for line in head.split(b"\n")[1:]:          # 0줄 = 매직(P5)
+        if not line.startswith(b"#"):
+            break                                  # 주석이 끝나고 너비·높이 줄
+        m = re.search(rb"(?:^|\s)lidar_z=([-+0-9.eE]+)", line)
+        if m:
+            return float(m.group(1))
+    return None
+
+
 def check(args):
     meta, img, occ = read_map(args.map)
     res = float(meta["resolution"])
     print(f"지도 {args.map}: {img.shape[1]} × {img.shape[0]} 칸, 해상도 {res}, origin {meta['origin']}")
+    print(f"월드 면 값: 라이다 높이 {FACES_Z} m 단면 (지금 로봇 라이다 {LIDAR_Z} m)")
+    if abs(LIDAR_Z - FACES_Z) > 1e-6:
+        print(f"판정 안 함: 라이다 높이가 바뀜({FACES_Z} → {LIDAR_Z} m). 월드 면 값(FACES·FACES_Z)을 새 높이 단면으로 "
+              f"다시 재야 함(tests/unit/test_d_map_warehouse_302.py FacesMatchWorldSlice)", flush=True)
+        print("RESULT NOT_JUDGED")
+        return 2
+    mz = map_lidar_z(args.map)
+    note = ""
+    if mz is None:
+        note = " (라이다 높이 미상)"
+        print(f"경고: 지도 머리에 lidar_z 가 없어 라이다 높이 미상. 월드 면 값 {FACES_Z} m 단면으로 판정함", flush=True)
+    elif abs(mz - FACES_Z) > 1e-6:
+        print(f"판정 안 함: 이 지도는 라이다 z={mz:g} m 판(월드 면 값은 {FACES_Z} m 단면)", flush=True)
+        print("RESULT NOT_JUDGED")
+        return 2
+    else:
+        print(f"지도 라이다 높이 {mz:g} m (머리 주석) = 월드 면 값 높이")
     faces, rows, ok_all = judge_map(meta, occ, args.tol)
     for k, (v, n, n_all) in faces.items():
         axis, value = FACES[k][0], FACES[k][1]
@@ -571,7 +616,7 @@ def check(args):
         else:
             print(f"  {r['name']}: 월드 {fmt(r['world'])} 지도 {fmt(r['map'])} 차이 {fmt(r['diff'])} "
                   f"거리 {r['dist']:.3f} {'PASS' if r['ok'] else 'FAIL'}")
-    print(f"RESULT {'PASS' if ok_all else 'FAIL'}")
+    print(f"RESULT {'PASS' if ok_all else 'FAIL'}{note}")
     return 0 if ok_all else 1
 
 

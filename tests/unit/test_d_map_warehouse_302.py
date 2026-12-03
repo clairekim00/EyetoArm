@@ -333,5 +333,109 @@ class MappingPointSymmetry(unittest.TestCase):
         self.assertEqual(D.P["AISLE_MR_B"][1], -D.START[1])
 
 
+class FacesMatchWorldSlice(unittest.TestCase):
+    """§5.4 월드 면 값(FACES)이 지금 로봇 라이다 높이(SENSOR_FRAMES)에서 자른 월드 겉모양과 같은지 (12/3 라이다 0.04 m)."""
+
+    def test_faces_height_follows_sensor_frames(self):
+        import sys
+        sys.path.insert(0, str(SCRIPT.parent))
+        from amr_sdf import SENSOR_FRAMES
+        z = {f: z for f, x, y, z in SENSOR_FRAMES}["lidar_link"]
+        self.assertEqual(D.LIDAR_Z, z)
+        self.assertAlmostEqual(D.FACES_Z, D.LIDAR_Z, msg="라이다 높이가 바뀌면 FACES 를 그 높이 단면으로 다시 잼")
+
+    def test_faces_match_world_slice(self):
+        import sys
+        import xml.etree.ElementTree as ET
+        try:
+            import cv2
+            import numpy as np
+        except ImportError as e:  # pragma: no cover
+            self.skipTest(f"cv2/numpy 없음: {e}")
+        sys.path.insert(0, str(SCRIPT.parent))
+        import b_layout_clearance as B
+        res = 0.0025
+        w = ET.parse(WORLDS / "sort_classroom.sdf").getroot().find("world")
+        s = B.Slicer(D.LIDAR_Z, "visual")
+        for m in w.findall("model"):
+            s.model(m, np.eye(4), m.get("name"))
+        for i in w.findall("include"):
+            s.include(i, np.eye(4))
+        for name, (axis, val, free, span) in D.FACES.items():
+            got = []
+            for a0, a1 in (span if isinstance(span, list) else [span]):
+                if axis == "x":
+                    x0, x1, y0, y1 = val - 0.15, val + 0.15, a0, a1
+                else:
+                    x0, x1, y0, y1 = a0, a1, val - 0.15, val + 0.15
+                g = np.zeros((int(round((y1 - y0) / res)), int(round((x1 - x0) / res))), np.uint8)
+
+                def px(p):
+                    return [int(round((p[0] - x0) / res)), int(round((p[1] - y0) / res))]
+                for poly in s.polys:
+                    cv2.fillConvexPoly(g, cv2.convexHull(np.array([px(p) for p in poly], np.int32)), 255)
+                for segs in s.meshes:
+                    g |= B.fill_closed(segs, g.shape, px)
+                lines = g > 0 if axis == "x" else (g > 0).T
+                lo = x0 if axis == "x" else y0
+                for row in lines:
+                    idx = np.where(row)[0]
+                    if idx.size:
+                        got.append(lo + (idx.min() if free < 0 else idx.max() + 1) * res)
+            with self.subTest(face=name):
+                self.assertTrue(got, "단면에 면이 없음")
+                self.assertAlmostEqual(float(np.median(got)), val, delta=0.004)
+
+
+class CheckLidarHeight(unittest.TestCase):
+    """check: 월드 면 값 높이(FACES_Z)·로봇 라이다(LIDAR_Z)·지도 머리 lidar_z 가 어긋나면 판정하지 않음(rc 2)."""
+
+    def run_check(self, header_note):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            head = "P5\n# CREATOR: test\n" + (f"# {header_note}\n" if header_note else "") + "4 4\n255\n"
+            (d / "m.pgm").write_bytes(head.encode() + bytes([254]) * 16)
+            (d / "m.yaml").write_text(MAP_YAML.replace("a.pgm", "m.pgm"))
+            self.assertEqual(D.map_lidar_z(d / "m.yaml"),
+                             None if not header_note or "lidar_z" not in header_note
+                             else float(header_note.split("lidar_z=")[1].split()[0]))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = D.check(SimpleNamespace(map=str(d / "m.yaml"), tol=0.03))
+            return rc, out.getvalue()
+
+    def test_same_height_judged(self):
+        rc, out = self.run_check(f"pose=odom rc=(0,0.0125) rec=x/rec.npz robot=amr_lowdeck lidar_z={D.FACES_Z:g}")
+        self.assertEqual(rc, 1)                     # 빈 지도라 판정은 미달
+        self.assertIn("RESULT FAIL\n", out)
+        self.assertNotIn("미상", out)
+
+    def test_other_height_not_judged(self):
+        rc, out = self.run_check("pose=odom robot=amr_lowdeck lidar_z=0.08")
+        self.assertEqual(rc, 2)
+        self.assertIn("이 지도는 라이다 z=0.08 m 판", out)
+        self.assertIn("RESULT NOT_JUDGED", out)
+        self.assertNotIn("모서리", out)
+
+    def test_unknown_height_judged_with_note(self):
+        rc, out = self.run_check(None)
+        self.assertEqual(rc, 1)
+        self.assertIn("라이다 높이 미상", out)
+        self.assertIn("RESULT FAIL (라이다 높이 미상)", out)
+
+    def test_faces_z_differs_from_lidar_not_judged(self):
+        old = D.LIDAR_Z
+        D.LIDAR_Z = D.FACES_Z + 0.01
+        try:
+            rc, out = self.run_check(f"lidar_z={D.FACES_Z:g}")
+        finally:
+            D.LIDAR_Z = old
+        self.assertEqual(rc, 2)
+        self.assertIn("RESULT NOT_JUDGED", out)
+
+
 if __name__ == "__main__":
     unittest.main()
