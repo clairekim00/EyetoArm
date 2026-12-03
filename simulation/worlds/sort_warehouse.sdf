@@ -3,7 +3,7 @@
 <!--
     EyetoArm 창고 월드. D 변경안, A 검토 전 (지도·좌표 기능 담당자 D, 2026-12-02).
     sort_cell.sdf 의 내용을 그대로 옮기고 벽·선반만 더한 매핑용 판입니다. 파레트·충전소·이동 로봇은 넣지 않습니다.
-    배치 근거: docs/design/D담당_지도_좌표_상세설계.md §4.5, 자리 값은 config/logistics/layout.yaml (v0).
+    배치 근거: docs/design/D담당_지도_좌표_상세설계.md §4.5, 자리 값은 config/logistics/layout_warehouse_v0.yaml (창고 판, 쓰지 않음. 지금 배치는 강의실 layout.yaml).
     벽 안쪽 면 x·y ±2.50, 두께 0.05, 높이 0.5 m. 선반 R1~R4 는 위치 찾기가 미끄러지지 않도록 비대칭으로 두었습니다.
     아래 sort_cell.sdf 원래 머리말: 분류 셀 외형 확인용 월드(D 데모, C 실행 구성의 대역).
     배치·치수는 B 확정 전 임시값이다. 로봇은 launch에서 원점에 생성한다.
