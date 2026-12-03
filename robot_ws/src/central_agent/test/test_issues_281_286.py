@@ -101,3 +101,65 @@ def test_issue_282_task_retry_and_arm_recovery_share_the_last_slot():
     assert len(kinds(out, D.AUTO_RETRY)) + len(kinds(out, D.RECOVER_ARM)) == 1
 
 
+# ---- #283 다시 켠 직후 로봇 위치를 받기 전에 로봇의 잠금을 풂 ----
+
+def _amr_holds_zone_with_blocked_task():
+    core = fresh_core()
+    w = core.world
+    lk = w.zone_locks[ZONE]
+    lk.holder, lk.holder_serial, lk.lease_until_ns = Holder.AMR, 'amr_1', 10**18
+    t = _failed_task(w, 'ACTION_FAILED', attempts=2)
+    t.state, t.zone_id, t.to_slot = T.BLOCKED, ZONE, 'CELL_BOLT_A'
+    core.world.amrs['amr_1'].last_node_id = 'n_cell_bolt_a'        # 구역 안에 멈춤
+    w.agent.mode = AgentMode.RUNNING
+    return core
+
+
+def test_issue_283_restart_keeps_amr_lock_until_robot_position_known():
+    old = _amr_holds_zone_with_blocked_task()
+    core = fresh_core()
+    core.restore_from(old.state_snapshot(), 600 * SEC)            # 로봇 state는 아직 안 받음
+    assert core.world.agent.mode == AgentMode.PAUSED
+    out = planner.decide(core.world, 601 * SEC, core.params)
+    assert not kinds(out, D.RELEASE_LOCK, 'AMR_DONE')
+    # 위치를 받아 구역 밖이면 그때 푼다
+    _robot_ok(core, 602 * SEC, node='n_store_1')
+    out = planner.decide(core.world, 602 * SEC, core.params)
+    assert kinds(out, D.RELEASE_LOCK, 'AMR_DONE')
+
+
+def test_issue_283_running_unknown_robot_node_is_not_outside():
+    core = _amr_holds_zone_with_blocked_task()
+    w = core.world
+    w.agent.mode = AgentMode.RUNNING
+    w.arm.last_seen_ns = 10 * SEC
+    _robot_ok(core, 10 * SEC, node='')
+    out = planner.decide(w, 10 * SEC, core.params)
+    assert not kinds(out, D.RELEASE_LOCK, 'AMR_DONE')
+
+
+# ---- #286 다시 켠 직후 분류 팔 사본이 오래된 채 팔의 잠금을 LEASE_EXPIRED로 풂 ----
+
+def test_issue_286_restart_keeps_arm_lock_until_fresh_get_run():
+    old = fresh_core()
+    lk = old.world.zone_locks[ZONE]
+    lk.holder, lk.lease_until_ns = Holder.ARM, 100 * SEC
+    old.world.agent.mode = AgentMode.RUNNING
+    core = fresh_core()
+    core.restore_from(old.state_snapshot(), 600 * SEC)             # 꺼진 동안 임대 만료
+    out = planner.decide(core.world, 601 * SEC, core.params)       # get_run 응답 전 첫 tick
+    assert not kinds(out, D.RELEASE_LOCK, 'LEASE_EXPIRED')
+    # 새 사본이 팔이 구역 밖·빈손이라고 하면 그때 푼다
+    core.world.arm.last_seen_ns = 602 * SEC
+    out = planner.decide(core.world, 602 * SEC, core.params)
+    assert kinds(out, D.RELEASE_LOCK, 'LEASE_EXPIRED')
+
+
+def test_issue_286_stopping_with_stale_arm_keeps_arm_lock():
+    core = fresh_core()
+    w = core.world
+    lk = w.zone_locks[ZONE]
+    lk.holder, lk.lease_until_ns = Holder.ARM, SEC
+    w.agent.mode = AgentMode.STOPPING
+    out = planner.decide(w, 600 * SEC, core.params)
+    assert not kinds(out, D.RELEASE_LOCK, 'LEASE_EXPIRED')
