@@ -72,3 +72,32 @@ def test_issue_281_lock_holder_not_in_config_starts_fresh():
     assert '복원 안 함' in again.restore_from(core.state_snapshot(), SEC)
 
 
+# ---- #282 같은 tick에 실패가 여러 건이면 자동 복구 상한을 넘김 ----
+
+def test_issue_282_one_tick_does_not_exceed_run_limit():
+    core = fresh_core()
+    w, now = core.world, 10 * SEC
+    w.agent.mode, w.agent.auto_recovery, w.agent.auto_recovery_used = AgentMode.RUNNING, True, 2
+    assert core.params.auto_recovery_limit == 3
+    _robot_ok(core, now)
+    a, b = _failed_task(w, 'NODE_UNREACHABLE'), _failed_task(w, 'NODE_UNREACHABLE')
+    out = planner.decide(w, now, core.params)
+    assert [d.task_id for d in kinds(out, D.AUTO_RETRY)] == [a.task_id]
+    assert [(d.task_id, d.note) for d in kinds(out, D.BLOCK_TASK)] == [
+        (b.task_id, recovery.USER_LIMIT)]
+    planner.apply(w, out, now, core.params)
+    assert w.agent.auto_recovery_used == 3
+
+
+def test_issue_282_task_retry_and_arm_recovery_share_the_last_slot():
+    core = fresh_core()
+    w, now = core.world, 10 * SEC
+    w.agent.mode, w.agent.auto_recovery, w.agent.auto_recovery_used = AgentMode.RUNNING, True, 2
+    _robot_ok(core, now)
+    _failed_task(w, 'NODE_UNREACHABLE')
+    arm = w.arm
+    arm.last_seen_ns, arm.locked, arm.auto_recovery_allowed, arm.lock_id = now, True, True, 4
+    out = planner.decide(w, now, core.params)
+    assert len(kinds(out, D.AUTO_RETRY)) + len(kinds(out, D.RECOVER_ARM)) == 1
+
+

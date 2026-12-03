@@ -164,17 +164,19 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
 
     # 실패한 작업: 자동 재시도 1회 또는 사용자 결정 대기(§8.2, recovery). 새 작업을 내는 것이
     # 아니므로 PAUSED·분류 팔 사본 오래됨에도 한다(화면 blocked_task_ids). PAUSED면 사용자.
+    # 상한은 apply에서야 올라가므로, 이번 tick에 낸 자동 복구만큼 남은 상한을 줄여 넘긴다(#282).
+    limit = prm.auto_recovery_limit
     if mode in (AgentMode.RUNNING, AgentMode.PAUSED):
         for t in world.open_tasks():
             if t.state != T.FAILED:
                 continue
-            why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns,
-                                           prm.auto_recovery_limit)
+            why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns, limit)
             if why:
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason,
                                     note=why))
             else:
                 out.append(Decision(D.AUTO_RETRY, task_id=t.task_id, value=t.fail_reason))
+                limit -= 1
 
     # §6.1 ① 운전 중이 아님 ② 분류 팔 사본 오래됨 → 새 작업·잠금 허가 없음
     if mode == AgentMode.PAUSED:
@@ -187,7 +189,7 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
     avail = {s: availability(world, s, now_ns, prm) for s in world.amrs}
 
     # 분류 팔 잠금 자동 복구(§8.1): 스위치·C 판정·잠금당 1회·상한·교대 구역에 로봇 없음
-    if recovery.arm_should_recover(world, prm.auto_recovery_limit):
+    if recovery.arm_should_recover(world, limit):
         out.append(Decision(D.RECOVER_ARM, value=recovery.arm_lock_key(world),
                             generation=world.arm.lock_id))
 
