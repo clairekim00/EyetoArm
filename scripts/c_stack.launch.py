@@ -177,6 +177,9 @@ def generate_launch_description():
                                           "start_a:=true일 때 파일이 없으면 아무것도 띄우지 않고 멈춤"),
         DeclareLaunchArgument("a_python", default_value=str(ROOT / ".venv" / "bin" / "python"),
                               description="A 파이프라인에 사용할 Python 실행 파일"),
+        DeclareLaunchArgument("bin_layout", default_value="",
+                              description="C 상자 자리 표 YAML(#534). 예: config/robot/bin_layout_pallets.yaml(파레트 판), "
+                                          "상대 경로는 저장소 맨 위 기준. 비우면 고정 상자 판(1~3주차)"),
         DeclareLaunchArgument("run_mode", default_value="single",
                               description="single(기본): 같은 ROS_DOMAIN_ID·GZ_PARTITION의 남은 Gazebo·노드를 정리 후 시작, "
                                           "기본 포트를 남이 쓰면 거부 / multi: 경고만 하고 시작"),
@@ -217,7 +220,8 @@ def generate_launch_description():
         ExecuteProcess(cmd=[str(c_executables / "sort_goal_receiver"),
                             "--gazebo-project-root", str(ROOT), "--moving-belt",
                             "--pose-source", "track", "--feed-parts", "--run-state",
-                            str(ROOT / "logs" / "sort_run.sqlite3")],
+                            str(ROOT / "logs" / "sort_run.sqlite3"),
+                            ["--bin-layout=", LaunchConfiguration("bin_layout")]],
                        condition=IfCondition(LaunchConfiguration("auto_sort")), output="screen"),
         ExecuteProcess(cmd=[str(c_executables / "tcp_server")], output="screen"),
         ExecuteProcess(cmd=[str(c_executables / "display_relay")], output="screen"),
