@@ -33,6 +33,7 @@ opennav_docking의 SimpleNonChargingDock이 `use_external_detection_pose: true`�
 import argparse
 import math
 import sys
+import time
 
 import numpy as np
 
@@ -51,9 +52,12 @@ FIRST_MIN_X_M = 0.2          # 첫 추정: 파레트 가운데가 라이다 앞 
 STILL_V_MPS = 0.01           # 첫 추정은 로봇이 멈춰 있을 때만(준비 자세 도착 뒤). 이동 중에 옆 파레트를 미리 잡아
 STILL_W_RPS = 0.02           # 끝까지 따라가던 문제(#274, Gazebo에서 확인)
 FIRST_MAX_X_M = 0.75         # 준비 자세(가운데 0.65 m 앞)에서 라이다 기준 가운데는 0.65 − 0.19 = 0.46 m (Nav2 도착 허용 0.25 m 포함)
-FIRST_MAX_LATERAL_M = 0.35  # 첫 추정: 파레트 가운데가 로봇 정면 직선에서 옆으로 이 안(가안: Nav2 도착 허용 0.25 + AMCL 오차 약 0.1).
-                             # 없으면 옆 1.69 m의 엉뚱한 짝도 잡혔음(Gazebo 로그)
-REACQUIRE_SCAN_AGE_S = 0.3   # 새 도킹 요청 때, 이만큼 안의 직전 스캔에서 로봇이 멈춰 있었으면 그 스캔으로 바로 다시 고름
+FIRST_MAX_LATERAL_M = 0.45  # 첫 추정: 파레트 가운데가 라이다 정면 직선에서 옆으로 이 안. 없으면 옆 1.69 m의 엉뚱한 짝도
+                             # 잡혔음(Gazebo 로그). 0.45 = Nav2 도착 허용 xy 0.25 + 방향 허용 0.25 rad × 라이다→가운데 0.46 m
+                             # (0.46·sin 0.25 ≈ 0.11) + AMCL 약 0.09(#305: 0.35는 방향 오차가 빠져 허용 경계에서 못 잡았음).
+                             # 이웃 파레트(0.52 m 옆)는 이 한계가 아니라 「옆으로 가장 덜 벗어난 것」 규칙으로 거름
+REACQUIRE_SCAN_AGE_S = 0.3   # 새 도킹 요청 때, 이만큼 안의 직전 스캔에서 로봇이 멈춰 있었으면 그 스캔으로 바로 다시 고름.
+                             # 나이는 스캔을 받은 순간과 요청 순간을 같은 시계로 잼(request_time, #303)
 FIRST_LATERAL_TIE_M = 0.10   # 첫 추정: 옆 벗어남이 최소+이 안이면 같은 파레트 줄로 보고 가장 가까운 짝을 고름(가안, 이웃 간격 0.52 m보다 충분히 작게)
 TRACK_GATE_M = 0.15          # 그 뒤: 직전 추정에서 이 거리 안의 가설만(가안, 10 Hz·저속이면 한 번에 수 cm)
 LIDAR_X_M = 0.19             # base_link → lidar_link (A amr_lowdeck, B 상세설계 §2.1)
@@ -119,6 +123,20 @@ def hypotheses(legs):
     return out
 
 
+def request_time(scan_stamp, scan_rx, now_rx):
+    """새 도킹 요청 시각을 스캔 시각 기준으로(#303). scan_rx·now_rx는 같은 시계(노드의 time.monotonic)로 잰
+    스캔 받은 순간·요청 순간. 스캔 시각(sim time)과 노드 시계(벽시계, 인식기는 use_sim_time 없이 뜸)를 바로 빼지 않으려고
+    「스캔 시각 + 받은 뒤 지난 시간」으로 둠. 받은 스캔이 없으면 None."""
+    if scan_stamp is None or scan_rx is None or now_rx is None:
+        return None
+    return scan_stamp + max(0.0, now_rx - scan_rx)
+
+
+def in_first_window(h):
+    """라이다 기준 가설 h = (x, y, yaw, ...)가 처음 잡을 때 보는 시야(앞쪽, 방향·옆 한계) 안인지."""
+    return h[0] > 0.0 and abs(h[2]) <= MAX_FIRST_ANGLE_RAD and abs(h[1]) <= FIRST_MAX_LATERAL_M
+
+
 def _dyaw(a, b):
     return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
 
@@ -126,8 +144,7 @@ def _dyaw(a, b):
 def choose(hyps, last):
     """직전 추정(last = (x, y, yaw) 또는 None)에 맞는 가설 하나. 없으면 None."""
     if last is None:
-        firsts = [h for h in hyps if h[3] and abs(h[2]) <= MAX_FIRST_ANGLE_RAD
-                  and FIRST_MIN_X_M <= h[0] <= FIRST_MAX_X_M and abs(h[1]) <= FIRST_MAX_LATERAL_M]
+        firsts = [h for h in hyps if h[3] and in_first_window(h) and FIRST_MIN_X_M <= h[0] <= FIRST_MAX_X_M]
         if not firsts:
             return None
         # 정면에서 옆으로 가장 덜 벗어난 파레트(#274) → 그 파레트의 짝 중 가장 가까운 짝 = 앞 다리
@@ -199,6 +216,12 @@ class Tracker:
                 self.reset()
             else:
                 last = _compose(_inverse(lidar), self.est)
+                if moving and not under and not in_first_window(last):
+                    # #304: 파레트 밖에서 움직이는 동안 추정이 처음 잡는 시야 밖으로 나가면 버림. 새 요청 때 목표와 무관하게
+                    # 다시 잡은 파레트를, 다른 자리의 준비 자세로 도는 동안 따라가지 않게(인식기는 요청의 dock_id를 모름).
+                    # A 방식(준비 자세에서 곧게 진입)에서는 목표가 늘 정면이라 버리지 않음. 멈추면 처음 규칙으로 다시 고름
+                    self.reset()
+                    last = None
         self.last_scan = (t, pts, lidar, not moving, angle_inc)
         if last is None and moving:
             return None
@@ -377,11 +400,51 @@ def _selftest_274(trials=200):
     good4 = kept and tr2.est is None
     print(f"[A-style request at staging] re-acquired target {kept}, stale scan not used {tr2.est is None}",
           "OK" if good4 else "FAIL")
-    # 처음 잡을 때 옆 한계: 정면에서 옆 0.5 m 넘는 파레트 하나만 있으면 잡지 않음
-    r5, a5, i5, _, _ = synth_scan(0.35, 0.0, 0.0, 1.0, 0.6, 0.0)
-    good5 = choose(hypotheses(leg_candidates(scan_points(r5, a5, i5, 0.05, 8.0))), None) is None
-    print(f"[first-pick lateral limit] pallet 0.6 m to the side ignored {good5}", "OK" if good5 else "FAIL")
-    return good and good2 and good3 and good4 and good5
+    # 처음 잡을 때 옆 한계(FIRST_MAX_LATERAL_M 0.45, #305): Nav2 허용 경계(옆 0.25 m·방향 0.25 rad)에서도 잡고,
+    # 경계 안팎(라이다 기준 옆 0.40 잡음 / 0.50·0.60 안 잡음)을 봄
+    def first(robot, pallet):
+        r_, a_, i_, _, _ = synth_scan(*robot, *pallet)
+        return choose(hypotheses(leg_candidates(scan_points(r_, a_, i_, 0.05, 8.0))), None)
+    cases5 = [((0.35, -0.25, -0.25), True), ((0.35, -0.18, -math.radians(14)), True),
+              ((0.35, -0.40, 0.0), True), ((0.35, -0.50, 0.0), False), ((0.35, -0.60, 0.0), False)]
+    got5 = [(first(rb, (1.0, 0.0, 0.0)) is not None) == want for rb, want in cases5]
+    good5 = all(got5)
+    print(f"[#305 first-pick lateral limit 0.45] staging lateral/yaw cases as expected {got5}", "OK" if good5 else "FAIL")
+    # #303: 노드는 요청 시각을 「스캔 시각 + 받은 뒤 지난 시간(같은 시계)」으로 넘김 → 받은 지 5 s 된 스캔은 쓰지 않음
+    robot = (0.35, 0.0, 0.0)
+    r6, a6, i6, _, _ = synth_scan(*robot, 1.0, 0.0, 0.0)
+    pts6 = scan_points(r6, a6, i6, 0.05, 8.0)
+    fresh, stale = Tracker(), Tracker()
+    for tr_, rx_now in ((fresh, 100.1), (stale, 105.0)):
+        tr_.update(pts6, robot, 7.0)                               # 스캔 시각 7.0 (sim), 받은 순간 100.0 (monotonic)
+        tr_.new_dock_request(robot, request_time(tr_.last_scan[0], 100.0, rx_now))
+    good6 = fresh.est is not None and stale.est is None and request_time(None, 1.0, 2.0) is None
+    print(f"[#303 request age by receive clock] 0.1 s old re-acquired {fresh.est is not None},"
+          f" 5 s old not used {stale.est is None}", "OK" if good6 else "FAIL")
+    # #304: X 앞에 멈춰 있다가 새 요청 → X를 다시 잡음. 그 뒤 옆 0.52 m 파레트 Y의 준비 자세로 돌아 옮겨 가면(staging true)
+    # X는 시야 밖으로 나가 버리고, Y 준비 자세에 멈추면 Y를 잡아야 함
+    px, py = (1.0, 0.0, 0.0), (1.0, 0.52, 0.0)
+    def scan2(rb):
+        sc = [synth_scan(*rb, *p_) for p_ in (px, py)]
+        return scan_points(np.minimum.reduce([c[0] for c in sc]), sc[0][1], sc[0][2], 0.05, 8.0)
+    tr = Tracker()
+    t = 0.0
+    tr.update(scan2(robot), robot, t)
+    tr.new_dock_request(robot, 0.1)
+    picked_x = tr.est is not None and abs(tr.est[1]) < 0.02
+    path = [(0.35, 0.0, math.radians(a)) for a in range(10, 91, 10)]               # 제자리 왼쪽으로 돎
+    path += [(0.35, 0.52 * k / 5, math.pi / 2) for k in range(1, 6)]                # 옆으로 0.52 m
+    path += [(0.35, 0.52, math.radians(a)) for a in range(80, -1, -10)]           # 다시 파레트 쪽으로 돎
+    for rb in path:
+        t += 0.1
+        tr.update(scan2(rb), rb, t, moving=True)
+    dropped = tr.est is None
+    t += 0.1
+    tr.update(scan2((0.35, 0.52, 0.0)), (0.35, 0.52, 0.0), t)                      # Y 준비 자세에 멈춤
+    good7 = picked_x and dropped and tr.est is not None and abs(tr.est[1] - 0.52) < 0.02
+    print(f"[#304 re-acquired X, moved to Y staging] X dropped while moving {dropped},"
+          f" picks Y at its staging {tr.est is not None and abs(tr.est[1] - 0.52) < 0.02}", "OK" if good7 else "FAIL")
+    return good and good2 and good3 and good4 and good5 and good6 and good7
 
 
 def run_ros(ns):
@@ -406,6 +469,7 @@ def run_ros(ns):
             self.moving = False
             self.carrying = False
             self.dock_goals = set()
+            self.scan_rx = None   # 마지막 스캔을 받은 순간(time.monotonic, #303)
             self.pub = self.create_publisher(PoseStamped, "detected_dock_pose", 10)
             self.create_subscription(Odometry, "odom", self.on_odom, 10)
             self.create_subscription(String, "lift/load_state", self.on_load_state, latched)
@@ -439,8 +503,8 @@ def run_ros(ns):
                 if st.status in active and gid not in self.dock_goals:
                     self.dock_goals.add(gid)
                     under = self.tracker.is_under(self.odom)
-                    now = self.tracker.last_scan[0] if self.tracker.last_scan else None
-                    self.tracker.new_dock_request(self.odom, now)
+                    stamp = self.tracker.last_scan[0] if self.tracker.last_scan else None
+                    self.tracker.new_dock_request(self.odom, request_time(stamp, self.scan_rx, time.monotonic()))
                     if under:
                         what = "파레트 밑이라 추정 유지"
                     elif self.tracker.est is not None:
@@ -455,6 +519,7 @@ def run_ros(ns):
                 return                    # 오도메트리를 받기 전에는 잡지 않음(odom 기준 추정이 원점 기준으로 틀어짐)
             pts = scan_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max)
             t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            self.scan_rx = time.monotonic()
             had = self.tracker.est is not None
             h = self.tracker.update(pts, self.odom, t, carrying=self.carrying, moving=self.moving,
                                     angle_inc=msg.angle_increment)

@@ -367,6 +367,7 @@ docking_server:
     dock_plugins:
     - pallet_dock
     - charger_dock
+    - place_dock
     controller:
       k_phi: 8.0   # 3.0이면 도킹 끝 방향 +3.7~4.4°(D ±3° 넘음), 8.0이면 1.5~1.9° (B 시험 2026-12-02, 각 3회)
       k_delta: 2.0
@@ -409,4 +410,12 @@ docking_server:
       use_external_detection_pose: false
       use_battery_status: false
       use_stall_detection: false
+    # 내려놓기: 파레트를 들면 인식기가 아무것도 안 내므로(#277) 인식 없이 자리 자세로 들어감. A가 drop 전에
+    # dock_robot(use_dock_id false, dock_pose = 자리, dock_type place_dock)으로 부름(BA-08 요청).
+    # B 시험 2026-12-03 CELL_1 6회: 도킹 6/6, 방향 −0.2~+1.2°, 옆 +110~+182 mm(AMCL 오차, D DA-05 ≤ 0.011 m 못 지킴 — DB-03)
+    place_dock:
+      plugin: opennav_docking::SimpleNonChargingDock
+      docking_threshold: 0.02
+      staging_x_offset: -0.65
+      use_external_detection_pose: false
     dock_database: ''
