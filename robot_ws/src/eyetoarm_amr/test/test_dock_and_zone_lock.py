@@ -37,6 +37,7 @@ def run(zones, msg, robot=None):
     ports = Ports(navigate=robot.navigate, run_action=with_docking(robot.run_action, DockConfig('nav2'), robot.ports()),
                   zone_lock=client)
     runner = OrderRunner(ports, DEFAULT_ACTION_MAP, {})
+    robot.runner = runner                                  # dock_id = 지금 action의 nodeId(BA-04)
     assert runner.receive(msg)
     result = runner.run()
     steps = [('srv', f'{e[1]} {e[2]}') if e[0] == 'srv' and len(e) > 2 else e for e in robot.log]   # 잠금 서비스 기록만 줄임
@@ -48,7 +49,7 @@ def test_drop_in_zone_then_undock_then_release_outside():
     result, steps, client = run({'B': 'HANDOVER'}, move_order('A', 'B', ['C']))
 
     assert result == 'SUCCEEDED'
-    assert steps == [('nav', 'A'), ('dock', P), ('dock_state', P), ('srv', f'lift/{P}/pick'),
+    assert steps == [('nav', 'A'), ('dock', 'A'), ('dock_state', P), ('srv', f'lift/{P}/pick'),
                      ('srv', 'ACQUIRE HANDOVER'), ('nav', 'B'), ('srv', f'lift/{P}/drop'), ('dock_state', ''),
                      ('undock',), ('nav', 'C'), ('srv', 'RELEASE HANDOVER')]
     assert client.held() == {}
@@ -59,7 +60,7 @@ def test_pick_in_zone_then_release_after_arriving_outside():
     result, steps, client = run({'A': 'HANDOVER'}, move_order('A', 'B'))
 
     assert result == 'SUCCEEDED'
-    assert steps == [('srv', 'ACQUIRE HANDOVER'), ('nav', 'A'), ('dock', P), ('dock_state', P),
+    assert steps == [('srv', 'ACQUIRE HANDOVER'), ('nav', 'A'), ('dock', 'A'), ('dock_state', P),
                      ('srv', f'lift/{P}/pick'), ('nav', 'B'), ('srv', 'RELEASE HANDOVER'),
                      ('srv', f'lift/{P}/drop'), ('dock_state', ''), ('undock',)]
     assert client.held() == {}
@@ -70,5 +71,5 @@ def test_dock_failure_in_zone_keeps_lease():
     result, steps, client = run({'A': 'HANDOVER'}, move_order('A', 'B'), Robot(dock_ok=False))
 
     assert result == 'FAILED'
-    assert steps == [('srv', 'ACQUIRE HANDOVER'), ('nav', 'A'), ('dock', P)]
+    assert steps == [('srv', 'ACQUIRE HANDOVER'), ('nav', 'A'), ('dock', 'A')]
     assert list(client.held()) == ['HANDOVER']

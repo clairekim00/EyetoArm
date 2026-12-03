@@ -1,8 +1,20 @@
-# VDA 연결부 설정(가안). 지도·좌표 기능(담당자 D)의 지점 그래프가 생기면 그 값으로 바꾼다.
-# nodes: order의 node에 nodePosition이 없을 때 쓸 좌표(map 좌표, m·rad). 아래는 시험용 가안 값.
+# VDA 연결부 설정. 자리·구역 이름은 지도·좌표 기능(담당자 D) config/logistics/layout.yaml v0를 따른다.
+# nodes: order의 node에 nodePosition이 없을 때 쓸 좌표(map 좌표, m·rad). E order는 nodePosition을 주지 않으므로
+# (central_agent/vda.py _node) 연결부는 이 표로 먼저 주행하고, 도킹 서버(navigate_to_staging_pose: false)가 마지막 0.65 m를
+# 들어간다(A 결정 2026-12-03 「가」, #562). 그래서 node 좌표 = 그 자리의 도킹 준비 자세(D layout.yaml v0 approach_points).
+# 도킹 목표 자체(자리 pose)는 B config/nav2/docks.yaml. 셀 자리 x는 BD-05·BA-06으로 바뀔 수 있음.
+# CHARGER_1 θ는 BA-07(앞으로 들어가기) 기준 +π/2(D layout v0는 아직 −π/2, BD-06). D·B 값이 바뀌면 같이 고친다.
+# CELL_NUT은 넣지 않음(운반 대상 아님, layout transport: false).
+# PARK(#564, A 결정 2026-12-03 「가」): D layout v0 PRE_PARK(= PRE_CHARGER_1 xy). PARK는 충전소와 같은 자리(D BD-03,
+# 사용자 결정)라 도킹 없이 충전소 앞 준비 자세에서 대기한다. 충전 반경 0.8 m 안(충전소까지 0.65 m)이라 그 자리에서
+# CHARGE order가 오면 바로 도킹한다. θ는 CHARGER_1과 같게(BA-07). E planner _park_tasks의 GO_TO(action 없음)용.
 nodes:
-  STAGE_TEST_A: {x: 2.0, y: 1.0, theta: 0.0}
-  STAGE_TEST_B: {x: 2.0, y: -1.0, theta: 3.14159}
+  CELL_1: {x: 0.19, y: -1.15, theta: 1.5708}        # PRE_CELL_1
+  CELL_2: {x: 0.19, y: 1.15, theta: -1.5708}        # PRE_CELL_2
+  SHIP_1: {x: -7.425, y: 1.45, theta: -1.5708}      # PRE_SHIP_1
+  SHIP_2: {x: -7.425, y: 0.30, theta: -1.5708}      # PRE_SHIP_2
+  CHARGER_1: {x: -7.425, y: 4.85, theta: 1.5708}    # PRE_CHARGER_1 xy, θ는 BA-07
+  PARK: {x: -7.425, y: 4.85, theta: 1.5708}         # PRE_PARK, 도킹 없이 대기(θ는 CHARGER_1과 같음)
 # action_map: VDA actionType → 동작 서비스(로봇 이름공간 기준). EX-02: 3.0.0 이름이 다르면 여기만 바꾼다.
 # {loadId}는 action 매개변수 loadId(= 파레트 모델 이름, #506)로 채운다. 없으면 order를 받지 않는다.
 action_map:
@@ -10,12 +22,14 @@ action_map:
   drop: lift/{loadId}/drop
   startCharging: battery/start_charging
   stopCharging: battery/stop_charging
-# dock_ids: loadId → Nav2 도킹 서버의 dock_id(dock_mode nav2일 때, #522). 표에 없으면 loadId(파레트 이름) 그대로(가안).
+# dock_ids: nodeId → Nav2 도킹 서버의 dock_id 덮어쓰기(dock_mode nav2일 때). 표에 없으면 pick이 붙은 nodeId 그대로
+# (BA-04, A 결정 2026-12-02: D layout.yaml vda_node_id = B config/nav2/docks.yaml 이름). 이름이 다를 때만 적는다.
 # 도킹 서버의 도킹 자리 목록은 인식·주행 기능(담당자 B)이 정한다.
 dock_ids: {}
 # zone_lock: 교대 구역 잠금(§6.3). zone_lock_enabled 매개변수를 켰을 때만 쓴다(기본 꺼짐).
-# zones: zone_id(E agent.yaml zone_lock.zones와 같은 이름) → 그 구역 안 nodeId 목록. 가안: 교대 구역 node는
-# 담당자 D 자리 목록(ED-01) 전까지 설정값이고, 12/2 안건 23(자리마다 구역)에 따라 구역 하나에 node 하나가 될 수 있다.
+# zones: zone_id(E agent.yaml zone_lock.zones와 같은 이름) → 그 구역 안 nodeId 목록. D layout.yaml v0 자리별 구역
+# (12/2 안건 23): zone_id·vda_node_id. E agent.yaml은 아직 HANDOVER 하나라 잠금을 켜려면 E와 이름을 맞춰야 한다.
 zone_lock:
   zones:
-    HANDOVER: [STAGE_TEST_A]
+    HZ_CELL_1: [CELL_1]
+    HZ_CELL_2: [CELL_2]

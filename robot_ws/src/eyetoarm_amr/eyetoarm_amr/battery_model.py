@@ -3,6 +3,9 @@
 출처: tandem_stow_ws `src/ts_power/ts_power/battery_model.py`·`battery_sim.py`의 방식(읽기만 함).
 원 출처는 AMR 강의 참조 코드 `amr_mission`(Apache-2.0). 시간·주행 거리 비례 소모, 일정 속도 충전,
 히스테리시스 저전력 판정, 충전소 반경 안에 멈췄을 때만 충전(A 로봇 실행 상세설계 §7).
+
+충전소 거리는 지도 위치(amcl, map)로 잰다(A 결정 2026-12-03 「가」, #562). odom은 로봇 시작 자세가 원점이라
+map 좌표의 충전소와 맞지 않는다. 주행 거리·속도(소모 계산, 움직임 판정)는 odom 그대로.
 """
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ import math
 import threading
 from dataclasses import dataclass
 
+CHARGER_POSE_SOURCES = ('amcl', 'odom')   # 충전소 거리에 쓰는 위치: amcl(map, 기본) | odom(예전 동작, 시뮬 단독 시험용)
 TELEPORT_STEP_M = 1.0     # 한 번에 이보다 크게 움직이면 순간 이동으로 보고 거리에서 뺀다(ts_power와 같음)
 
 
@@ -51,10 +55,11 @@ class BatteryConfig:
     charge_per_sec: float = 2.0            # 미정(참고값) %/s
     low_threshold: float = 30.0            # 미정(참고값) %
     recover_threshold: float = 60.0        # 미정(참고값) %
-    charger_x: float = 0.0                 # 미정(충전소 위치 없음)
-    charger_y: float = 0.0
+    charger_x: float = 0.0                 # 자리표시(좌표계는 charger_pose_source). 실행 설정 amr_nodes.yaml은 map 기준
+    charger_y: float = 0.0                 # D layout.yaml v0 CHARGER_1 (−7.425, 5.50)
     charger_radius: float = 0.8            # 미정(참고값) m, 0이면 자리 확인 안 함
     stopped_speed_mps: float = 0.03        # 미정(참고값) m/s
+    charger_pose_source: str = 'amcl'      # 충전소 거리 위치: amcl(map) | odom(#562)
 
     def __post_init__(self):
         """음수 속도·뒤바뀐 기준을 막는다."""
@@ -65,6 +70,8 @@ class BatteryConfig:
             raise ValueError('recover_threshold는 low_threshold 이상')
         if not 0.0 <= self.initial_percent <= 100.0:
             raise ValueError('initial_percent는 0~100')
+        if self.charger_pose_source not in CHARGER_POSE_SOURCES:
+            raise ValueError(f'charger_pose_source는 {CHARGER_POSE_SOURCES} 가운데 하나: {self.charger_pose_source!r}')
 
 
 @dataclass(frozen=True)
@@ -87,7 +94,8 @@ class BatteryTracker:
         self._low = next_low_state(self._percent, False, cfg.low_threshold, cfg.recover_threshold)
         self._pending_m = 0.0
         self._last_xy: tuple[float, float] | None = None
-        self._xy: tuple[float, float] | None = None
+        self._odom_xy: tuple[float, float] | None = None
+        self._map_xy: tuple[float, float] | None = None      # amcl 지도 위치(받기 전 None)
         self._speed = 0.0
         self._lock = threading.Lock()
 
@@ -99,8 +107,13 @@ class BatteryTracker:
                 if step < TELEPORT_STEP_M:
                     self._pending_m += step
             self._last_xy = (x, y)
-            self._xy = (x, y)
+            self._odom_xy = (x, y)
             self._speed = abs(speed_mps)
+
+    def on_map_pose(self, x: float, y: float) -> None:
+        """지도 위치(amcl_pose, map) 한 개: 충전소 거리에 쓴다(charger_pose_source amcl)."""
+        with self._lock:
+            self._map_xy = (x, y)
 
     def _cannot_charge(self) -> str:
         """지금 충전할 수 없는 이유(할 수 있으면 ''). 잠금 쥔 채 부른다."""
@@ -108,9 +121,15 @@ class BatteryTracker:
             return f'로봇이 움직이고 있음({self._speed:.3f} m/s)'
         if self._cfg.charger_radius <= 0.0:
             return ''
-        if self._xy is None:
-            return '위치를 몰라 충전소 안인지 알 수 없음'
-        away = math.hypot(self._xy[0] - self._cfg.charger_x, self._xy[1] - self._cfg.charger_y)
+        if self._cfg.charger_pose_source == 'amcl':
+            xy = self._map_xy
+            if xy is None:
+                return '지도 위치 모름(amcl_pose 못 받음), 충전소 안인지 알 수 없음'
+        else:
+            xy = self._odom_xy
+            if xy is None:
+                return '위치를 몰라 충전소 안인지 알 수 없음'
+        away = math.hypot(xy[0] - self._cfg.charger_x, xy[1] - self._cfg.charger_y)
         if away > self._cfg.charger_radius:
             return f'충전소에서 {away:.2f} m(허용 {self._cfg.charger_radius:.2f} m)'
         return ''

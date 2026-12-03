@@ -1,8 +1,8 @@
 """VDA 5050 3.0.0 메시지 검사·생성. ROS·MQTT에 의존하지 않는 순수 함수만 둔다(단위시험 대상).
 
 필드 이름·필수 필드·열거값은 VDA5050 GitHub `main`(커밋 f480c40, 2026-11-11)의
-`json_schemas/order.schema`·`state.schema`·`connection.schema`와 `VDA5050_EN.md`에서 확인한 것만 쓴다
-(사본: `_workspace/507_k/vda5050_f480c40/`). VDA 누리집 PDF와는 대조하지 않았다(계획서 §2.8.1 「확인 못 함」).
+`json_schemas/order.schema`·`state.schema`·`connection.schema`·`instantActions.schema`와 `VDA5050_EN.md`에서
+확인한 것만 쓴다(사본: `_workspace/507_k/vda5050_f480c40/`, instantActions는 `_workspace/532_k/vda5050_f480c40/`). VDA 누리집 PDF와는 대조하지 않았다(계획서 §2.8.1 「확인 못 함」).
 """
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ NODE_REQUIRED = ('nodeId', 'sequenceId', 'released', 'actions')
 EDGE_REQUIRED = ('edgeId', 'sequenceId', 'released', 'actions')
 ACTION_REQUIRED = ('actionId', 'actionType', 'blockingType')
 NODE_POSITION_REQUIRED = ('x', 'y', 'mapId')
+INSTANT_ACTIONS_REQUIRED = ('headerId', 'timestamp', 'version', 'manufacturer', 'serialNumber', 'actions')
+INSTANT_BLOCKING_TYPE = 'NONE'     # instantActions.schema: blockingType 열거값은 NONE 하나(VDA5050_EN.md 6.2.1)
 
 # ── 미리 정한 오류 종류(VDA5050_EN.md 6.6.5.4 표 9) ─────────────────────
 VALIDATION_FAILURE = 'VALIDATION_FAILURE'          # WARNING
@@ -35,6 +37,10 @@ SAME_ORDER_UPDATE_ID = 'SAME_ORDER_UPDATE_ID'      # WARNING
 OTHER_ORDER_ACTIVE = 'OTHER_ORDER_ACTIVE'          # WARNING
 NO_ROUTE_TO_TARGET = 'NO_ROUTE_TO_TARGET'          # WARNING
 NODE_UNREACHABLE = 'NODE_UNREACHABLE'              # CRITICAL
+NO_ORDER_TO_CANCEL = 'NO_ORDER_TO_CANCEL'          # WARNING, 참조 cancelOrder의 actionId(6.1.3.2)
+INVALID_INSTANT_ACTION = 'INVALID_INSTANT_ACTION'  # WARNING, 참조 instantAction의 actionId(6.2.1)
+ORDER_UPDATE_FOLLOWING_CANCEL = 'ORDER_UPDATE_FOLLOWING_CANCEL'   # WARNING, 취소한 order의 갱신(6.1.3.1)
+MOBILE_ROBOT_NOT_AVAILABLE = 'MOBILE_ROBOT_NOT_AVAILABLE'   # WARNING, 참조 orderId, 새 order를 받을 수 없는 동안(6.1.4.9)
 # 동작 실패는 표 9에 해당 항목이 없어 이 프로젝트가 정한 이름이다(VDA 미리 정한 이름 아님).
 ACTION_FAILED = 'ACTION_FAILED'
 
@@ -197,6 +203,54 @@ def validate_order(msg) -> None:
         raise
 
 
+class InstantActionError(ValueError):
+    """`instantActions` 메시지 전체를 받을 수 없는 이유(머리·actions 목록이 틀림). 개별 action 문제는 아님."""
+
+
+def check_instant_actions_message(msg) -> list:
+    """`instantActions` 머리를 검사하고 actions 목록을 돌려준다. 머리가 틀리면 InstantActionError.
+
+    검사: 필수 6필드(스키마 `required`)와 형. 개별 action은 check_instant_action으로 하나씩 본다
+    (한 action이 틀려도 다른 action은 처리할 수 있게).
+    """
+    if not isinstance(msg, dict):
+        raise InstantActionError('instantActions는 JSON 객체여야 함')
+    missing = [f for f in INSTANT_ACTIONS_REQUIRED if f not in msg]
+    if missing:
+        raise InstantActionError(f'instantActions: 필수 필드 없음 {missing}')
+    if not _is_int(msg['headerId']) or msg['headerId'] < 0:
+        raise InstantActionError('headerId는 0 이상 정수')
+    for key in ('timestamp', 'version', 'manufacturer', 'serialNumber'):
+        if not isinstance(msg[key], str):
+            raise InstantActionError(f'{key}는 문자열')
+    if not isinstance(msg['actions'], list):
+        raise InstantActionError('actions는 목록')
+    return msg['actions']
+
+
+def check_instant_action(act) -> str:
+    """instant action 하나의 형을 검사한다. 맞으면 '', 틀리면 이유(설명 문자열).
+
+    스키마: 필수 actionId·actionType·blockingType(문자열), blockingType은 NONE만, actionParameters는 key(문자열)·value 목록.
+    """
+    if not isinstance(act, dict):
+        return 'action은 객체여야 함'
+    missing = [f for f in ACTION_REQUIRED if f not in act]
+    if missing:
+        return f'필수 필드 없음 {missing}'
+    if not isinstance(act['actionId'], str) or not act['actionId'] or not isinstance(act['actionType'], str):
+        return 'actionId(비지 않은 문자열)·actionType은 문자열'
+    if act['blockingType'] != INSTANT_BLOCKING_TYPE:
+        return f'instant action의 blockingType은 NONE만(받은 값 {act["blockingType"]!r})'
+    if 'actionDescriptor' in act and not isinstance(act['actionDescriptor'], str):
+        return 'actionDescriptor는 문자열'
+    params = act.get('actionParameters', [])
+    if not isinstance(params, list) or any(not isinstance(p, dict) or not isinstance(p.get('key'), str)
+                                           or 'value' not in p for p in params):
+        return 'actionParameters는 key(문자열)·value 목록'
+    return ''
+
+
 def make_error(error_type: str, level: str, description: str,
                references: list[tuple[str, str]] | None = None) -> dict:
     """VDA `error` 하나(필수 errorType·errorLevel, 선택 errorReferences·errorDescription)."""
@@ -212,7 +266,8 @@ def make_error(error_type: str, level: str, description: str,
 def build_state(header_id: int, timestamp: str, base: BaseInfo, order: dict, *,
                 loads: list[dict], power: dict, position: dict | None,
                 operating_mode: str = 'AUTOMATIC', emergency_stop: str = 'NONE',
-                field_violation: bool = False, paused: bool | None = None) -> dict:
+                field_violation: bool = False, paused: bool | None = None,
+                instant_action_states: list[dict] | None = None) -> dict:
     """VDA `state`를 만든다. order는 OrderRunner.snapshot()의 사전.
 
     필수 필드 18개를 모두 채우고, 선택 필드는 아는 값만 넣는다(mobileRobotPosition·loads·paused).
@@ -234,7 +289,7 @@ def build_state(header_id: int, timestamp: str, base: BaseInfo, order: dict, *,
         'edgeStates': order['edgeStates'],
         'driving': order['driving'],
         'actionStates': order['actionStates'],
-        'instantActionStates': [],        # instantActions는 이번 범위 밖(§6.2 7번)
+        'instantActionStates': instant_action_states or [],   # 받은 instant action 전부(재시작 전까지, 6.6.9)
         'powerSupply': power,
         'operatingMode': operating_mode,
         'errors': order['errors'],

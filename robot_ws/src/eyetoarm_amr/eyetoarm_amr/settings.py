@@ -25,7 +25,7 @@ class ConnectorSettings:
 
     node_table: dict[str, NavTarget]
     action_map: dict[str, str]
-    dock_ids: dict[str, str] = field(default_factory=dict)   # loadId → Nav2 dock_id(#522, 없으면 loadId 그대로)
+    dock_ids: dict[str, str] = field(default_factory=dict)   # nodeId → Nav2 dock_id 덮어쓰기(BA-04, 없으면 nodeId 그대로)
     zone_of_node: dict[str, str] = field(default_factory=dict)   # nodeId → 교대 구역 zone_id(§6.3, 가안)
 
 
@@ -53,10 +53,10 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
         raise ValueError('action_map은 actionType → 서비스 이름(문자열) 사전')
     action_map.update(extra)
 
-    # 3) loadId → dock_id(dock_mode nav2에서 씀, 값 확인은 docking.DockConfig)
+    # 3) nodeId → dock_id 덮어쓰기(dock_mode nav2에서 씀, 값 확인은 docking.DockConfig)
     dock_ids = data.get('dock_ids', {}) or {}
     if not isinstance(dock_ids, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in dock_ids.items()):
-        raise ValueError('dock_ids는 loadId → dock_id(문자열) 사전')
+        raise ValueError('dock_ids는 nodeId → dock_id(문자열) 사전')
 
     # 4) 교대 구역 표: zone_id → [nodeId, ...]
     zone_of_node = parse_zone_table(data.get('zone_lock', {}) or {})

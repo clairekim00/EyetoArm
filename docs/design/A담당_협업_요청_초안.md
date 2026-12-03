@@ -2,7 +2,7 @@
 
 > 2026-11-16 A 요청으로 D 답신 초안을 해당 항목 아래에 문서로 추가했습니다. 원작성자의 버전 표시는 원문 이력이며, 이 추가는 외부 발송·상대 합의·검증 완료를 뜻하지 않습니다.
 
-문서 버전 0.37 · **A 제안 · B·D는 A 제안 수락(A 담당 전달 2026-11-12, 원문 미확인) · C 회신(C-01·C-03·C-04·C-05·C-07 2026-11-12, X-01~03 2026-11-15) · C 회신 초안(C-08~10, 2026-11-19)·A 동의(2026-11-20) · B 회신(B-09 A 동의, B-10 수정 완료, 2026-11-19) · D 답신(D-07, 2026-11-19) · 회신 대기 없음, 후속 확인은 §1.2** · 최초 2026-11-10 · 갱신 2026-12-02
+문서 버전 0.39 · **A 제안 · B·D는 A 제안 수락(A 담당 전달 2026-11-12, 원문 미확인) · C 회신(C-01·C-03·C-04·C-05·C-07 2026-11-12, X-01~03 2026-11-15) · C 회신 초안(C-08~10, 2026-11-19)·A 동의(2026-11-20) · B 회신(B-09 A 동의, B-10 수정 완료, 2026-11-19) · D 답신(D-07, 2026-11-19) · 회신 대기 없음, 후속 확인은 §1.2** · 최초 2026-11-10 · 갱신 2026-12-03
 
 | 항목 | 내용 |
 |---|---|
@@ -59,6 +59,8 @@
 | 0.36 (C-22 A 결정) | 2026-12-02 | A 결정 2026-12-02: C-22에 「담당자 A 결정」 블록을 더함. 프로토콜 1.2에서는 수동 `MOVE`·`CANCEL`을 지원하지 않고, 수동 이동은 1.1로 다시 접속해 쓰는 것을 운영 절차로 둠. TCP 명세서 §14.2에 같은 내용과 지금 서버 응답을 적음. C-23은 1.1에만 해당. §1.2 표 C-22 행 상태를 「A 결정」으로, 「남은 일」·「A 영향」 칸을 결정 뒤 내용으로 |
 | 0.36 (C-22·C-23 범위 회신) | 2026-12-02 | 담당자 C 회신. 이번 물류 연동 GUI 작업에서 분류 팔 수동 조작을 제외하고, 1.1 재접속 안내와 수동 이동 영상 단절 기준 검토를 보류함. |
 | 0.37 (C-27 후속 회신) | 2026-12-02 | A 결정 2026-12-02(A 작업 기록 #552): C-27 「확인할 내용 ②」를 TCP 명세 1.3 §14.4 「두 단계」 4에 맞춰 고침(접수 기다림으로는 미확인 처리 안 함은 그대로, 최종 결과는 `last_request`·스냅샷 나아감·상한·연결 끊김 중 먼저 일어난 것으로 끝냄). 지금 GUI와 다른 점은 이슈 #288·#289. 공동 시험은 서버·GUI 두 단계 설정을 모두 켬 |
+| 0.38 (E 요청 E-09·E-10) | 2026-12-02 | A 결정 2026-12-02(「`bin_id`는 E 놓을 상자 표의 값을 C가 그대로 씀」)과 12/2 팀 회의 결정(앞자리 파레트 P1·P2, 파레트마다 볼트 A·B 상자 둘, 교대 구역은 파레트 자리별 두 구역): §9에 E-09(E 표·등록부·정의·설정을 파레트당 상자 둘로, `loadId` 맞춤)·E-10(교대 구역 id를 P1·P2 자리 두 구역으로)을 문제 코드와 함께 더하고 §1.2 상태 표에 행. §9 제목 10건 |
+| 0.39 (E-10 A 후속) | 2026-12-03 | A 결정 2026-12-03(A 작업 기록 #557·#560): A 연결부 구역 이름을 D 이름으로 바꿈, E에 agent.yaml·slots.yaml 이름 맞춤을 다시 요청. 충전소·출하장 자리 이름(`vda_node_id`)도 D 이름으로 맞춤을 요청(A 작업 기록 #563). 대기소 PARK 좌표 |
 
 이 문서는 A가 B·C·D에게 보내는 협업 요청의 **초안**입니다. 아래 「A 제안」은 협의 출발점입니다. B·D는 2026-11-12 A 제안을 수락했습니다(A 담당 전달, 원문 미확인). 수락한 것은 「A 제안」 문장 그대로이며, A 제안이 미결·파일럿으로 남긴 부분은 각 절 「회신」 줄에 따로 적었고 확정값이 아닙니다. 회신이 없는 항목(C)을 합의로 보지 않습니다. 요청 기한은 모두 제안입니다. 이 문서는 팀원에게 메시지를 보내거나 회신을 대신 작성한 기록이 아닙니다.
 
@@ -129,6 +131,8 @@ C는 2026-11-12 C-01·C-03·C-04·C-05·C-07에 회신했습니다(A 담당 전�
 | E-06 | 2026-12-01 · **요청**(0.35 추가) | 설정 `max_count: 0`을 오류로(기본값 10으로 바꾸지 않기)(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 설정 실수가 조용히 10이 됨 |
 | E-07 | 2026-12-01 · **요청**(0.35 추가) | 정의 주석의 거부 사유·예시 구역 이름을 코드·설정과 맞추고, 설정 오류를 `ConfigError`로(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 없음(글·오류 메시지) |
 | E-08 | 2026-12-01 · **요청**(0.35 추가) | C 재시작 뒤에도 `count`·`seq`가 이어진다는 A 결정이 `COUNT_WENT_DOWN` 처리와 맞는지 확인하고 E-01 고칠 방향을 맞추기(고칠 사람: 담당자 E(중앙 에이전트 기능)) | C 재시작 뒤 개수가 틀어질 수 있음(B2 구현과 연결) |
+| E-09 | 2026-12-02 · **요청**(0.38 추가) | 놓을 상자 표의 `bin_id`를 `<pallet_id>/<상자 이름>`으로 내고(C가 그대로 씀), 정의 주석·`PalletInfo`·`slots.yaml`을 파레트당 상자 둘로, 교체 때 두 종류 세대를 함께 올림, `loadId`로 파레트를 어떻게 구분할지 A와 맞춤(고칠 사람: 담당자 E(중앙 에이전트 기능)) | 반영 전에는 C 개수 메시지가 E 등록부에서 「모르는 상자」로 버려져 상자 교체 판단이 안 됨 |
+| E-10 | 2026-12-02 · **요청**(0.38 추가) · **A 후속**(0.39, A 쪽 반영함) | 교대 구역 id를 P1 자리·P2 자리 두 구역으로 정하고(D 회신의 이름 `HZ_CELL_1`·`HZ_CELL_2`, 자리 `nodeId` `CELL_1`·`CELL_2`) 구역별 `nodeId`를 담당자 D 지도와 맞춤(고칠 사람: 담당자 E(중앙 에이전트 기능), 지도는 담당자 D(지도·좌표)). A 연결부는 2026-12-03 `HZ_CELL_1`·`HZ_CELL_2`로 바꿈, E 설정이 남음. 자리 `nodeId`도 D 이름으로(0.39) | E 설정이 `HANDOVER`로 남으면 A가 잠금을 켤 때 구역 이름이 달라 잠금을 받지 못함. 자리 이름이 다르면 A 연결부가 order를 거부 |
 | D-07 | D 답신 · **완료** | 없음. D `4a03bce` | A가 확인함: A 통신 시험 도구를 그 기준으로 돌려 통과(A 결과서 §9 S3, #281) |
 | C-03·C-05·C-07 | 동의(2026-11-12) · C-03 일부, C-05 미반영, C-07 일부 | C-03: C의 실제 연결 뒤 확인 기록 없음(A 쪽 규칙표는 A 상세 §5.4, Gazebo 일시정지 실측은 미확인). C-05: C 측정 공유 없음(A가 직접 측정, #256·#281). A 측정으로 대체할지 **A 결정 대기**(A 상세 §6.1 CA-01). C-07: C 재시작 사건 이름·시각 필드 미확정(A·C) | A는 `SIM_TIME`·되감기 감지·재설정 종료(종료 3, #281)를 구현함 |
 | C-04 | 조건부 · 판단 불가 | 통합 후 녹화 일정 재공유(C). C 재공유 기록 없음 | A는 직접 Gazebo 실행으로 대체 중 |
@@ -930,9 +934,9 @@ X-03 동의: SIM_TIME 등 ROS 원본 시각과 received_monotonic_ns를 구분�
 - TCP 1.1 스키마·명령 의미와 기존 담당 경계는 변경 요청 대상이 아닙니다. 영상 표시 경로는 TCP 1.1 명령 연결과 분리된 경로이며 TCP 명세서 §0을 바꾸지 않습니다. GUI의 START·STOP·RECOVER는 단일 TCP 서버·포트·연결·처리기의 개정 제안(TCP 명세서 부록 A, 미승인)이며, 별도 자동운전 모드나 별도 TCP 확장 서버를 만들지 않습니다.
 - 이 문서는 실제 발송·구현 승인을 포함하지 않습니다.
 
-## 9. E에게 요청 (8건)
+## 9. E에게 요청 (10건)
 
-아래 E-01~E-08은 **중앙 에이전트 기능(담당자 E)**에게 보냅니다(계획서 §3 「4~5주차 담당 확정」). E-01~E-07은 E 코드(`main` `bcfaa71`, PR #220~#223: `robot_ws/src/central_agent`, `eyetoarm_interfaces` E 정의 9개)를 검토한 결과(A 작업 기록 #510)이고, 각 항목에 문제 코드(파일·행·원문), 재현 순서(입력 → 기대 → 실제), 고칠 방향(A 제안)을 적었습니다. 「재현함」은 #510에서 실제로 돌려 본 것, 「코드 읽기」는 코드만 읽고 판단한 것입니다. E-08은 A 결정 알림과 확인 요청입니다. E 시험 35개는 모두 통과했으며, 아래 경우는 그 시험이 다루지 않는 경로입니다. 절 번호는 기존 §5~§8을 바꾸지 않으려고 9로 붙였습니다.
+아래 E-01~E-10은 **중앙 에이전트 기능(담당자 E)**에게 보냅니다(계획서 §3 「4~5주차 담당 확정」). E-01~E-07은 E 코드(`main` `bcfaa71`, PR #220~#223: `robot_ws/src/central_agent`, `eyetoarm_interfaces` E 정의 9개)를 검토한 결과(A 작업 기록 #510)이고, 각 항목에 문제 코드(파일·행·원문), 재현 순서(입력 → 기대 → 실제), 고칠 방향(A 제안)을 적었습니다. 「재현함」은 #510에서 실제로 돌려 본 것, 「코드 읽기」는 코드만 읽고 판단한 것입니다. E-08은 A 결정 알림과 확인 요청입니다. E-09·E-10은 A 결정 2026-12-02와 12/2 팀 회의 결정(파레트당 상자 둘, 자리별 교대 구역)에 따른 맞춤 요청입니다(`origin/main` `61a26bc` 기준). E 시험 35개는 모두 통과했으며, 아래 경우는 그 시험이 다루지 않는 경로입니다. 절 번호는 기존 §5~§8을 바꾸지 않으려고 9로 붙였습니다.
 
 ### E-01 옛 실행의 늦은 `BinCount`가 새 개수를 덮음 (0.35 추가)
 
@@ -1142,3 +1146,120 @@ X-03 동의: SIM_TIME 등 ROS 원본 시각과 received_monotonic_ns를 구분�
 
 - **확인할 내용:** ① E의 `COUNT_WENT_DOWN` 처리(같은 세대에서 개수가 줄면 버림)가 이 규칙과 맞는지 — A가 보기에는 맞습니다(C가 이어서 세므로 정상 동작에서는 줄지 않음). ② `run_epoch`가 바뀌어도 `count`·`seq`가 이어진다는 전제로 E-01의 고칠 방향을 맞춰 주세요(실행 키가 바뀌었다고 `seq`를 0으로 되돌리지 않음). 고칠 사람: 담당자 E(중앙 에이전트 기능).
 - **근거:** A 결정 2026-12-01, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §5.3·§9.3, `robot_ws/src/central_agent/central_agent/registry.py` 123~150행(`bcfaa71`), #510 7번.
+
+### E-09 `bin_id`는 놓을 상자 표의 값을 C가 그대로 씀 — E 표·등록부를 파레트당 상자 둘로 (0.38 추가)
+
+- **배경:** C의 상자 개수 메시지(`BinCount`)는 놓을 상자 표가 없는 동안 상자 모델 이름(`sort_bin_bolt_a` 등)을 `bin_id`로 냅니다. E 등록부는 `<pallet_id>/<상자 모델 이름>`(예 `P1/sort_bin_bolt_a`)으로 상자를 찾으므로, 지금 그대로 붙이면 C 메시지가 모두 「모르는 상자」(`UNKNOWN_BIN`)로 버려집니다. 그래서 A 결정(2026-12-02): **C는 E 놓을 상자 표에 있는 `bin_id`를 그대로 씁니다**(표가 없을 때만 상자 모델 이름, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §9.3). 또 12/2 팀 회의 결정으로 셀 안 파레트는 앞자리 P1·P2 둘이고, **파레트마다 볼트 A·B 상자 둘**을 올립니다(같은 파레트 모델 `pallet_bolt_ab`, P2 자리는 180° 돌려 놓음, 어느 파레트든 빈 자리에, 너트는 운반하지 않음). 교체는 쓰는 파레트의 A·B 중 하나라도 차면 두 종류 모두 대기 파레트로 바꾸고(두 종류 세대 +1), 덜 찬 상자도 그 파레트와 함께 나갑니다(같은 설계서 §4.2·§4.2.1·§12.3). 지금 E 정의·설정은 「파레트 하나에 상자 하나」입니다.
+
+  `robot_ws/src/robot_server_package/robot_server_package/bin_count.py` 21~26행(`origin/main` `61a26bc`, C 쪽 지금 값):
+
+  ```python
+    21  # 놓을 상자 표가 없는 동안 bin_id로 쓰는 상자 모델 이름(설계 §5.3·§9.3, 모델 SDF).
+    22  DEFAULT_BIN_IDS = {
+    23      "BOLT_A": "sort_bin_bolt_a",
+    24      "BOLT_B": "sort_bin_bolt_b",
+    25      "NUT": "sort_bin_nut",
+    26  }
+  ```
+
+  `robot_ws/src/central_agent/central_agent/registry.py` 132~134행, `config.py` 64~66행(`61a26bc`):
+
+  ```python
+   132      p = world.pallet_by_bin(u.bin_id)
+   133      if p is None:
+   134          return CountResult(False, CountReason.UNKNOWN_BIN)
+
+    64      @property
+    65      def bin_id(self) -> str:
+    66          return f'{self.pallet_id}/{self.gazebo_bin}'
+  ```
+
+  `robot_ws/src/eyetoarm_interfaces/msg/PlaceTableEntry.msg` 2행·8~9행, `PalletInfo.msg` 2행(`61a26bc`):
+
+  ```text
+  PlaceTableEntry.msg   2  # One pallet holds one bin (plan v2.5), so each part class has its own bin and its own generation.
+  PlaceTableEntry.msg   8  int64 generation                 # per part class; += 1 only when this class's active bin changes. int64 like the other generations and run_epoch (12/2 agenda 6)
+  PlaceTableEntry.msg   9  string bin_id                    # <pallet_id>/<gazebo bin model>, e.g. P1/sort_bin_bolt_a
+  PalletInfo.msg        2  # One pallet holds exactly one bin (plan v2.5), so the pallet's fill is its bin's fill.
+  ```
+
+  `robot_ws/src/central_agent/config/slots.yaml` 24~30행(`61a26bc`):
+
+  ```yaml
+  initial_pallets:
+    - {pallet_id: P1, part_class: BOLT_A, slot_id: CELL_BOLT_A, gazebo_bin: sort_bin_bolt_a, color: blue,   load_id: pallet_bolt_a}
+    - {pallet_id: P2, part_class: BOLT_B, slot_id: CELL_BOLT_B, gazebo_bin: sort_bin_bolt_b, color: green,  load_id: pallet_bolt_b}
+    - {pallet_id: P3, part_class: NUT,    slot_id: CELL_NUT,     gazebo_bin: sort_bin_nut,    color: orange, load_id: pallet_nut}
+    - {pallet_id: P4, part_class: BOLT_A, slot_id: STORE_1,     gazebo_bin: sort_bin_bolt_a, color: blue}
+    - {pallet_id: P5, part_class: BOLT_B, slot_id: STORE_2,     gazebo_bin: sort_bin_bolt_b, color: green}
+    - {pallet_id: P6, part_class: NUT,    slot_id: STORE_3,     gazebo_bin: sort_bin_nut,    color: orange}
+  ```
+
+- **확인할 내용:** 고칠 사람: 담당자 E(중앙 에이전트 기능).
+  1. E가 놓을 상자 표(`PlaceTable`)에 종류마다 지금 쓰는 상자의 `bin_id`를 `<pallet_id>/<상자 이름>` 형식으로 내는지. 파레트 하나에 상자가 둘이므로 상자 이름이 A·B를 구분해야 합니다(예 `P4/sort_bin_bolt_a`·`P4/sort_bin_bolt_b`). C는 이 값을 그대로 `BinCount.bin_id`에 씁니다.
+  2. `PlaceTableEntry.msg`·`BinInfo.msg`·`PalletInfo.msg`의 「파레트 하나에 상자 하나」 주석과, `PalletInfo`(상자 `BinInfo` 하나, `part_class` 하나)·`config/slots.yaml`(`initial_pallets`가 파레트마다 `part_class`·`gazebo_bin` 하나, 셀 자리가 종류마다 하나)을 파레트당 상자 둘로 바꾸는지.
+  3. 교체 때 볼트 A·B 두 종류의 세대를 함께 올리고, 표의 두 종류 항목을 모두 대기 파레트(그 파레트의 A·B 상자)로 바꾸는지. 덜 찬 상자도 함께 나가므로 등록부에서 두 상자의 개수를 함께 정리하는지.
+  4. VDA `pick`·`drop`의 `loadId`(`load_id`): 파레트 모델 이름은 이제 `pallet_bolt_ab` 한 종류입니다(P1·P2 모두 같은 모델). 여러 파레트를 구분하려면 Gazebo 엔티티 이름(지금 A 사본 월드는 `pallet_p1`·`pallet_p2`)을 쓸지, 아니면 다른 이름을 둘지 A와 맞춤. 로봇 쪽은 이 이름으로 파레트별 리프트 서비스를 고릅니다(`slots.yaml` 21~22행 주석).
+- **근거:** A 결정 2026-12-02, 12/2 팀 회의 결정, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §9.3·§4.2.1·§12.3, `robot_ws/src/eyetoarm_interfaces/msg/PlaceTableEntry.msg` 2·8·9행, `BinInfo.msg` 4행, `PalletInfo.msg` 2행, `robot_ws/src/central_agent/config/slots.yaml` 20~30행, `robot_ws/src/central_agent/central_agent/registry.py` 132행, `config.py` 64~66행, `robot_ws/src/robot_server_package/robot_server_package/bin_count.py` 21~26행(모두 `61a26bc`).
+
+### E-10 교대 구역은 파레트 자리별 두 구역 (0.38 추가)
+
+- **배경:** 12/2 팀 회의 결정: 교대 구역(이동 로봇과 분류 팔이 함께 들어가지 않게 잠그는 구역)은 **셀 안 파레트 자리마다 하나, 곧 P1 자리·P2 자리 두 구역**입니다([A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §5.5·§12.3). 지금 문서·설정의 구역 이름은 세 가지로 서로 다르고, 모두 옛 셀 자리(볼트 A·볼트 B·너트) 기준입니다.
+
+  `docs/design/E담당_협업_요청_초안.md` §8 23번 결론 칸(`61a26bc`, 요지): 「임시안으로 진행 … v0부터 자리별(`HZ_BOLT_A`·`HZ_BOLT_B`·`HZ_NUT`). D v0의 `HZ_CELL` 하나와 다름」.
+
+  `robot_ws/src/central_agent/config/agent.yaml` 9~10행, `robot_ws/src/eyetoarm_amr/config/vda_connector.yaml` 19~21행(`61a26bc`):
+
+  ```yaml
+  # agent.yaml
+     9  zone_lock:
+    10    zones: [HANDOVER]                # 교대 구역 이름. 임시(ED-01 배치 뒤 바꿈)
+  # vda_connector.yaml
+    19  zone_lock:
+    20    zones:
+    21      HANDOVER: [STAGE_TEST_A]
+  ```
+
+- **확인할 내용:** 고칠 사람: 담당자 E(중앙 에이전트 기능), 지도 배치는 담당자 D(지도·좌표)와 함께.
+  1. 구역 id를 P1 자리·P2 자리 두 개로 정함(D 회신의 이름 `HZ_CELL_1`·`HZ_CELL_2`, D 회신 2026-12-02, D `config/logistics/layout.yaml` `zones`). E 요청서 §8 23번 결론 칸과 `agent.yaml` `zone_lock.zones`를 이 두 id로 바꿈.
+  2. 각 구역에 드는 VDA `nodeId`(파레트 자리 node, 접근점 등)를 D 지도 배치와 함께 정함. 자리 node는 D 회신의 이름 `CELL_1`(0.19, −0.50)·`CELL_2`(0.19, 0.50)입니다(D `layout.yaml` `slots`, 옛 `CELL_BOLT_A`·`CELL_BOLT_B`는 없앰).
+  3. A 쪽 이동 로봇 연결부(`eyetoarm_amr` `vda_connector.yaml` `zone_lock.zones`)와 분류 팔(§5.5)도 같은 id를 씁니다. id가 정해지면 A가 연결부 설정을 바꿉니다.
+- **근거:** 12/2 팀 회의 결정, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §5.5·§12.3, [E 협업 요청서](E담당_협업_요청_초안.md) §8 23번, `robot_ws/src/central_agent/config/agent.yaml` 9~10행, `robot_ws/src/eyetoarm_amr/config/vda_connector.yaml` 17~21행(`61a26bc`).
+
+**담당자 A 후속 (2026-12-03, A 결정)**
+
+- **A 쪽은 바꿨습니다.** 이동 로봇 연결부 설정 `robot_ws/src/eyetoarm_amr/config/vda_connector.yaml`의 `zone_lock.zones`를 `HZ_CELL_1: [CELL_1]`, `HZ_CELL_2: [CELL_2]`로 바꿨습니다(A 작업 기록 #557). D `config/logistics/layout.yaml` v0의 `zones`와 `slots`(`CELL_1`의 `zone_id` `HZ_CELL_1`, `CELL_2`의 `zone_id` `HZ_CELL_2`)와 같은 이름입니다. 연결부 잠금(`zone_lock_enabled`)은 기본이 꺼짐이라 지금 동작은 바뀌지 않습니다.
+- **E에 요청:** E 설정이 아직 옛 이름입니다(`main` `5915f43`).
+
+  ```yaml
+  # robot_ws/src/central_agent/config/agent.yaml
+     10    zones: [HANDOVER]                # 교대 구역 이름. 임시(ED-01 배치 뒤 바꿈)
+  # robot_ws/src/central_agent/config/slots.yaml
+      7  - {slot_id: CELL_BOLT_A,  kind: CELL,    part_class: BOLT_A, vda_node_id: n_cell_bolt_a,  in_handover_zone: true, xy: [0.7, -0.6]}
+      8  - {slot_id: CELL_BOLT_B,  kind: CELL,    part_class: BOLT_B, vda_node_id: n_cell_bolt_b,  in_handover_zone: true, xy: [0.9, -0.6]}
+  ```
+
+  1. `agent.yaml` 10행 `zone_lock.zones: [HANDOVER]`를 `[HZ_CELL_1, HZ_CELL_2]`로 바꿔 주세요.
+  2. `slots.yaml`의 볼트 셀 자리(7~8행, `initial_pallets` 25~26행의 `slot_id`)를 D 이름 `CELL_1`·`CELL_2`(`vda_node_id`도 같은 이름)로 맞추고, 자리마다 구역을 `HZ_CELL_1`·`HZ_CELL_2`로 지정해 주세요. 지금 `in_handover_zone: true`는 참·거짓만 있어 어느 구역인지 담지 못합니다.
+  3. E가 D에게 한 회신 1([E 협업 요청서](E담당_협업_요청_초안.md) ED-03 아래 「E 회신 (2026-12-01)」 1번: `layout.yaml`을 직접 읽고 `slots.yaml`은 없앰)대로 하면, 그 작업이 2번을 대신합니다.
+
+  이름이 다르면, A가 잠금을 켰을 때 E가 모르는 구역 이름으로 요청이 가서 잠금을 받지 못합니다.
+- **자리 이름(`vda_node_id`)도 D 이름으로:** E가 보내는 order의 node에는 좌표(`nodePosition`)가 없고 이름만 있습니다(`robot_ws/src/central_agent/central_agent/vda.py` 59행, `main` `5915f43`).
+
+  ```python
+     59      return {'nodeId': slot.vda_node_id, 'sequenceId': seq, 'released': True, 'actions': actions}
+  ```
+
+  그래서 A 연결부는 `nodeId`로 자기 설정 표(`vda_connector.yaml` `nodes`)에서 좌표를 찾습니다. 표에 없으면 order 전체를 `NO_ROUTE_TO_TARGET`으로 거부합니다(`robot_ws/src/eyetoarm_amr/eyetoarm_amr/order_runner.py` 「좌표를 모르는 released node」 검사). A 표는 D `config/logistics/layout.yaml` v0의 `vda_node_id`인 `CELL_1`·`CELL_2`·`SHIP_1`·`SHIP_2`·`CHARGER_1`을 씁니다(A 작업 기록 #562). 이 이름은 B `config/nav2/docks.yaml`의 `dock_id`와도 같습니다. 그런데 E `config/slots.yaml`(7~18행)의 `vda_node_id`는 옛 창고 판 이름입니다. 셀 `n_cell_bolt_a`·`n_cell_bolt_b`·`n_cell_nut`, 대기 `n_stage_*`, 보관 `n_store_*`, 출하 `n_drain`, 충전 `n_charger_1`, 대기소 `n_park`이고, 자리 구성(`STAGE`·`STORE`)도 D v0와 다릅니다. 이대로면 A가 E의 모든 order를 거부합니다.
+
+  ```yaml
+  # robot_ws/src/central_agent/config/slots.yaml (main 5915f43)
+      7  - {slot_id: CELL_BOLT_A,  kind: CELL,    part_class: BOLT_A, vda_node_id: n_cell_bolt_a,  in_handover_zone: true, xy: [0.7, -0.6]}
+     16  - {slot_id: DRAIN,        kind: DRAIN,   part_class: null,   vda_node_id: n_drain,        in_handover_zone: false, xy: [4.0, 0.0]}
+     17  - {slot_id: CHARGER_1,    kind: CHARGER, part_class: null,   vda_node_id: n_charger_1,    in_handover_zone: false, xy: [-1.0, -3.0]}
+  ```
+
+  요청: E가 보내는 `nodeId`를 D `layout.yaml` v0의 `vda_node_id`(`CELL_1`·`CELL_2`·`SHIP_1`·`SHIP_2`·`CHARGER_1`·`PARK`)로 맞춰 주세요. E 회신 1대로 `layout.yaml`을 직접 읽게 되면, 그 작업이 이것을 대신합니다.
+
+  좌표는 여섯 자리 모두 E가 `nodePosition`으로 넣지 않아도 됩니다. A가 자리마다 주행 좌표(도킹 자리는 도킹 준비 자세, `PARK`는 대기 자세)를 자기 표에 가지고 있기 때문입니다. E가 `nodePosition`을 넣으면, A 연결부는 표 대신 그 값으로 주행합니다(`order_runner.py` `_target_of`: `nodePosition`이 있으면 그것, 없으면 설정 표). E는 교대 구역 안에서 할 일 없이 멈춘 로봇을 `PARK`로 보내므로(`central_agent/planner.py` `_park_tasks`, 366행 `GO_TO`), A 표에 `PARK`도 넣었습니다(충전소 앞 준비 자세 (−7.425, 4.85), 도킹 없이 대기, A 작업 기록 #564).
+- **맞추는 시점:** A·E 공동 시험에서 잠금을 켜기 전(12/6 E 단독 동작 뒤)입니다. 셀 자리 x는 B 요청 BD-05·BA-06에 따라 0.16 이하로 바뀔 수 있지만, 이름은 그대로입니다.

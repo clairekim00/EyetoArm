@@ -1,9 +1,10 @@
 """Nav2 도킹 액션 클라이언트: `dock_robot`(nav2_msgs/DockRobot)·`undock_robot`(nav2_msgs/UndockRobot).
 
 도킹 서버(`opennav_docking`)는 인식·주행 기능(담당자 B) 몫이다. 여기서는 부르기만 한다(B 요청 BA-01, #522).
-- dock: `use_dock_id` true, `dock_id` = 파레트의 dock_id, `navigate_to_staging_pose` false
+- dock: `use_dock_id` true, `dock_id` = pick이 붙은 node의 dock_id(BA-04), `navigate_to_staging_pose` false
   (node 도착은 이미 `navigate_to_pose`로 했으므로 대기 자세로 다시 가지 않는다).
-- undock: `dock_type`은 비운다(같은 서버로 도킹했으면 서버가 마지막 도킹 정보를 쓴다).
+- undock: `dock_type`은 비운다(같은 서버로 도킹했으면 서버가 마지막 도킹 정보를 쓴다). `max_undocking_time`은 정의 기본 30 s.
+  실패 뒤 재시도는 docking.py(BA-05).
 - 결과: 상태 SUCCEEDED이고 `success` true일 때만 성공. 그 밖은 `error_code`·`error_msg`를 설명에 담아 실패.
   서버 없음·목표 거부·시간 초과(취소 요청)도 실패.
 """

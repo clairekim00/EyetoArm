@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<!-- scripts/pallet_sdf.py가 만든 파일. 직접 고치지 말고 스크립트 상수를 바꾼 뒤 다시 만든다.
+  파레트 치수는 가안(지도·좌표 기능 담당자 D와 함께 정함, A 결정 2026-12-01; 출처 A 작업 기록 #470 3.2절):
+  윗판 0.48 x 0.48 x 0.015 m, 밑면 0.085 m, 다리 0.03 x 0.03 m 네 귀퉁이,
+  다리 안쪽 0.42 x 0.42 m. 원점 = 다리 바닥면 가운데. 링크 이름 link(DetachableJoint child_link).
+  질량 2.481 kg은 가안: 나무 밀도 500 kg/m³로 셈, 상자 0.3 kg(근거 없음).
+  관성은 상자 조각들의 평행축 정리 합(스크립트가 셈). 충돌 모양은 상자(box)만, 메시 없음.
+  지금 배치(A 결정 2026-12-02, 12/2 팀 회의 확정, 로봇 실행 상세설계 §4.2.1): 상자 2개를 팔 쪽 변(+y)을 따라 나란히 얹음.
+  bin_b: sort_bin_bolt_b와 같은 크기·색, 가운데 (-0.075, 0.15) m, 긴 변이 y축(yaw π/2).
+  bin_a: sort_bin_bolt_a와 같은 크기·색, 가운데 (0.075, 0.15) m, 긴 변이 y축(yaw π/2).
+  상자는 파레트와 같은 링크(한 몸)다(pallet_sdf.py 머리 설명).
+-->
+<sdf version="1.9">
+  <model name="pallet_bolt_ab">
+    <link name="link">
+      <inertial>
+        <pose>0.000000 0.036276 0.098147 0 0 0</pose>
+        <mass>2.481000</mass>
+        <inertia><ixx>0.0547773</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.0471654</iyy><iyz>0</iyz><izz>0.0987106</izz></inertia>
+      </inertial>
+      <collision name="top"><pose>0 0 0.0925 0 0 0</pose><geometry><box><size>0.48 0.48 0.015</size></box></geometry></collision>
+      <visual name="top_visual"><pose>0 0 0.0925 0 0 0</pose><geometry><box><size>0.48 0.48 0.015</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_pp"><pose>0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <visual name="leg_pp_visual"><pose>0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_pn"><pose>0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <visual name="leg_pn_visual"><pose>0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_np"><pose>-0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <visual name="leg_np_visual"><pose>-0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="leg_nn"><pose>-0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <visual name="leg_nn_visual"><pose>-0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
+        <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
+      <collision name="bin_b_floor"><pose>-0.075 0.15 0.102 0 0 0</pose><geometry><box><size>0.12 0.16 0.004</size></box></geometry></collision>
+      <collision name="bin_b_wall_py"><pose>-0.133 0.15 0.14 0 0 0</pose><geometry><box><size>0.004 0.16 0.08</size></box></geometry></collision>
+      <collision name="bin_b_wall_ny"><pose>-0.017 0.15 0.14 0 0 0</pose><geometry><box><size>0.004 0.16 0.08</size></box></geometry></collision>
+      <collision name="bin_b_wall_px"><pose>-0.075 0.228 0.14 0 0 0</pose><geometry><box><size>0.12 0.004 0.08</size></box></geometry></collision>
+      <collision name="bin_b_wall_nx"><pose>-0.075 0.072 0.14 0 0 0</pose><geometry><box><size>0.12 0.004 0.08</size></box></geometry></collision>
+      <collision name="bin_a_floor"><pose>0.075 0.15 0.102 0 0 0</pose><geometry><box><size>0.12 0.16 0.004</size></box></geometry></collision>
+      <collision name="bin_a_wall_py"><pose>0.017 0.15 0.14 0 0 0</pose><geometry><box><size>0.004 0.16 0.08</size></box></geometry></collision>
+      <collision name="bin_a_wall_ny"><pose>0.133 0.15 0.14 0 0 0</pose><geometry><box><size>0.004 0.16 0.08</size></box></geometry></collision>
+      <collision name="bin_a_wall_px"><pose>0.075 0.228 0.14 0 0 0</pose><geometry><box><size>0.12 0.004 0.08</size></box></geometry></collision>
+      <collision name="bin_a_wall_nx"><pose>0.075 0.072 0.14 0 0 0</pose><geometry><box><size>0.12 0.004 0.08</size></box></geometry></collision>
+      <visual name="bin_b_visual"><pose>-0.075 0.15 0.1 0 0 1.5708</pose>
+        <geometry><mesh><uri>model://sort_bin/meshes/bin.stl</uri></mesh></geometry>
+        <material><ambient>0.126 0.378 0.228 1</ambient><diffuse>0.21 0.63 0.38 1</diffuse><specular>0.3 0.3 0.3 1</specular></material>
+      </visual>
+      <visual name="bin_a_visual"><pose>0.075 0.15 0.1 0 0 1.5708</pose>
+        <geometry><mesh><uri>model://sort_bin/meshes/bin.stl</uri></mesh></geometry>
+        <material><ambient>0.108 0.264 0.504 1</ambient><diffuse>0.18 0.44 0.84 1</diffuse><specular>0.3 0.3 0.3 1</specular></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

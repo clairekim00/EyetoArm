@@ -7,6 +7,10 @@
 - `released: true`인 node·edge만 실행. 모든 action은 차례대로 하나씩 실행(blockingType과 관계없이 HARD처럼).
 - 성공 = 마지막 released node 도달 + 모든 실행 action FINISHED. 실패 = action FAILED 또는 주행 실패.
   주행 실패 때도 E가 실패로 판정할 수 있게, 실행하지 못한 action을 모두 FAILED로 바꾼다.
+- 취소(instant action `cancelOrder`, VDA5050_EN.md 6.1.3·6.6.7): 달리는 주행은 바로 취소하고, 시작 안 한 action은
+  FAILED, 이미 돌고 있는 동작(들기·충전 서비스 호출)은 중간에 멈출 수 없어 끝까지 기다려 그 결과(FINISHED·FAILED)를
+  보고한다. nodeStates·edgeStates는 비우고 orderId·orderUpdateId·lastNodeId·lastNodeSequenceId는 그대로 둔다.
+  교대 구역 잠금은 주행 실패 때와 같이 쥔 채 둔다(취소 시점 위치를 모름, #523).
 """
 from __future__ import annotations
 
@@ -18,6 +22,8 @@ from typing import Callable, Protocol
 from eyetoarm_amr import vda_messages as vm
 
 MAX_KEPT_ERRORS = 20
+CANCELLED_RESULT = '취소됨: cancelOrder'     # 취소로 실행하지 않은 action의 actionResult
+KEEP_ON_NEW_ORDER = (vm.INVALID_INSTANT_ACTION,)   # 새 order를 받아도 남기는 오류(「새 instant action을 받을 때까지」)
 LOAD_ID_SLOT = '{loadId}'      # action_map 값 안의 이 자리를 VDA 매개변수 loadId로 채움(파레트별 서비스)
 
 
@@ -82,6 +88,10 @@ class Ports:
     navigate: Callable[[str, NavTarget], Outcome]
     run_action: Callable[[str, str, dict], Outcome]     # (서비스 이름, VDA actionType, 매개변수) → 결과
     zone_lock: ZoneLock = field(default_factory=NoZoneLock)
+    cancel_navigation: Callable[[], None] = lambda: None   # 달리는 주행 목표 취소(기다리지 않음, cancelOrder)
+    order_block: Callable[[], str] = lambda: ''            # 새 order를 막는 이유(''이면 받음, 파레트 밑 BA-05)
+    # node로 주행하기 전에 할 일(충전소에서 빠져나오기, #558). 실패면 VDA 오류 사전 → order 실패, 아니면 None
+    before_drive: Callable[[str], dict | None] = lambda _node_id: None
 
 
 class OrderRunner:
@@ -108,11 +118,15 @@ class OrderRunner:
         self._action_states: list[dict] = []
         self._errors: list[dict] = []
         self._driving = False
+        self._action_node = ''                     # 지금 실행하는 action이 붙은 nodeId(edge action·쉬는 중 '')
 
         # 실행 계획(받은 order의 released 부분)
         self._active = False
         self._plan: list[tuple[str, dict]] = []
-        self._result: str = ''                     # '' | 'SUCCEEDED' | 'FAILED'
+        self._result: str = ''                     # '' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+        self._cancel_requested = False             # 지금 order에 cancelOrder를 받음
+        self._order_cancelled = False              # 지금 orderId가 취소된 order(갱신 거부용, 6.1.3.1)
+        self._cancel_done: list[Callable[[], None]] = []   # order가 끝나면 부를 함수(cancelOrder 상태 FINISHED)
 
     # ── 조회 ─────────────────────────────────────────────────────────
     @property
@@ -123,9 +137,21 @@ class OrderRunner:
 
     @property
     def result(self) -> str:
-        """마지막 order 결과('' 실행 전·중, 'SUCCEEDED', 'FAILED')."""
+        """마지막 order 결과('' 실행 전·중, 'SUCCEEDED', 'FAILED', 'CANCELLED')."""
         with self._lock:
             return self._result
+
+    @property
+    def cancel_requested(self) -> bool:
+        """지금 order에 취소 요청이 왔는지(주행 함수가 목표를 보내기 전·받아들여진 뒤 확인)."""
+        with self._lock:
+            return self._cancel_requested
+
+    @property
+    def action_node_id(self) -> str:
+        """지금 실행하는 action이 붙은 nodeId. edge action이거나 action을 실행하지 않으면 ''(도킹 자리 이름, BA-04)."""
+        with self._lock:
+            return self._action_node
 
     def snapshot(self) -> dict:
         """state 만들기에 쓰는 사본."""
@@ -157,12 +183,20 @@ class OrderRunner:
         oid, upd = msg['orderId'], msg['orderUpdateId']
         refs = [('orderId', oid), ('orderUpdateId', str(upd))]
 
-        # 1) 같은 orderId: 중복·오래됨·갱신(이번 범위 밖)
+        # 0) 로봇이 새 order를 받을 수 없는 상태(파레트 밑, BA-05): 갱신·새 order 모두 거부.
+        #    VDA 6.1.4.9의 MOBILE_ROBOT_NOT_AVAILABLE(WARNING, 참조 orderId)을 쓴다(#540 보고 참고)
+        blocked = self._ports.order_block()
+        if blocked:
+            raise vm.OrderValidationError(vm.MOBILE_ROBOT_NOT_AVAILABLE, blocked, [('orderId', oid)])
+
+        # 1) 같은 orderId: 중복·오래됨·취소한 order의 갱신·갱신(이번 범위 밖)
         if oid == self._order_id:
             if upd == self._order_update_id:
                 raise vm.OrderValidationError(vm.SAME_ORDER_UPDATE_ID, '같은 orderId·orderUpdateId', refs)
             if upd < self._order_update_id:
                 raise vm.OrderValidationError(vm.OUTDATED_ORDER_UPDATE, '오래된 orderUpdateId', refs)
+            if self._order_cancelled:
+                raise vm.OrderValidationError(vm.ORDER_UPDATE_FOLLOWING_CANCEL, '취소한 order의 갱신', refs)
             raise vm.OrderValidationError(vm.VALIDATION_FAILURE,
                                           'orderUpdateId 갱신은 지원하지 않음(재시도는 새 orderId, EA-04)', refs)
 
@@ -194,8 +228,12 @@ class OrderRunner:
         """order를 받아 상태를 새로 채운다(잠금 쥔 채)."""
         self._order_id = msg['orderId']
         self._order_update_id = msg['orderUpdateId']
-        self._errors = []                          # VDA: 거부 오류는 「새 order를 받을 때까지」
+        # VDA: 거부 오류는 「새 order를 받을 때까지」. INVALID_INSTANT_ACTION만 「새 instant action을 받을 때까지」
+        self._errors = [e for e in self._errors if e['errorType'] in KEEP_ON_NEW_ORDER]
         self._result = ''
+        self._cancel_requested = False
+        self._order_cancelled = False
+        self._cancel_done = []
 
         # node·edge 상태: 아직 지나지 않은 것 전부(released 아닌 것 포함)
         items = sorted([('node', n) for n in msg['nodes']] + [('edge', e) for e in msg['edges']],
@@ -232,6 +270,54 @@ class OrderRunner:
             self._errors = (self._errors + [err])[-MAX_KEPT_ERRORS:]
         self._on_change()
 
+    def add_error(self, err: dict) -> None:
+        """instant action 처리에서 생긴 오류를 errors에 더한다(state는 부른 쪽이 보냄)."""
+        with self._lock:
+            self._errors = (self._errors + [err])[-MAX_KEPT_ERRORS:]
+
+    def drop_errors(self, error_type: str) -> None:
+        """이 종류의 오류를 errors에서 뺀다(보고 기간이 끝난 것)."""
+        with self._lock:
+            self._errors = [e for e in self._errors if e['errorType'] != error_type]
+
+    # ── 취소(instant action cancelOrder) ──────────────────────────────
+    def cancel(self, order_id: str | None, on_done: Callable[[str], None]) -> str:
+        """지금 order 취소를 시작한다. 받아들이면 '', 못 받으면 이유(NO_ORDER_TO_CANCEL 설명).
+
+        order_id: cancelOrder 매개변수 orderId(없으면 None = 지금 order). on_done은 실행 스레드가 order를 끝낸 뒤
+        (움직임·돌던 동작이 멈춘 뒤) 한 번 부른다 → cancelOrder를 FINISHED로. on_done에는 취소를 받아들인 순간의
+        orderId를 넘긴다(그새 새 order를 받아도 취소한 order 이름, #551).
+        """
+        with self._lock:
+            # 1) 취소할 order가 있는지(6.1.3.2: 쉬는 중, orderId 다름, 이미 취소함 → FAILED)
+            if not self._active:
+                return '실행 중 order 없음'
+            if order_id is not None and order_id != self._order_id:
+                return f'orderId {order_id!r}가 실행 중 order {self._order_id!r}와 다름'
+            if self._cancel_requested:
+                return f'order {self._order_id!r}는 이미 취소 중'
+
+            # 2) 시작 안 한 action은 FAILED, node·edge 상태는 비움(돌고 있는 action은 끝까지 기다림, 6.6.7)
+            self._cancel_requested = True
+            self._order_cancelled = True
+            cancelled_id = self._order_id
+            self._cancel_done.append(lambda: on_done(cancelled_id))
+            for st in self._action_states:
+                if st['actionStatus'] in ('WAITING', 'INITIALIZING'):
+                    st['actionStatus'] = 'FAILED'
+                    st['actionResult'] = CANCELLED_RESULT
+            self._node_states = []
+            self._edge_states = []
+
+        # 3) 달리는 주행 목표 취소(잠금 밖에서, 기다리지 않음)
+        try:
+            self._ports.cancel_navigation()
+        except Exception as exc:                  # 취소 요청 실패도 남긴다: 주행은 끝나거나 시간 초과로 끝남
+            self.add_error(vm.make_error(vm.ACTION_FAILED, 'WARNING',
+                                         f'주행 취소 요청 실패 {type(exc).__name__}: {exc}'))
+        self._on_change()
+        return ''
+
     # ── 실행 ─────────────────────────────────────────────────────────
     def run(self) -> str:
         """받은 order를 끝까지 실행하고 결과('SUCCEEDED'·'FAILED')를 돌려준다. 실행 스레드에서 부른다."""
@@ -244,9 +330,12 @@ class OrderRunner:
         first_node = True
 
         for kind, item in plan:
+            if self.cancel_requested:
+                break
+
             # 1) edge: 그 edge의 action을 먼저 실행(지나가며 하는 동작)
             if kind == 'edge':
-                failure = self._run_actions(item['actions'])
+                failure = self._run_actions(item['actions'], '')
                 if failure:
                     break
                 continue
@@ -258,26 +347,44 @@ class OrderRunner:
             if first_node and not self._drive_to_first_node:
                 self._arrive(item)
             else:
+                # 움직이기 전 준비(충전소에서 빠져나오기, #558). 잠금보다 먼저: 실패하면 구역 잠금을 쥐지 않고 끝냄
+                failure = self._before_drive(node_id)
+                if failure:
+                    break
                 if not self._ports.zone_lock.acquire(node_id):
                     why = getattr(self._ports.zone_lock, 'last_failure', '') or '거절'
                     failure = vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
                                             f'교대 구역 잠금을 얻지 못함 {node_id}: {why}', [('nodeId', node_id)])
                     break
+                if self.cancel_requested:          # 잠금을 기다리는 동안 취소됨: 출발하지 않음(잠금은 쥔 채)
+                    break
 
                 outcome = self._drive(node_id, self._target_of(item))
                 if not outcome.ok:
+                    if self.cancel_requested:      # 취소로 멈춘 주행은 실패 오류가 아님
+                        break
                     failure = vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL', f'주행 실패: {outcome.detail}',
                                             [('nodeId', node_id)])
                     break
                 self._arrive(item)
             self._left_previous_node(node_id)
+            if self.cancel_requested:              # 도착은 기록하고 node action은 하지 않음
+                break
 
             first_node = False
-            failure = self._run_actions(item['actions'])
+            failure = self._run_actions(item['actions'], node_id)
             if failure:
                 break
 
         return self._finish(failure)
+
+    def _before_drive(self, node_id: str) -> dict | None:
+        """Ports.before_drive를 부른다. 예외도 실패 오류로 바꾼다(삼키지 않고 내용을 남김)."""
+        try:
+            return self._ports.before_drive(node_id)
+        except Exception as exc:
+            return vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
+                                 f'주행 전 준비 예외 {type(exc).__name__}: {exc}', [('nodeId', node_id)])
 
     def _left_previous_node(self, node_id: str) -> None:
         """node에 도착함: 앞 node의 잠금을 반납하게 알리고 지금 node를 기억한다."""
@@ -328,11 +435,33 @@ class OrderRunner:
                         st['actionResult'] = result
         self._on_change()
 
-    def _run_actions(self, actions: list[dict]) -> dict | None:
-        """action을 차례대로 실행. 실패하면 error 사전, 모두 성공하면 None."""
+    def _start_action(self, action_id: str) -> bool:
+        """취소되지 않았으면 action을 RUNNING으로 바꾸고 True, 취소됐으면 False."""
+        with self._lock:
+            if self._cancel_requested:
+                return False
+            for st in self._action_states:
+                if st['actionId'] == action_id:
+                    st['actionStatus'] = 'RUNNING'
+        self._on_change()
+        return True
+
+    def _run_actions(self, actions: list[dict], node_id: str) -> dict | None:
+        """action을 차례대로 실행. 실패하면 error 사전, 모두 성공하면 None. node_id는 node action일 때 그 node('' = edge)."""
+        with self._lock:
+            self._action_node = node_id
+        try:
+            return self._run_action_list(actions)
+        finally:
+            with self._lock:
+                self._action_node = ''
+
+    def _run_action_list(self, actions: list[dict]) -> dict | None:
+        """_run_actions의 본체."""
         for act in actions:
-            # 1) 시작
-            self._set_action(act['actionId'], 'RUNNING')
+            # 1) 시작(취소 확인과 RUNNING 표시를 한 잠금 안에서: 취소가 FAILED로 바꾼 action을 되살리지 않게)
+            if not self._start_action(act['actionId']):
+                return None
             params = {p['key']: p['value'] for p in act.get('actionParameters', [])}
 
             # 2) 실행(예외도 실패로)
@@ -352,17 +481,30 @@ class OrderRunner:
         return None
 
     def _finish(self, failure: dict | None) -> str:
-        """order 끝: 실패면 남은 action을 FAILED로, 오류를 더하고 결과를 정한다."""
+        """order 끝: 실패면 남은 action을 FAILED로, 오류를 더하고 결과를 정한다. 취소면 'CANCELLED'."""
         with self._lock:
-            if failure is not None:
+            cancelled = self._cancel_requested
+            if failure is not None or cancelled:
+                why = CANCELLED_RESULT if cancelled else '실행 안 함: order 실패로 중단'
                 for st in self._action_states:
                     if st['actionStatus'] in ('WAITING', 'INITIALIZING', 'RUNNING'):
                         st['actionStatus'] = 'FAILED'
-                        st['actionResult'] = '실행 안 함: order 실패로 중단'
+                        st['actionResult'] = why
+            if failure is not None:                # 취소 중에 끝난 동작이 실패한 것도 그대로 보고
                 self._errors = (self._errors + [failure])[-MAX_KEPT_ERRORS:]
-            self._result = 'FAILED' if failure is not None else 'SUCCEEDED'
+            if cancelled:
+                self._node_states = []
+                self._edge_states = []
+                self._result = 'CANCELLED'
+            else:
+                self._result = 'FAILED' if failure is not None else 'SUCCEEDED'
             self._active = False
             self._driving = False
             result = self._result
+            done, self._cancel_done = self._cancel_done, []
         self._on_change()
+
+        # 취소 완료 알림(움직임·동작이 모두 멈춘 뒤, 6.1.3)
+        for fn in done:
+            fn()
         return result
