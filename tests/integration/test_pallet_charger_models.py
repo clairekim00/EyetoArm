@@ -7,9 +7,11 @@ scripts/amr_sdf.py가 만드는 DetachableJoint 플러그인·브리지 토픽�
 """
 
 import importlib.util
+import math
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -19,8 +21,45 @@ MODELS = ROOT / "simulation/models"
 AMR_SDF = MODELS / "amr_lowdeck/model.sdf"
 STATION = MODELS / "charging_station/model.sdf"
 WORLD = ROOT / "simulation/worlds/amr_pallet_test.sdf"
+SORT_WORLD = ROOT / "simulation/worlds/sort_cell.sdf"
+PALLET_WORLD = ROOT / "simulation/worlds/sort_cell_pallets.sdf"
 LAUNCH = ROOT / "scripts/amr_spawn.launch.py"
 BODY_MARGIN = 0.05     # 다리 안쪽 폭 여유(한쪽, m): Nav2 정차 허용 0.05 m(#470 3.2절)
+BELT_TOP_Z = 0.100     # 컨베이어 벨트 윗면(m), sort_cell.sdf 45행. 파레트 윗면을 여기에 맞춤(A 결정 2026-12-02, #542)
+LIFT_GAP_MIN = 0.01    # 들기 판 내림 윗면과 파레트 밑면 사이 최소 틈(m, #542 지시)
+LIFT_FLOAT_MIN = 0.015 # 판이 파레트를 받쳐 든다고 볼 때 0.03 m 올림으로 파레트가 받침에서 뜨는 최소 높이(m, #542 지시)
+
+
+def amr_lift_heights(amr):
+    """들기 판 (내림 윗면, 올림 윗면, 판 밑면). 윗면은 깔개(pad)까지 포함한다."""
+    lift = amr.find("link[@name='lift_link']")
+    center = floats(lift.findtext("pose"))[2]
+    thick = floats(lift.find("visual[@name='plate']/geometry/box/size").text)[2]
+    pad = lift.find("visual[@name='pad']")
+    top = center + thick / 2
+    if pad is not None:
+        top = max(top, center + floats(pad.findtext("pose"))[2] + floats(pad.find("geometry/box/size").text)[2] / 2)
+    travel = float(amr.find("joint[@name='lift_joint']/axis/limit/upper").text)
+    return top, top + travel, center - thick / 2
+
+
+def amr_fixed_top(amr):
+    """들기 판을 뺀 로봇 고정 부분(몸체 충돌·바퀴·보조 바퀴·몸체 겉모양)의 가장 높은 윗면(m)."""
+    base = amr.find("link[@name='base_link']")
+    tops = []
+    for el in list(base.findall("collision")) + list(base.findall("visual")):
+        z = floats(el.findtext("pose"))[2]
+        g = el.find("geometry")
+        if g.find("box") is not None:
+            tops.append(z + floats(g.findtext("box/size"))[2] / 2)
+        elif g.find("sphere") is not None:
+            tops.append(z + float(g.findtext("sphere/radius")))
+        elif g.find("cylinder") is not None:     # 라이다 겉모양(축 z)
+            tops.append(z + float(g.findtext("cylinder/length")) / 2)
+    for name in ("left_wheel", "right_wheel"):
+        wheel = amr.find(f"link[@name='{name}']")
+        tops.append(floats(wheel.findtext("pose"))[2] + float(wheel.findtext("collision/geometry/cylinder/radius")))
+    return max(tops)
 
 
 def load(name):
@@ -64,20 +103,21 @@ class PalletModels(unittest.TestCase):
 
     def test_files_match_generator(self):
         """simulation/models/pallet*/ 파일이 pallet_sdf.py 출력과 같다(치수를 한 곳에서 바꿈)."""
-        self.assertEqual(self.ps.names(), ["pallet", "pallet_bolt_a", "pallet_bolt_b", "pallet_nut"])
+        self.assertEqual(self.ps.names(), ["pallet", "pallet_bolt_a", "pallet_bolt_b", "pallet_nut", "pallet_bolt_ab"])
         for name in self.ps.names():
             self.assertEqual((MODELS / name / "model.sdf").read_text(encoding="utf-8"), self.ps.model_sdf(name), name)
             self.assertEqual((MODELS / name / "model.config").read_text(encoding="utf-8"), self.ps.model_config(name))
         self.assertEqual(self.ps.main(["--check"]), 0)
 
     def test_one_link_named_link_and_few_box_collisions(self):
-        """링크는 link 하나(DetachableJoint child_link), 충돌은 상자만 5개(파레트)·10개(상자 포함), 메시 충돌 없음."""
+        """링크는 link 하나(DetachableJoint child_link), 충돌은 상자만 5개(파레트)·10개(상자 하나)·15개(상자 둘), 메시 충돌 없음."""
         for name in self.ps.names():
             model = self.pallet(name)
             self.assertEqual([l.get("name") for l in model.findall("link")], ["link"])
             self.assertIsNone(model.find("static"), "pallet must be dynamic (carried)")
             cols = collisions(model)
-            self.assertEqual(len(cols), 10 if name in self.ps.BINS else 5, name)
+            n_bins = 1 if name in self.ps.BINS else len(self.ps.MULTI_BINS.get(name, []))
+            self.assertEqual(len(cols), 5 + 5 * n_bins, name)
             self.assertFalse(any(c.find("geometry/mesh") is not None for c in model.iter("collision")))
 
     def test_dimensions_match_constants(self):
@@ -102,17 +142,52 @@ class PalletModels(unittest.TestCase):
         self.assertGreaterEqual(min(gap_x, gap_y), body[1] + 2 * BODY_MARGIN - 1e-9)
         self.assertGreater(min(gap_x, gap_y), body[0])
 
-    def test_lift_plate_stays_under_pallet(self):
-        """들기 판 윗면은 내림 0.17 m·올림 0.20 m이고, 올렸을 때도 파레트 밑면(0.20 m) 위로 올라가지 않는다."""
-        lift = self.amr.find("link[@name='lift_link']")
-        center = floats(lift.findtext("pose"))[2]
-        thick = floats(lift.find("visual[@name='plate']/geometry/box/size").text)[2]
+    def test_pallet_top_at_belt_height(self):
+        """파레트 윗면(상자 바닥) = 벨트 윗면 0.100 m, 윗판 두께 0.015 m, 밑면 0.085 m(#542)."""
+        self.assertAlmostEqual(self.ps.top_z(), BELT_TOP_Z)
+        self.assertAlmostEqual(self.ps.TOP_T, 0.015)
+        self.assertAlmostEqual(self.ps.UNDERSIDE_Z, 0.085)
+
+    def test_lift_plate_gap_and_float(self):
+        """들기 판 내림 윗면은 파레트 밑면보다 1 cm 이상 낮고, 들기 행정만큼 올리면 받쳐 든 파레트가 받침에서 1.5 cm 이상 뜬다."""
+        lowered, raised, _ = amr_lift_heights(self.amr)
+        self.assertAlmostEqual(lowered, 0.074)
+        self.assertGreaterEqual(self.ps.UNDERSIDE_Z - lowered, LIFT_GAP_MIN - 1e-9)
+        self.assertGreaterEqual(raised - self.ps.UNDERSIDE_Z, LIFT_FLOAT_MIN - 1e-9)
+
+    def test_robot_passes_under_pallet(self):
+        """들기 판을 내린 로봇의 가장 높은 곳(판 깔개·몸체·바퀴)이 파레트 밑면보다 1 cm 이상 낮아 밑으로 지나간다."""
+        lowered, _, plate_bottom = amr_lift_heights(self.amr)
+        fixed = amr_fixed_top(self.amr)
+        self.assertLessEqual(fixed, plate_bottom + 1e-9)     # 몸체·바퀴가 들기 판 밑에 있음
+        self.assertGreaterEqual(self.ps.UNDERSIDE_Z - max(fixed, lowered), LIFT_GAP_MIN - 1e-9)
+
+    def test_carried_pallet_legs_clear_lidar_plane(self):
+        """붙여 든 파레트(들기 0.05 m만큼 오름)의 다리 밑이 라이다 평면보다 1 cm 이상 높고(#542 r1), 올림 확인
+        허용 하한(lift_up_m − lift_tolerance_m)에서도 5 mm 이상 높다(#551). 들기 노드 기본 들기 높이가 모델 들기
+        관절 상한과 같다(운반 중 다리가 라이다를 가리면 충돌 감시가 멈춤)."""
         travel = float(self.amr.find("joint[@name='lift_joint']/axis/limit/upper").text)
-        lowered_top = center + thick / 2
-        self.assertAlmostEqual(lowered_top, 0.17)
-        self.assertGreaterEqual(self.ps.UNDERSIDE_Z - lowered_top, travel - 1e-9)
-        body_top = 0.085 + floats(self.amr.find("link[@name='base_link']/collision[@name='body']/geometry/box/size").text)[2] / 2
-        self.assertGreater(self.ps.UNDERSIDE_Z, body_top + 0.02)
+        lidar = floats(self.amr.find("link[@name='base_link']/sensor[@name='lidar']").findtext("pose"))[2]
+        self.assertAlmostEqual(travel, 0.05)
+        self.assertGreaterEqual(travel - lidar, 0.01 - 1e-9)
+        self.assertAlmostEqual(self.ps.top_z() + travel, 0.15)
+        spec = importlib.util.spec_from_file_location(
+            "lift_sequence", ROOT / "robot_ws/src/eyetoarm_amr/eyetoarm_amr/lift_sequence.py")
+        lift_sequence = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault("lift_sequence", lift_sequence)   # dataclass가 모듈을 sys.modules에서 찾음
+        spec.loader.exec_module(lift_sequence)
+        cfg = lift_sequence.LiftConfig()
+        self.assertAlmostEqual(cfg.lift_up_m, travel)
+
+        # 올림 확인은 lift_up_m ± lift_tolerance_m에서 통과하므로, 가장 낮게 든 다리 밑은 허용 하한이다.
+        lowest_leg = cfg.lift_up_m - cfg.lift_tolerance_m
+        self.assertGreaterEqual(lowest_leg - lidar, 0.005 - 1e-9)
+
+    def test_lidar_plane_sees_pallet_legs(self):
+        """라이다 평면은 바닥 위이고 파레트 밑면보다 낮아(다리 높이 안) 다리를 본다."""
+        lidar = floats(self.amr.find("link[@name='base_link']/sensor[@name='lidar']").findtext("pose"))[2]
+        self.assertGreater(lidar, 0.02)
+        self.assertLess(lidar, self.ps.UNDERSIDE_Z - 0.02)
 
     def test_bin_matches_sort_bin_models(self):
         """상자 조각은 sort_bin_* 모델과 같은 크기·상대 위치이고 윗판 위에 놓이며, 색도 같다."""
@@ -137,15 +212,26 @@ class PalletModels(unittest.TestCase):
     def test_mass_and_inertia_are_physical(self):
         """질량은 양수이고 SDF와 계산값이 같으며, 관성은 양수이고 삼각 부등식을 지킨다."""
         for name in self.ps.names():
-            m, cz, ixx, iyy, izz = self.ps.mass_properties(name in self.ps.BINS)
+            m, cz, ixx, iyy, izz = self.ps.mass_properties(name)
             inertial = self.pallet(name).find("link/inertial")
             self.assertAlmostEqual(float(inertial.findtext("mass")), m, places=5)
-            self.assertAlmostEqual(floats(inertial.findtext("pose"))[2], cz, places=5)
+            pose = floats(inertial.findtext("pose"))
+            self.assertAlmostEqual(pose[2], cz, places=5)
+            cx, cy = self.ps.mass_center_xy(name)
+            self.assertAlmostEqual(pose[0], cx, places=5)
+            self.assertAlmostEqual(pose[1], cy, places=5)
             self.assertGreater(m, 0)
             self.assertTrue(ixx > 0 and iyy > 0 and izz > 0)
             self.assertLessEqual(izz, ixx + iyy)
             self.assertLessEqual(ixx, iyy + izz)
             self.assertLessEqual(iyy, ixx + izz)
+
+    def test_old_single_bin_models_unchanged_by_name(self):
+        """옛 배치 모델(파레트 하나에 상자 하나)은 bool로 부른 옛 질량 계산과 같다(지금 배치 추가로 바뀌지 않음)."""
+        self.assertEqual(self.ps.mass_properties(True), self.ps.mass_properties("pallet_bolt_a"))
+        self.assertEqual(self.ps.mass_properties(False), self.ps.mass_properties("pallet"))
+        self.assertAlmostEqual(self.ps.mass_properties("pallet_bolt_ab")[0],
+                               self.ps.mass_properties("pallet")[0] + 2 * self.ps.BIN_MASS)
 
     def test_provisional_values_are_marked(self):
         """가안 치수·질량에 「가안」과 담당자 D와 정한다는 표시가 생성 SDF와 스크립트에 있다."""
@@ -234,6 +320,161 @@ class PalletAttachHelper(unittest.TestCase):
         self.assertIn('DeclareLaunchArgument("pallet_plugins_in_sdf", default_value="false"', text)
 
 
+def turn(x, y, yaw):
+    """모델 기준 (x, y)를 yaw만큼 돌린 값."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    return c * x - s * y, s * x + c * y
+
+
+def bin_centers(model):
+    """{상자 앞부분(bin_a·bin_b): 모델 기준 바닥 조각 가운데 (x, y, 바닥 밑면 z)}."""
+    out = {}
+    for name, ((x, y, z), size) in collisions(model).items():
+        if name.endswith("_floor"):
+            out[name[: -len("_floor")]] = (x, y, z - size[2] / 2)
+    return out
+
+
+class PalletBoltAbModel(unittest.TestCase):
+    """A·B 상자 둘을 얹은 파레트(지금 배치, A 결정 2026-12-02, 12/2 팀 회의 확정, 로봇 실행 상세설계 §4.2.1)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ps = load("pallet_sdf")
+        cls.model = model_root(MODELS / "pallet_bolt_ab/model.sdf")
+
+    def test_bin_offsets_match_decision(self):
+        """상자 가운데가 파레트 가운데 기준 B (−0.075, +0.15)·A (+0.075, +0.15) m(±1 mm), 바닥은 윗면 0.100 m."""
+        got = bin_centers(self.model)
+        self.assertEqual(set(got), {"bin_a", "bin_b"})
+        for key, (ex, ey) in {"bin_b": (-0.075, 0.15), "bin_a": (0.075, 0.15)}.items():
+            x, y, z = got[key]
+            self.assertAlmostEqual(x, ex, delta=0.001, msg=key)
+            self.assertAlmostEqual(y, ey, delta=0.001, msg=key)
+            self.assertAlmostEqual(z, BELT_TOP_Z, delta=0.001, msg=key)
+        self.assertAlmostEqual(self.ps.top_z(), BELT_TOP_Z)
+
+    def test_bins_match_sort_bin_turned(self):
+        """상자 조각은 sort_bin_* 를 yaw π/2 돌린 것과 같은 크기·상대 위치이고, 색은 A 파랑·B 초록 모델과 같다."""
+        got = collisions(self.model)
+        for prefix, kind, dx, dy in self.ps.MULTI_BINS["pallet_bolt_ab"]:
+            bin_model = self.ps.BINS[kind][0]
+            ref_root = model_root(MODELS / bin_model / "model.sdf")
+            for part, ((rx, ry, rz), (sx, sy, sz)) in collisions(ref_root).items():
+                (gx, gy, gz), gsize = got[f"{prefix}_{part}"]
+                tx, ty = turn(rx, ry, math.pi / 2)
+                self.assertAlmostEqual(gx, dx + tx, msg=(prefix, part))
+                self.assertAlmostEqual(gy, dy + ty, msg=(prefix, part))
+                self.assertAlmostEqual(gz - self.ps.top_z(), rz, msg=(prefix, part))
+                for a, b in zip((sy, sx, sz), gsize):
+                    self.assertAlmostEqual(a, b, msg=(prefix, part))
+            ref_mat = ref_root.find("link/visual/material")
+            vis = self.model.find(f"link/visual[@name='{prefix}_visual']")
+            self.assertEqual(floats(vis.findtext("material/diffuse"))[:3], floats(ref_mat.findtext("diffuse"))[:3])
+            self.assertAlmostEqual(floats(vis.findtext("pose"))[5], math.pi / 2, places=4)
+
+    def test_bins_inside_top_with_margin(self):
+        """두 상자는 윗판 안에 있고, 팔 쪽 변(+y)과 0.01 m, 서로 0.03 m 떨어져 있다."""
+        got = collisions(self.model)
+        def extent(prefix):
+            xs, ys = [], []
+            for name, ((x, y, _), (sx, sy, _)) in got.items():
+                if name.startswith(prefix + "_"):
+                    xs += [x - sx / 2, x + sx / 2]
+                    ys += [y - sy / 2, y + sy / 2]
+            return min(xs), max(xs), min(ys), max(ys)
+        a, b = extent("bin_a"), extent("bin_b")
+        for lo_x, hi_x, lo_y, hi_y in (a, b):
+            self.assertGreaterEqual(lo_x, -self.ps.TOP_X / 2)
+            self.assertLessEqual(hi_x, self.ps.TOP_X / 2)
+            self.assertAlmostEqual(self.ps.TOP_Y / 2 - hi_y, 0.01)
+        self.assertAlmostEqual(a[0] - b[1], 0.03)
+
+
+class SortCellPalletsWorld(unittest.TestCase):
+    """분류 셀 + 앞자리 파레트 둘 월드(sort_cell_pallets.sdf). 이동 로봇 없음, 분류 쪽 확인용."""
+
+    BELT_X = (0.45, 0.65)      # 벨트 x 범위(m): conveyor_belt 폭 0.20, 가운데 x 0.55(sort_cell.sdf)
+    BASE_R = 0.0756            # 팔 받침 충돌 반지름(m), UR5e base.stl(#527)
+    GAP = 0.02                 # 벨트·파레트 틈(m), 로봇 실행 상세설계 §4.2.1
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ps = load("pallet_sdf")
+        cls.world = ET.parse(PALLET_WORLD).getroot().find("world")
+        cls.inc = {i.findtext("name"): (i.findtext("uri"), floats(i.findtext("pose")))
+                   for i in cls.world.findall("include")}
+        cls.bins = bin_centers(model_root(MODELS / "pallet_bolt_ab/model.sdf"))
+
+    def world_bins(self, pallet):
+        """{bin_a·bin_b: 월드 (x, y, 바닥 z)}."""
+        _, (px, py, pz, _, _, yaw) = self.inc[pallet]
+        out = {}
+        for key, (x, y, z) in self.bins.items():
+            wx, wy = turn(x, y, yaw)
+            out[key] = (px + wx, py + wy, pz + z)
+        return out
+
+    def test_world_name_is_sort_cell(self):
+        """월드 이름이 sort_cell이다(C 공급기·실행기·컨베이어가 /world/sort_cell/... 고정, #551)."""
+        self.assertEqual(self.world.get("name"), "sort_cell")
+        self.assertEqual(self.world.get("name"), ET.parse(SORT_WORLD).getroot().find("world").get("name"))
+
+    def test_two_pallets_replace_fixed_bolt_bins(self):
+        """고정 볼트 상자 두 개 대신 pallet_bolt_ab 두 개(P1·P2)가 있고, 너트 상자는 그대로다."""
+        self.assertNotIn("bin_bolt_a", self.inc)
+        self.assertNotIn("bin_bolt_b", self.inc)
+        self.assertEqual(self.inc["pallet_p1"][0], "model://pallet_bolt_ab")
+        self.assertEqual(self.inc["pallet_p2"][0], "model://pallet_bolt_ab")
+        sort_inc = {i.findtext("name"): i for i in ET.parse(SORT_WORLD).getroot().find("world").findall("include")}
+        self.assertEqual(self.inc["bin_nut"][1], floats(sort_inc["bin_nut"].findtext("pose")))
+        self.assertFalse([n for n in self.inc if n.startswith("amr")], "이동 로봇은 넣지 않음")
+
+    def test_rest_of_world_same_as_sort_cell(self):
+        """볼트 상자·파레트 말고는 sort_cell.sdf와 같다(물리·벨트·경사판·부품·카메라)."""
+        def items(world):
+            out = []
+            for el in world:
+                if el.tag == "include" and el.findtext("name") in ("bin_bolt_a", "bin_bolt_b", "pallet_p1", "pallet_p2"):
+                    continue
+                out.append(ET.tostring(el))
+            return out
+        self.assertEqual(items(self.world), items(ET.parse(SORT_WORLD).getroot().find("world")))
+
+    def test_pallet_centers_and_bins_match_decision(self):
+        """파레트 가운데 P1 (0.19, −0.50)·P2 (0.19, 0.50), 상자 바닥 0.100 m, 상자 가운데 x {0.115, 0.265}·y ∓0.35(±1 mm).
+
+        P1은 B (0.115, −0.35)·A (0.265, −0.35). P2는 같은 모델을 yaw π로 돌린 것이라 A·B의 x 자리가 반대다."""
+        self.assertEqual(self.inc["pallet_p1"][1][:2], [0.19, -0.50])
+        self.assertEqual(self.inc["pallet_p2"][1][:2], [0.19, 0.50])
+        expect = {"pallet_p1": {"bin_b": (0.115, -0.35), "bin_a": (0.265, -0.35)},
+                  "pallet_p2": {"bin_a": (0.115, 0.35), "bin_b": (0.265, 0.35)}}
+        for pallet, want in expect.items():
+            got = self.world_bins(pallet)
+            for key, (ex, ey) in want.items():
+                x, y, z = got[key]
+                self.assertAlmostEqual(x, ex, delta=0.001, msg=(pallet, key))
+                self.assertAlmostEqual(y, ey, delta=0.001, msg=(pallet, key))
+                self.assertAlmostEqual(z, BELT_TOP_Z, delta=0.001, msg=(pallet, key))
+
+    def test_pallets_clear_of_belt_base_nut_bin(self):
+        """파레트(0.48 m 사각)는 벨트와 0.02 m 이상, 팔 받침 원과 겹치지 않고, 너트 상자·서로와도 겹치지 않는다."""
+        half = self.ps.TOP_X / 2
+        boxes = {}
+        for pallet in ("pallet_p1", "pallet_p2"):
+            px, py = self.inc[pallet][1][:2]
+            boxes[pallet] = (px - half, px + half, py - half, py + half)
+        nut_x, nut_y = self.inc["bin_nut"][1][:2]   # 너트 상자 yaw 0: x 0.16, y 0.12
+        nut = (nut_x - 0.08, nut_x + 0.08, nut_y - 0.06, nut_y + 0.06)
+        for name, (x0, x1, y0, y1) in boxes.items():
+            self.assertGreaterEqual(self.BELT_X[0] - x1, self.GAP - 1e-9, name)
+            nearest = math.hypot(max(x0, min(0.0, x1)), max(y0, min(0.0, y1)))
+            self.assertGreater(nearest, self.BASE_R, name)
+            self.assertTrue(x1 <= nut[0] or nut[1] <= x0 or y1 <= nut[2] or nut[3] <= y0, name)
+        p1, p2 = boxes["pallet_p1"], boxes["pallet_p2"]
+        self.assertLess(p1[3], p2[2])
+
+
 class ChargingStationAndWorld(unittest.TestCase):
     def test_station_static_with_one_post_collision(self):
         """충전소는 정적이고 충돌은 뒤 기둥 상자 하나뿐이다(패드는 겉모양만이라 로봇이 올라섬)."""
@@ -245,12 +486,13 @@ class ChargingStationAndWorld(unittest.TestCase):
         self.assertIsNotNone(pad)
 
     def test_post_clear_of_parked_robot(self):
-        """원점에 선 로봇(몸체 반 길이 0.20 m)과 기둥 앞면 사이에 틈이 있고, 기둥은 라이다 높이(0.08 m)를 덮는다."""
+        """원점에 선 로봇(몸체 반 길이 0.20 m)과 기둥 앞면 사이에 틈이 있고, 기둥은 라이다 높이(0.04 m)를 덮는다."""
         (x, _, z), (sx, _, sz) = collisions(model_root(STATION))["post"]
         body = floats(model_root(AMR_SDF).find("link[@name='base_link']/collision[@name='body']/geometry/box/size").text)
         self.assertGreater(abs(x) - sx / 2, body[0] / 2)
-        self.assertLessEqual(z - sz / 2, 0.08)
-        self.assertGreaterEqual(z + sz / 2, 0.08)
+        lidar = floats(model_root(AMR_SDF).find("link[@name='base_link']/sensor[@name='lidar']").findtext("pose"))[2]
+        self.assertLessEqual(z - sz / 2, lidar)
+        self.assertGreaterEqual(z + sz / 2, lidar)
 
     def test_station_notes_reference_radius(self):
         """충전 반경 참고값 0.8 m와 범위 밖(배터리 노드)이 주석에만 있다."""
@@ -273,7 +515,7 @@ class ChargingStationAndWorld(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("gz"), "gz 명령 없음")
     def test_gz_sdf_check(self):
-        """gz sdf -k가 파레트 4개·충전소·시험 월드·파레트 플러그인을 넣은 로봇 사본을 모두 Valid로 본다."""
+        """gz sdf -k가 파레트 5개·충전소·시험 월드·파레트 플러그인을 넣은 로봇 사본을 Valid로 보고, 분류 셀 파레트 월드는 sort_cell.sdf보다 오류가 늘지 않는다."""
         helper = load("amr_sdf")
         robot = Path(helper.make_robot_sdf("amr1", pallets=["pallet_bolt_a", "pallet_bolt_b", "pallet_nut"]))
         env = dict(os.environ, SDF_PATH=str(MODELS))
@@ -285,6 +527,14 @@ class ChargingStationAndWorld(unittest.TestCase):
                 self.assertIn("Valid", done.stdout)
         finally:
             robot.unlink()
+
+        # 분류 셀 월드는 sort_cell.sdf에 원래 있는 오류(경사판 bin_chute의 collision·visual 이름이 둘 다 plate)를
+        # 그대로 물려받는다. 그 파일은 이 작업 범위 밖이라 고치지 않고, 새 월드가 오류를 더 만들지 않는지만 본다.
+        def errors(path):
+            done = subprocess.run(["gz", "sdf", "-k", str(path)], capture_output=True, text=True, timeout=60, env=env)
+            return sorted(line.split("]", 1)[-1].strip() for line in (done.stdout + done.stderr).splitlines()
+                          if "Error" in line)
+        self.assertEqual(errors(PALLET_WORLD), errors(SORT_WORLD))
 
 
 if __name__ == "__main__":

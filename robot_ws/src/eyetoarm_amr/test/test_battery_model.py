@@ -58,8 +58,8 @@ def test_zero_dt_does_not_change():
 
 
 def test_charge_only_inside_charger_radius_and_stopped():
-    """충전소 반경 밖·움직이는 중·위치 모름이면 충전을 거절한다."""
-    b = BatteryTracker(BatteryConfig(charger_x=1.0, charger_y=0.0, charger_radius=0.8))
+    """odom 방식(예전 동작): 충전소 반경 밖·움직이는 중·위치 모름이면 충전을 거절한다."""
+    b = BatteryTracker(BatteryConfig(charger_x=1.0, charger_y=0.0, charger_radius=0.8, charger_pose_source='odom'))
     assert b.start_charging()[0] is False                  # 위치 모름
 
     b.on_odom(3.0, 0.0, 0.0)
@@ -104,3 +104,61 @@ def test_tracker_low_state_over_time():
     b.start_charging()
     assert b.step(10.0).low is True                         # 49 %: 사이 → 그대로
     assert b.step(6.0).low is False                         # 61 %
+
+
+def charger_at_map(**kwargs):
+    """map 기준 충전소 (−7.425, 5.50)·반경 0.8 m, amcl 방식(기본)."""
+    return BatteryTracker(BatteryConfig(charger_x=-7.425, charger_y=5.50, charger_radius=0.8, **kwargs))
+
+
+def test_amcl_default_source():
+    """충전소 거리 기준의 기본값은 amcl(지도 위치, #562)."""
+    assert BatteryConfig().charger_pose_source == 'amcl'
+
+
+def test_amcl_inside_radius_allows_charge():
+    """amcl 위치가 충전소 0.8 m 안이고 멈춰 있으면 충전 허용(odom 위치는 보지 않음)."""
+    b = charger_at_map()
+    b.on_odom(-4.45, 3.85, 0.0)            # odom 원점 = 시작 자세라 충전소와 다른 값
+    b.on_map_pose(-7.40, 5.20)
+    assert b.start_charging() == (True, '충전 시작')
+
+
+def test_amcl_outside_radius_refuses_even_if_odom_inside():
+    """amcl 위치가 반경 밖이면 거부(odom 값이 충전소 좌표와 같아도)."""
+    b = charger_at_map()
+    b.on_odom(-7.425, 5.50, 0.0)
+    b.on_map_pose(-7.425, 4.50)
+    ok, why = b.start_charging()
+    assert ok is False and '충전소에서 1.00 m' in why
+
+
+def test_amcl_unknown_refuses():
+    """amcl 위치를 아직 못 받았으면 odom이 있어도 거부(「지도 위치 모름」)."""
+    b = charger_at_map()
+    b.on_odom(-7.425, 5.50, 0.0)
+    ok, why = b.start_charging()
+    assert ok is False and '지도 위치 모름' in why
+
+
+def test_amcl_moving_still_refuses():
+    """amcl 방식에서도 움직임 판정은 odom 속도로 한다."""
+    b = charger_at_map()
+    b.on_map_pose(-7.425, 5.50)
+    b.on_odom(0.0, 0.0, 0.5)
+    assert b.start_charging()[0] is False
+
+
+def test_amcl_charging_stops_when_leaving():
+    """충전 중 amcl 위치가 반경 밖으로 나가면 다음 갱신에서 충전이 끊긴다."""
+    b = charger_at_map(initial_percent=50.0)
+    b.on_map_pose(-7.425, 5.50)
+    assert b.start_charging()[0] is True
+    b.on_map_pose(-7.425, 3.00)
+    assert b.step(1.0).charging is False
+
+
+def test_bad_pose_source_rejected():
+    """모르는 위치 기준은 설정 오류."""
+    with pytest.raises(ValueError):
+        BatteryConfig(charger_pose_source='gps')

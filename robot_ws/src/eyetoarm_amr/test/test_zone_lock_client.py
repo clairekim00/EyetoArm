@@ -393,7 +393,7 @@ def test_enabled_node_starts_and_gets_the_lock_over_ros(ros_node_factory):
 
     assert isinstance(node._zone_lock, ZoneLockClient)
     assert node._zone_lock.acquire('B')
-    assert requests == [('HANDOVER', 'ACQUIRE', 'AMR', 'amr1')]
+    assert requests == [('HANDOVER', 'ACQUIRE', 'AMR', 'amr_1')]       # 노드 기본 serial_number(12/2 확정)
     assert node._zone_lock.held() == {'HANDOVER': ('L9', 99)}
 
 

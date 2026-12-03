@@ -21,12 +21,14 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_srvs.srv import Trigger
 
 from eyetoarm_interfaces.action import SortPart
-from eyetoarm_interfaces.msg import BinCount
+from eyetoarm_interfaces.msg import BinCount, PlaceTable
 from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan
 from .gazebo_sort_executor import POSE_SOURCES, TRACK_TOPIC, GazeboSortExecutor, SortCanceled, SortFailure
 from .action_server_guard import ActionServerConflict, acquire_action_server_guard
 from .sort_event_log import SortEventLog
 from .bin_count import DEFAULT_BIN_IDS, BinCounter
+from .bin_layout import BinLayoutError, load_layout
+from .place_table import PLACE_TABLE_TOPIC, PlaceTableError, PlaceTableView
 
 
 ACTION_NAME = "/sort_part"
@@ -38,6 +40,7 @@ START_CHECK_PERIOD_S = 2.0   # #394: retry the start home check while the contro
 BIN_COUNT_TOPIC = "~/bin_count"            # /c_sort_goal_receiver/bin_count. 이름은 미정(설계 §9.3)
 BIN_COUNT_DEPTH = len(DEFAULT_BIN_IDS)     # QoS 깊이는 미정(「상자 수 이상」, 설계 §9.3). 기본값 = 상자 수
 BIN_COUNTED_CLASSES = ("BOLT_A", "BOLT_B")  # 볼트는 C의 상자 도착 확인에서, 너트는 공급기에서 셈(#515)
+PLACE_TABLE_CHECK_PERIOD_S = 0.5           # #538: 놓을 상자 표가 오래됐는지 보는 주기(실행 기록용)
 
 # #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
 LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
@@ -104,12 +107,30 @@ def _goal_summary(goal) -> str:
     )
 
 
+def executor_bin_pallet(bin_id):
+    """실행기 상자 이름의 파레트 부분(``P1-A`` → ``P1``). 이름이 없거나 ``-`` 앞이 비면(고정 판 이름) None(#551)."""
+    if not isinstance(bin_id, str) or "-" not in bin_id:
+        return None
+    return bin_id.split("-", 1)[0] or None
+
+
+def table_bin_pallet(bin_id):
+    """표 상자 이름의 파레트 부분(``P1/sort_bin_bolt_a`` → ``P1``). ``/``가 없거나 앞이 비면(고정 판 이름) None(#551)."""
+    if not isinstance(bin_id, str) or "/" not in bin_id:
+        return None
+    return bin_id.split("/", 1)[0] or None
+
 class SortGoalReceiver(Node):
     """Validate goals and dispatch them to the configured executor."""
 
     def __init__(self, action_name: str = ACTION_NAME, backend=None, epoch_file=None, feeder=None, event_log=None,
-                 bin_counter=None, bin_count_depth: int = BIN_COUNT_DEPTH) -> None:
+                 bin_counter=None, bin_count_depth: int = BIN_COUNT_DEPTH,
+                 require_place_table_generation: bool = False, logistics: bool = False) -> None:
         super().__init__("c_sort_goal_receiver")
+        # #538(설계 §5.6): 물류 연동을 켠 실행만 E의 놓을 상자 표를 받아 쓴다. 끈 실행은 표가 없을 때와 같음
+        self._place_table = PlaceTableView() if logistics else None
+        # #535 r1(A 결정 2026-12-02): 참이면 세대 0(모름)인 목표도 실패. 지도·좌표 기능이 목표에 세대를 채우면 켬
+        self._require_place_table_generation = require_place_table_generation
         self._feeder = feeder
         self._bin_counter = bin_counter
         self._bin_count_pub = None
@@ -185,6 +206,13 @@ class SortGoalReceiver(Node):
             self.create_service(GetSortRun, "~/get_run", self._get_run)
         if bin_counter is not None:
             self._start_bin_count(bin_count_depth)
+        if self._place_table is not None:
+            # QoS는 E 발행자와 같음(central_agent agent_node._latched: RELIABLE, TRANSIENT_LOCAL, 깊이 1)
+            qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            self.create_subscription(PlaceTable, PLACE_TABLE_TOPIC, self._on_place_table, qos,
+                                     callback_group=ReentrantCallbackGroup())
+            self.create_timer(PLACE_TABLE_CHECK_PERIOD_S, self._check_place_table_stale)
         self._start_timer = (self.create_timer(START_CHECK_PERIOD_S, self._start_check)
                              if backend is not None else None)
         self.get_logger().info(
@@ -229,14 +257,23 @@ class SortGoalReceiver(Node):
                                    place_table_generation=record.place_table_generation, stamp_ns=record.stamp_ns,
                                    sort_job_id=record.sort_job_id, run_epoch=record.run_epoch)
 
-    def count_bin_arrival(self, part_class, stamp_ns, why):
+    def count_bin_arrival(self, part_class, stamp_ns, why, bin_id=None):
         """부품 하나가 제 상자에 들어간 것을 확인함: 세고 BinCount를 낸다. 예외를 내지 않는다(세기 때문에 목표가
-        실패하거나 공급기 타이머가 멈추면 안 됨). 실패는 로그·실행 기록에 남긴다. 냈으면 참."""
+        실패하거나 공급기 타이머가 멈추면 안 됨). 실패는 로그·실행 기록에 남긴다. 냈으면 참.
+        ``bin_id``(#534)는 실행기가 판정한 상자 이름이다. 지금 매긴 상자와 다르면 그 상자로 바꾸고 0부터 센다."""
         if self._bin_counter is None:
             return False
         try:
             with self._bin_count_lock:
-                record, save_error = self._bin_counter.record(part_class, stamp_ns, self._job_id, self._epoch)
+                entry = self._table_entry(part_class)
+                if entry is not None and entry.active:
+                    # #538(§9.3, A 결정 2026-12-02 가): 표가 있으면 표의 bin_id·세대를 그대로 쓴다. 상자나 세대가
+                    # 바뀌었으면 assign이 0부터 센다(#515 규칙). 실행기가 판정한 자리 이름은 쓰지 않는다
+                    self._check_bin_pallet(part_class, bin_id, entry, why)
+                    self._assign_bin(entry, why)
+                    bin_id = None
+                record, save_error = self._bin_counter.record(part_class, stamp_ns, self._job_id, self._epoch,
+                                                              bin_id=bin_id)
                 self._send_bin_count(record, save_error, why)
             return True
         except Exception as exc:   # noqa: BLE001 - 아래에서 알림. 세기 때문에 목표나 공급기가 끝나지 않음
@@ -740,9 +777,104 @@ class SortGoalReceiver(Node):
                                    plan={k: {"action": a, "place_table_generation": g} for k, (a, g) in plan.items()})
 
     def _class_on_hold(self, part_class):
-        """지금 분류 계획이 이 부품 종류를 HOLD하고 있으면 참(#514 B3)."""
+        """지금 분류 계획이 이 부품 종류를 HOLD하고 있으면 참(#514 B3). #538: 놓을 상자 표에서 그 종류가
+        active = false(활성 상자 없음)여도 참(PlaceTableEntry.msg 「set_sort_plan HOLD와 같음」, §9.6)."""
+        entry = self._table_entry(part_class)
+        if entry is not None and not entry.active:
+            return True
         with self._plan_lock:
             return self._sort_plan.get(part_class, ("PLACE", 0))[0] == "HOLD"
+
+    # ---------------------------------------------------------------- #538 놓을 상자 표
+
+    def _table_now_ns(self):
+        """표 받은 시각과 오래됨을 재는 시계. 팔 노드가 있으면 그 SIM 시계(E 발행 주기도 SIM 시계), 없으면 이
+        노드 시계."""
+        now_ns = getattr(self._backend, "_now_ns", None)
+        return now_ns() if now_ns is not None else self.get_clock().now().nanoseconds
+
+    def _table_entry(self, part_class):
+        """물류 연동을 켰고 표를 받았으면 그 종류의 항목, 아니면 None."""
+        return None if self._place_table is None else self._place_table.entry(part_class)
+
+    def _record(self, event, **fields):
+        """실행 기록이 있으면 남긴다."""
+        if self._event_log:
+            self._event_log.record(event, **fields)
+
+    def _check_bin_pallet(self, part_class, executor_bin_id, entry, why):
+        """#551(§9.3, A 결정 2026-12-02 가): 실행기가 판정한 상자와 표 상자의 파레트가 다르면 경고·사건 기록
+        ``bin_mismatch``. 세기는 부르는 쪽이 표 상자로 계속한다. 어느 쪽이든 파레트 부분이 없으면(고정 판) 비교하지 않는다."""
+        executor_pallet = executor_bin_pallet(executor_bin_id)
+        table_pallet = table_bin_pallet(entry.bin_id)
+        if executor_pallet is None or table_pallet is None or executor_pallet == table_pallet:
+            return
+        self.get_logger().warning(f"BinCount pallet mismatch ({why}) part={part_class}: executor bin={executor_bin_id} "
+                                  f"table bin={entry.bin_id} generation={entry.generation}; counting the table bin")
+        self._record("bin_mismatch", reason=why, part_class=part_class, executor_bin_id=executor_bin_id,
+                     table_bin_id=entry.bin_id, place_table_generation=entry.generation)
+
+    def _assign_bin(self, entry, why):
+        """표 항목의 상자·세대를 개수 세기에 매긴다(부르는 쪽이 _bin_count_lock을 잡음). 바뀌었으면 0부터."""
+        reset, save_error = self._bin_counter.assign(entry.part_class, entry.bin_id, entry.generation)
+        if reset:
+            self.get_logger().info(f"BinCount {entry.part_class} -> bin={entry.bin_id} "
+                                   f"generation={entry.generation}: count starts from 0 ({why})")
+            self._record("bin_count_assigned", part_class=entry.part_class, bin_id=entry.bin_id,
+                         place_table_generation=entry.generation, reason=why)
+        if save_error is not None:
+            self.get_logger().error(f"BinCount save failed (assign {entry.part_class}): {save_error}")
+            self._record("bin_count_save_failed", reason=f"assign:{why}", error=str(save_error))
+
+    def _on_place_table(self, msg):
+        """E의 놓을 상자 표를 받음. 틀린 표는 버리고 앞 표를 그대로 둔다(받은 시각도 바꾸지 않음)."""
+        now_ns = self._table_now_ns()
+        try:
+            update = self._place_table.update(msg.publish_stamp_ns, msg.entries, now_ns)
+        except PlaceTableError as exc:
+            self.get_logger().error(f"PlaceTable rejected: {exc}")
+            self._record("place_table_rejected", error=str(exc), publish_stamp_ns=msg.publish_stamp_ns)
+            return
+        if update.first or update.recovered:
+            self.get_logger().info(f"PlaceTable received (first={update.first}, recovered={update.recovered})")
+            self._record("place_table_received", first=update.first, recovered=update.recovered,
+                         publish_stamp_ns=msg.publish_stamp_ns, received_ns=now_ns)
+        if not update.changed:
+            return
+        rows = {c: vars(self._place_table.entry(c)) for c in update.changed}
+        self.get_logger().info(f"PlaceTable changed: {rows}")
+        self._record("place_table_changed", entries=rows, publish_stamp_ns=msg.publish_stamp_ns, received_ns=now_ns)
+        if self._bin_counter is None:
+            return
+        with self._bin_count_lock:
+            for part_class in update.changed:
+                entry = self._place_table.entry(part_class)
+                if entry.active:
+                    self._assign_bin(entry, "place_table")
+
+    def _check_place_table_stale(self):
+        """표가 방금 오래됐으면 한 번 경고하고 기록한다(목표 거부는 받을 때 따로 확인함)."""
+        now_ns = self._table_now_ns()
+        if self._place_table.became_stale(now_ns):
+            age = self._place_table.age_ns(now_ns)
+            self.get_logger().warning(f"PlaceTable stale (age_ns={age}): new goals are refused")
+            self._record("place_table_stale", age_ns=age, now_ns=now_ns)
+
+    def _place_table_current(self, request):
+        """#535(설계 §5.4 D7): 목표의 place_table_generation이 C가 아는 지금 표의 같은 종류 세대와 같으면 참.
+        지금 세대는 ~/set_sort_plan으로 받은 그 종류의 세대(§9.2)이고, 계획이 없는 종류는 0(표 없음).
+        목표 진행 중에 받아 아직 적용하지 않은 계획의 세대도 지금 표로 본다(놓기 직전 확인용).
+        r1(A 결정 2026-12-02): 목표 세대 0은 「세대를 모름」으로 보고 참. 엄격 설정이 켜져 있으면 거짓."""
+        generation = int(request.place_table_generation)
+        if generation == 0:
+            return not self._require_place_table_generation
+        table = self._table_entry(request.part_class)
+        if table is not None:
+            # #538(§5.4 D7 「지금 표의 같은 종류 세대」): 표를 받았으면 표의 세대가 기준. 계획의 세대는 보지 않음
+            return generation == table.generation
+        with self._plan_lock:
+            entry = (self._pending_plan or {}).get(request.part_class) or self._sort_plan.get(request.part_class)
+        return generation == (entry[1] if entry else 0)
 
     def _auto_recovery_allowed(self, cause, attempts):
         """#514 B1(§5.2 표): 자동 허용 후보 원인이고 이 잠금에서 아직 복구를 시도하지 않았으면 참.
@@ -885,7 +1017,8 @@ class SortGoalReceiver(Node):
                                    approach_height_mm=request.approach_height_mm,
                                    lift_height_mm=request.lift_height_mm, place_bin=request.place_bin,
                                    place_position_mm=list(request.place_position_mm),
-                                   calibration_id=request.calibration_id)
+                                   calibration_id=request.calibration_id,
+                                   place_table_generation=request.place_table_generation)   # #535
 
         def record_result(status, reason="", **fields):
             if self._event_log:
@@ -942,9 +1075,22 @@ class SortGoalReceiver(Node):
                         raise SortFailure("SORT_RUN_MISMATCH")
                     if request.timestamp_base != "SIM_TIME" or not 0 < request.capture_stamp_ns < request.valid_until_ns:
                         raise SortFailure("INVALID_GOAL_TIME")
+                if self._place_table is not None and self._place_table.is_stale(self._table_now_ns()):
+                    # #538(§5.6): 물류 연동을 켰는데 표를 3 s 넘게 못 받음(또는 아직 못 받음)
+                    raise SortFailure("PLACE_TABLE_TIMEOUT")
                 if self._class_on_hold(request.part_class):
                     # #514 B3: 분류 계획이 이 종류를 HOLD하고 있음(예: 그 파레트를 바꾸는 중)
                     raise SortFailure("PART_CLASS_ON_HOLD")
+                if not self._place_table_current(request):
+                    # #535(§5.4 D7): 받을 때 그 종류의 놓을 상자 표 세대가 다름(엄격 설정이면 0도)
+                    raise SortFailure("PLACE_TABLE_STALE")
+                if request.place_table_generation == 0:
+                    # #535 r1: 세대를 모르는 목표는 확인 없이 실행하되 경고와 기록을 남김
+                    self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} "
+                                              "place_table_generation=0: table generation not checked")
+                    if self._event_log:
+                        self._event_log.record("place_table_generation_unknown", goal_id=request.goal_id,
+                                               part_class=request.part_class)
                 with self._seen_lock:
                     if request.goal_id in self._seen:
                         raise SortFailure("DUPLICATE_GOAL")
@@ -956,11 +1102,14 @@ class SortGoalReceiver(Node):
                     request, publish, lambda: goal_handle.is_cancel_requested or self._stop_run_requested.is_set(),
                     # #394: only a cancel from A/B ends at home here; stop_run homes in C's _stop_run, e-stop stays
                     lambda: (goal_handle.is_cancel_requested and not self._stop_run_requested.is_set()
-                             and not self._estop_latched), **resume)
+                             and not self._estop_latched),
+                    place_table_current=lambda: self._place_table_current(request), **resume)
                 result.status = "SUCCEEDED"
                 if request.goal_kind == "PICK_PLACE" and request.part_class in BIN_COUNTED_CLASSES:
                     # #515: 상자 도착을 확인함(execute가 그 시각을 돌려줌). 결과를 보내기 전에 센다.
-                    self.count_bin_arrival(request.part_class, result.arrived_stamp_ns, f"goal:{request.goal_id}")
+                    # #534: 실행기가 판정한 상자 이름(파레트 판 P1-A 등, 고정 상자 판 sort_bin_bolt_a 등)
+                    self.count_bin_arrival(request.part_class, result.arrived_stamp_ns, f"goal:{request.goal_id}",
+                                           bin_id=getattr(self._backend, "placed_bin_id", None))
                 sent = finish_goal(goal_handle, "succeed", self.get_logger())
                 record_result(result.status, arrived_stamp_ns=result.arrived_stamp_ns, result_sent=sent)
                 self.get_logger().info(f"B_GOAL_ARRIVED goal_id={request.goal_id} stamp={result.arrived_stamp_ns}")
@@ -1032,8 +1181,17 @@ def main(args=None) -> int:
     parser.add_argument("--bin-count-file", type=Path,
                         help="Managed runs: saved per-bin counts and BinCount seq "
                              "(default: bin_counts.json next to the runtime log)")
+    parser.add_argument("--logistics", action="store_true",
+                        help="Logistics run (#538): use the central agent place table (bin_id, generation, active); "
+                             "refuse new goals while the table is stale (3 s). Requires --run-state")
+    parser.add_argument("--require-place-table-generation", action="store_true",
+                        help="Fail goals whose place_table_generation is 0 (unknown) with PLACE_TABLE_STALE "
+                             "(#535; turn on once the map/coordinate side fills the generation)")
     parser.add_argument("--bin-count-depth", type=int, default=BIN_COUNT_DEPTH,
                         help=f"BinCount QoS depth (not decided; default {BIN_COUNT_DEPTH} = number of bins)")
+    parser.add_argument("--bin-layout", default="",
+                        help="C 상자 자리 표 YAML(#534, 예: config/robot/bin_layout_pallets.yaml). 상대 경로는 "
+                             "--gazebo-project-root 기준. 비우면 실행기 안의 고정 상자 표(1~3주차)")
     parsed, ros_args = parser.parse_known_args(args)
     if parsed.feed_parts and (not parsed.moving_belt or parsed.pose_source != 'track'):
         parser.error('--feed-parts requires --moving-belt --pose-source track')
@@ -1045,10 +1203,23 @@ def main(args=None) -> int:
         parser.error("--pose-source track requires --gazebo-project-root")
     if parsed.sim_truth_log and parsed.pose_source != "track":
         parser.error("--sim-truth-log requires --pose-source track")
+    if parsed.logistics and not parsed.run_state:
+        parser.error("--logistics requires --run-state")
     if parsed.bin_count_file and not parsed.run_state:
         parser.error("--bin-count-file requires --run-state")
     if parsed.bin_count_depth < 1:
         parser.error("--bin-count-depth must be at least 1")
+    bin_layout = None
+    if parsed.bin_layout:
+        if not parsed.gazebo_project_root:
+            parser.error("--bin-layout requires --gazebo-project-root")
+        layout_path = Path(parsed.bin_layout)
+        if not layout_path.is_absolute():
+            layout_path = parsed.gazebo_project_root / layout_path
+        try:
+            bin_layout = load_layout(layout_path)
+        except (OSError, BinLayoutError) as exc:
+            parser.error(f"--bin-layout {layout_path}: {type(exc).__name__}: {exc}")
     # #394: own SIGINT/SIGTERM handling; rclpy's default handler closes the context first, so a running
     # goal could not send its result (C items 1·9①).
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
@@ -1069,17 +1240,21 @@ def main(args=None) -> int:
                                          moving=parsed.moving_belt, pose_source=parsed.pose_source,
                                          track_topic=parsed.track_topic, sim_truth_log=parsed.sim_truth_log,
                                          grasp_height_offset_m=(None if parsed.m3_grasp_offset_mm is None else
-                                                                {"BOLT_A": parsed.m3_grasp_offset_mm / 1000.}))
+                                                                {"BOLT_A": parsed.m3_grasp_offset_mm / 1000.}),
+                                         bin_layout=bin_layout)
             backend.event_log = event_log
         feeder = None
         if parsed.feed_parts:
             from .gazebo_part_feeder import GazeboPartFeeder
-            feeder = GazeboPartFeeder(parsed.gazebo_project_root)
+            # 실행기와 같은 상자 자리 표로 정리 영역을 만든다(#551, 없으면 고정 판).
+            feeder = GazeboPartFeeder(parsed.gazebo_project_root, bin_layout=bin_layout)
         bin_counter = None
         if parsed.run_state:
             bin_counter = BinCounter(parsed.bin_count_file or (event_log.path.parent / "bin_counts.json"))
         node = SortGoalReceiver(parsed.action, backend, parsed.run_state, feeder, event_log,
-                                bin_counter, parsed.bin_count_depth)
+                                bin_counter, parsed.bin_count_depth,
+                                require_place_table_generation=parsed.require_place_table_generation,
+                                logistics=parsed.logistics)
         node.get_logger().info(f"SortPart runtime log: {event_log.path}")
         executor.add_node(node)
 

@@ -6,7 +6,8 @@
       ros2 launch scripts/amr_spawn.launch.py world:=simulation/worlds/amr_pallet_test.sdf world_name:=amr_pallet_test \
           pallets:=pallet_bolt_a,pallet_bolt_b,pallet_nut
     배치(시험용, 실제 자리는 미정 — 지도·좌표 기능과 정함):
-      pallet_bolt_a (1.0, 0): 로봇이 +x로 1.0 m 가면 바로 밑에 들어감(다리 안쪽 0.42 m > 몸체 0.40 x 0.30 m)
+      pallet_bolt_a (1.0, 0): 로봇이 +x로 1.0 m 가면 바로 밑에 들어감(다리 안쪽 0.42 m > 몸체 0.40 x 0.30 m,
+        높이는 파레트 밑면 0.085 m > 로봇 몸체·바퀴 윗면 0.060 m·들기 판 내림 윗면 0.074 m, #542)
       pallet_bolt_b (1.0, 0.8), pallet_nut (1.0, −0.8): 옆 파레트(들고 지나갈 때 닿지 않는지 볼 것)
       charging_station (−1.0, 0): 로봇이 −x로 1.0 m 물러나면 패드 가운데. 기둥은 −x 쪽
     파레트·충전소 모델은 scripts/pallet_sdf.py·simulation/models/charging_station. 렌더 부담을 줄이려고 카메라는 없다.

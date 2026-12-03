@@ -2,7 +2,9 @@
 
 발행    battery_state  sensor_msgs/BatteryState (TRANSIENT_LOCAL, percentage 0~1)
         battery_low    std_msgs/Bool (TRANSIENT_LOCAL, 낮음·회복 두 기준 히스테리시스)
-구독    odom           nav_msgs/Odometry (주행 거리·속도·충전소 거리. 충전소 좌표도 odom 기준 — 가안)
+구독    odom           nav_msgs/Odometry (주행 거리·속도. charger_pose_source odom이면 충전소 거리도)
+        amcl_pose      geometry_msgs/PoseWithCovarianceStamped (map, 충전소 거리. charger_pose_source amcl일 때,
+                       토픽 이름은 pose_topic, QoS는 연결부와 같은 RELIABLE·TRANSIENT_LOCAL 깊이 1, #562)
 서비스  battery/start_charging  std_srvs/Trigger  (VDA startCharging)
         battery/stop_charging   std_srvs/Trigger  (VDA stopCharging)
 
@@ -14,6 +16,7 @@ from __future__ import annotations
 import math
 
 import rclpy
+from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
@@ -49,13 +52,18 @@ class BatteryNode(Node):
         for name, value in defaults.__dict__.items():
             self.declare_parameter(name, value)
         self.declare_parameter('publish_rate_hz', 2.0)      # 미정(참고값, ts_power)
-        cfg = BatteryConfig(**{k: float(self.get_parameter(k).value) for k in defaults.__dict__})
+        self.declare_parameter('pose_topic', 'amcl_pose')   # 연결부 pose_topic과 같은 기본값
+        # 기본값의 형(실수·문자열)대로 읽는다(charger_pose_source만 문자열)
+        cfg = BatteryConfig(**{k: type(v)(self.get_parameter(k).value) for k, v in defaults.__dict__.items()})
         self._tracker = BatteryTracker(cfg)
 
         # 2) 입출력
         self._pub_state = self.create_publisher(BatteryState, 'battery_state', LATCHED)
         self._pub_low = self.create_publisher(Bool, 'battery_low', LATCHED)
         self.create_subscription(Odometry, 'odom', self._on_odom, qos_profile_sensor_data)
+        if cfg.charger_pose_source == 'amcl':
+            self.create_subscription(PoseWithCovarianceStamped, str(self.get_parameter('pose_topic').value),
+                                     self._on_pose, LATCHED)
         self.create_service(Trigger, 'battery/start_charging', self._on_start)
         self.create_service(Trigger, 'battery/stop_charging', self._on_stop)
 
@@ -66,12 +74,17 @@ class BatteryNode(Node):
         if rate <= 0:
             raise ValueError('publish_rate_hz는 0보다 커야 함')
         self.create_timer(1.0 / rate, self._on_timer)
-        self.get_logger().info(f'배터리 노드 시작: {cfg.initial_percent:.1f}%')
+        self.get_logger().info(f'배터리 노드 시작: {cfg.initial_percent:.1f}%, 충전소 거리 {cfg.charger_pose_source} 기준')
 
     def _on_odom(self, msg: Odometry) -> None:
         """오도메트리 → 주행 거리·속도·위치."""
         p, v = msg.pose.pose.position, msg.twist.twist.linear
         self._tracker.on_odom(p.x, p.y, math.hypot(v.x, v.y))
+
+    def _on_pose(self, msg: PoseWithCovarianceStamped) -> None:
+        """지도 위치(amcl) → 충전소 거리."""
+        p = msg.pose.pose.position
+        self._tracker.on_map_pose(p.x, p.y)
 
     def _on_timer(self) -> None:
         """시간을 흘려 잔량을 갱신하고 발행한다."""
