@@ -1,0 +1,54 @@
+import json
+from pathlib import Path
+
+from eyetoarm.gui.logistics import LogisticsDisplay
+
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "protocol" / "examples" / "agent_status"
+
+
+def status_with_robot(**updates):
+    status = json.loads((EXAMPLES / "status_running.json").read_text(encoding="utf-8"))
+    status["robots"][0].update(updates)
+    return status
+
+
+def robot_line(**updates):
+    return LogisticsDisplay.from_status(status_with_robot(**updates)).robots[0]
+
+
+def test_stale_robot_does_not_claim_current_motion_or_pose():
+    line = robot_line(stale=True)
+    assert "오래된 상태" in line
+    assert "주행 상태 미확인" in line
+    assert "마지막 위치(현재 위치 아님)" in line
+    assert "주행 중" not in line
+    assert "위치 (0.19, -0.50)" not in line
+
+
+def test_disconnected_robot_does_not_claim_motion_or_order_active():
+    line = robot_line(connection="CONNECTION_BROKEN", stale=False)
+    assert "연결 끊김" in line
+    assert "주행 상태 미확인" in line
+    assert "주문 상태 미확인" in line
+    assert "주행 중" not in line
+    assert "주문 T3#1" not in line
+
+
+def test_unlocalized_robot_and_unknown_connection_are_explicit():
+    line = robot_line(connection="MYSTERY", localized=False, stale=False)
+    assert "연결 상태 미확인(MYSTERY)" in line
+    assert "위치 미확정" in line
+
+
+def test_invalid_battery_and_unpaired_error_levels_do_not_break_display():
+    line = robot_line(state_of_charge=101, error_types=["NODE_UNREACHABLE", "CUSTOM"],
+                      error_levels=["WARNING"], stale=False)
+    assert "배터리 미확인" in line
+    assert "NODE_UNREACHABLE (WARNING), CUSTOM" in line
+
+
+def test_robot_missing_from_status_is_reported_by_empty_robot_list():
+    status = json.loads((EXAMPLES / "status_running.json").read_text(encoding="utf-8"))
+    status["robots"] = []
+    assert LogisticsDisplay.from_status(status).robots == ()

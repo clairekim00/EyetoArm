@@ -195,6 +195,44 @@ def test_connection_broken_makes_robot_offline(robot_world):
     assert availability(robot_world, 'amr_1', 2, Params()) == Avail.OFFLINE
 
 
+def test_vda_error_disconnect_and_reconnect_are_reflected_in_status(robot_world):
+    from central_agent.core import AgentCore
+
+    core = AgentCore(load_config(CONFIG_DIR), robot_world)
+    state_topic = 'vda5050/v3/eyetoarm/amr_1/state'
+    connection_topic = 'vda5050/v3/eyetoarm/amr_1/connection'
+
+    first = state('T3#1', 'n_cell_bolt_a', soc=0.72)
+    assert core.on_vda(state_topic, first, SEC) == ''
+
+    rejected = state('T3#1', 'n_drain')
+    del rejected['mobileRobotPosition']['x']
+    problem = core.on_vda(state_topic, rejected, 2 * SEC)
+    assert problem.startswith('VDA 메시지 버림: state: 형식이 틀림')
+    robot = core.status(4 * SEC + 1, 0)['robots'][0]
+    assert (robot['order_id'], robot['last_node_id'], robot['x'], robot['stale']) == \
+        ('T3#1', 'n_cell_bolt_a', 1.0, True)
+
+    error = amr_vm.make_error('NODE_UNREACHABLE', 'WARNING', 'navigation',
+                              [('orderId', 'T3#1')])
+    faulted = state('T3#1', 'n_cell_bolt_a', errors=[error])
+    assert core.on_vda(state_topic, faulted, 5 * SEC) == ''
+    robot = core.status(5 * SEC, 0)['robots'][0]
+    assert robot['error_types'] == ['NODE_UNREACHABLE']
+    assert robot['error_levels'] == ['WARNING']
+
+    broken = amr_vm.build_connection(1, TS, BASE, 'CONNECTION_BROKEN')
+    assert core.on_vda(connection_topic, broken, 6 * SEC) == ''
+    assert core.status(6 * SEC, 0)['robots'][0]['connection'] == 'CONNECTION_BROKEN'
+
+    recovered = state('T3#1', 'n_drain', soc=0.68)
+    assert core.on_vda(state_topic, recovered, 7 * SEC) == ''
+    robot = core.status(7 * SEC, 0)['robots'][0]
+    assert (robot['connection'], robot['order_id'], robot['last_node_id'], robot['stale']) == \
+        ('ONLINE', 'T3#1', 'n_drain', False)
+    assert robot['error_types'] == robot['error_levels'] == []
+
+
 def test_move_pallet_success_flow(robot_world):
     w = robot_world
     t = sent(w, move())

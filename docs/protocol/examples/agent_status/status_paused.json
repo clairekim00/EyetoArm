@@ -10,7 +10,8 @@
     {"serial": "amr_1", "connection": "ONLINE", "order_id": "T3#1", "order_update_id": 0,
      "last_node_id": "CELL_1", "driving": false, "x": 0.19, "y": -0.5, "theta": 1.57,
      "map_id": "sort_classroom_v0", "localized": true, "stale": false,
-     "state_of_charge": 86.0, "charging": false, "estop": false, "last_seen_ns": 412000000000}
+     "state_of_charge": 86.0, "charging": false, "estop": false,
+     "error_types": [], "error_levels": [], "last_seen_ns": 412000000000}
   ],
   "tasks": [
     {

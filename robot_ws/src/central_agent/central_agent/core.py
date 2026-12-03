@@ -531,7 +531,10 @@ class AgentCore:
                 'localized': robot.localized,
                 'stale': robot.is_stale(now_ns, self.params.stale_ns),
                 'state_of_charge': robot.soc, 'charging': robot.charging,
-                'estop': robot.estop, 'last_seen_ns': robot.last_seen_ns or 0}
+                'estop': robot.estop,
+                'error_types': [error_type for error_type, _ in robot.errors],
+                'error_levels': [error_level for _, error_level in robot.errors],
+                'last_seen_ns': robot.last_seen_ns or 0}
 
     def _pallet(self, p) -> dict:
         th = self.world.thresholds[p.part_class]
