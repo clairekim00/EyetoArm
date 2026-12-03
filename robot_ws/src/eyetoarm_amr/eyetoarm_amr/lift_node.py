@@ -7,7 +7,7 @@
         pallet/<p>/detach  std_msgs/Empty
 구독    pallet/<p>/state   std_msgs/String (DetachableJoint output_topic: attached·detached)
 공통:
-발행    lift/cmd_pos       std_msgs/Float64 (0~0.03 m)
+발행    lift/cmd_pos       std_msgs/Float64 (0~0.05 m)
         lift/load_state    std_msgs/String JSON {"attached", "pallet_id", "lifted"} (TRANSIENT_LOCAL, lifted = 올림 확인 뒤 true)
 구독    joint_states       sensor_msgs/JointState (lift_joint 위치)
 
