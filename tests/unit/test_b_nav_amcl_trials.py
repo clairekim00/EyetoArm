@@ -86,6 +86,22 @@ class AmclAccuracyTest(unittest.TestCase):
         self.assertEqual((row["tf_dist_mm"], row["amcl_dist_mm"]), (5.0, 100.0))
         self.assertIsNone(am.sample_row((0, 0, 0), (0, 0, 0), False)["tf_dist_mm"])
 
+    def test_still_needs_low_speed_and_small_window_motion(self):
+        # #306-1: 정답을 읽는 동안(앞·뒤 TF 사이) 움직였으면 속도가 작아도 멈춤 아님
+        self.assertTrue(am.is_still((0.0, 0.0), (0.005, 0.01), am.window_motion((0, 0, 0), (0.001, 0, 0))))
+        self.assertFalse(am.is_still((0.0, 0.0), (0.0, 0.0), am.window_motion((0, 0, 0), (0.005, 0, 0))))
+        self.assertFalse(am.is_still((0.0, 0.0), (0.0, 0.0), am.window_motion((0, 0, 0), (0, 0, math.radians(1)))))
+        self.assertFalse(am.is_still((0.0, 0.0), (0.0, 1.5), None))      # 뒤 속도가 큼(회전 중)
+        self.assertFalse(am.is_still(None, (0.0, 0.0), None))            # odom 못 받음
+        self.assertTrue(am.is_still((0.0, 0.0), (0.0, 0.0), None))       # TF 없으면 속도만
+        mm, deg = am.window_motion((0, 0, math.pi - 0.01), (0.003, 0.004, -math.pi + 0.01))
+        self.assertAlmostEqual(mm, 5.0)
+        self.assertAlmostEqual(deg, math.degrees(0.02))                  # ±π 넘어도 짧은 쪽
+
+    def test_stamp_age(self):
+        self.assertAlmostEqual(gt.stamp_age_s(3_500_000_000, 3_000_000_000), 0.5)
+        self.assertIsNone(gt.stamp_age_s(0, 3_000_000_000))              # sim 시계 아직 0
+
     def test_summary_splits_still(self):
         rows = [am.sample_row((0, 0, 0), (0.01, 0, 0), True), am.sample_row((0, 0, 0), (0.2, 0, 0), False)]
         text = am.summarize(rows)

@@ -3,6 +3,8 @@ import importlib.util
 import math
 import tempfile
 import unittest
+from unittest import mock
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +59,7 @@ class CorridorTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_corridor_fits_empty_not_carrying(self):
+    def test_corridor_fits_empty_and_carrying(self):
         grid, names = lc.occupancy(self.world, 0.08, "visual", self.bounds)
         self.assertEqual(names, ["wall_a", "wall_b"])            # 공중 상자 shelf는 안 걸림
         nodes = {"A": (-1.5, 0.0), "B": (1.5, 0.0)}
@@ -71,6 +73,87 @@ class CorridorTest(unittest.TestCase):
     def test_collision_only_sees_collision_elements(self):
         _, names = lc.occupancy(self.world, 0.08, "collision", self.bounds)
         self.assertEqual(names, ["wall_a"])
+
+
+class Issue307Test(unittest.TestCase):
+    """#307: 장애물이 빠져 여유가 말없이 넓어지는 경로들."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def world(self, body):
+        w = self.dir / "w.sdf"
+        w.write_text(f'<?xml version="1.0"?><sdf version="1.9"><world name="t">{body}</world></sdf>')
+        return w
+
+    def test_float32_top_at_slice_height_is_kept(self):
+        # 윗면 z = float32(0.08) = 0.0799999982 — 예전에는 da·db < 0도 da == 0도 아니라 빠짐
+        z = float(np.float32(0.08))
+        tri = np.array([[[0, 0, 0], [1, 0, z], [0, 1, z]]], float)
+        self.assertEqual(len(lc.slice_mesh(tri, np.eye(4), np.ones(3), 0.08)), 1)
+
+    def test_mesh_section_is_filled(self):
+        # 가운데가 막힌 정사각 고리 단면(속 빈 테두리만 그리면 안쪽이 빈 칸이 됨)
+        segs = [((-0.5, -0.5), (0.5, -0.5)), ((0.5, -0.5), (0.5, 0.5)), ((0.5, 0.5), (-0.5, 0.5)), ((-0.5, 0.5), (-0.5, -0.5))]
+        grid = lc.fill_closed(segs, (41, 41), lambda p: [int(round((p[0] + 1) / lc.RES)), int(round((p[1] + 1) / lc.RES))])
+        self.assertEqual(grid[20, 20], 255)        # 가운데 (0, 0)
+        self.assertEqual(grid[2, 2], 0)            # 바깥 (−0.9, −0.9)
+
+    def test_unreadable_shape_warns_and_marks_unchecked(self):
+        w = self.world('<model name="ball"><static>true</static><link name="l"><pose>0 0 0.08 0 0 0</pose>'
+                       '<visual name="v"><geometry><sphere><radius>0.1</radius></sphere></geometry></visual></link></model>'
+                       '<model name="deco"><static>true</static><link name="l"><visual name="v"><geometry>'
+                       '<mesh><uri>model://no_such_model/meshes/x.dae</uri></mesh></geometry></visual></link></model>'
+                       '<include><uri>model://no_such_model</uri></include>')
+        warnings = []
+        grid, names = lc.occupancy(w, 0.08, "visual", (-1, -1, 1, 1), warnings)
+        self.assertEqual(names, [])
+        self.assertEqual(len(warnings), 3)
+        rows, turns, _ = lc.analyse(grid, (-1, -1, 1, 1), {"A": (-0.5, 0), "B": (0.5, 0)}, edges=[("A", "B")],
+                                    unchecked=True)
+        self.assertEqual(rows[0]["empty"], lc.UNCHECKED)
+        self.assertEqual(lc.judge(0.0, 0.2, unchecked=True), "막힘")     # 좁다는 판정은 그대로
+
+    def test_include_without_pose_keeps_model_pose(self):
+        mdir = self.dir / "_b_test_pose_model"     # 임시 모델 폴더를 model:// 뿌리로
+        mdir.mkdir()
+        self.enterContext(mock.patch.object(lc, "MODELS", self.dir))
+        (mdir / "model.config").write_text("<model><sdf>other.sdf</sdf></model>")    # model.sdf 아닌 이름
+        (mdir / "other.sdf").write_text(
+            '<sdf version="1.9"><model name="m"><pose>0.5 0 0 0 0 0</pose><link name="l"><visual name="v">'
+            '<geometry><box><size>0.1 0.1 0.2</size></box></geometry></visual></link></model></sdf>')
+        s = lc.Slicer(0.08, "visual")
+        s.include(ET.fromstring("<include><uri>model://_b_test_pose_model</uri></include>"), np.eye(4))
+        self.assertAlmostEqual(s.polys[0].mean(axis=0)[0], 0.5, places=6)          # 모델 pose 유지
+        s = lc.Slicer(0.08, "visual")
+        s.include(ET.fromstring("<include><uri>model://_b_test_pose_model</uri><pose>2 0 0 0 0 0</pose></include>"),
+                  np.eye(4))
+        self.assertAlmostEqual(s.polys[0].mean(axis=0)[0], 2.0, places=6)          # include pose가 대신함
+        self.assertEqual(s.skipped, [])
+
+    def test_pose_degrees_and_relative_to(self):
+        el = ET.fromstring('<link><pose degrees="true">0 0 0 0 0 90</pose></link>')
+        self.assertAlmostEqual(lc.child_pose(el)[1, 0], 1.0, places=6)            # 90° → x축이 +y
+        warn = []
+        lc.child_pose(ET.fromstring('<link name="l"><pose relative_to="x">0 0 0 0 0 0</pose></link>'), warn)
+        self.assertEqual(len(warn), 1)
+
+    def test_cylinder_polygon_covers_circle(self):
+        poly = lc.slice_convex(*lc.cyl_solid(0.1, 0.2, np.eye(4)), 0.0)
+        # 외접 16각형: 변의 가운데(가장 가까운 곳)까지 거리가 반지름 이상
+        mids = (poly + np.roll(poly, 1, axis=0)) / 2
+        self.assertGreaterEqual(np.linalg.norm(mids, axis=1).min(), 0.1 - 1e-9)
+
+    def test_empty_walls_in_layout(self):
+        y = self.dir / "layout.yaml"
+        y.write_text("walls:\nslots:\n")
+        nodes, bounds = lc.load_nodes(y)
+        self.assertEqual(nodes, {})
+        self.assertEqual(bounds, (-9, -7, 3, 7))
 
 
 class ClassroomTest(unittest.TestCase):

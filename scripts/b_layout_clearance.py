@@ -11,6 +11,8 @@
       파레트 든 직진  = 윗판 반폭 0.24 + footprint_padding
       제자리 회전     = 외접 반지름(빈 √(0.20²+0.15²), 든 √2·0.24) + footprint_padding (회전 node에서만)
   - 격자 0.05 m라 ±0.025 m 오차가 있음. 0.03 m 안쪽 차이는 「경계」로 표시.
+  - 못 읽는 형상(STL 아닌 메시·없는 파일·model:// 밖 URI·sphere 등)이나 `relative_to` 자세가 하나라도 있으면
+    경고로 모두 적고, 「OK」를 「확인 못 함」으로 바꿈(빠진 장애물 옆 길이 넓게 보일 수 있어서, #307).
   - 길(EDGES)은 layout.yaml 주석의 이어지는 길을 옮긴 것. D graph.yaml(12/4)이 나오면 거기서 읽도록 바꿈.
 
     python3 scripts/b_layout_clearance.py                       # 강의실 월드 + layout.yaml, 표 출력
@@ -38,6 +40,8 @@ PADDING = 0.015
 BODY_HALF = (0.20, 0.15)
 PALLET_HALF = (0.24, 0.24)
 MARGIN_WARN = 0.03
+EPS = 1e-6           # m — STL은 float32라 높이 0.08이 0.0799999982가 됨(#307-1)
+UNCHECKED = "확인 못 함"
 
 # layout.yaml v0 주석 「이어지는 길」 (D 제안). (from, to, 회전하는 node인가)
 EDGES = [
@@ -52,9 +56,11 @@ TURN_NODES = {"TP_CELL_1", "TP_CELL_2", "AISLE_R_B", "AISLE_L_B", "AISLE_M_B", "
 
 
 # ---------- 자세 ----------
-def pose_T(text):
+def pose_T(text, degrees=False):
     v = [float(t) for t in (text or "0 0 0 0 0 0").split()]
     x, y, z, r, p, w = v + [0.0] * (6 - len(v))
+    if degrees:
+        r, p, w = (math.radians(a) for a in (r, p, w))
     cr, sr, cp, sp, cw, sw = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(w), math.sin(w)
     T = np.eye(4)
     T[:3, :3] = [[cw * cp, cw * sp * sr - sw * cr, cw * sp * cr + sw * sr],
@@ -64,9 +70,14 @@ def pose_T(text):
     return T
 
 
-def child_pose(el):
+def child_pose(el, warn=None):
+    """el의 <pose> → 4×4. degrees="true"는 바꿔 읽음. relative_to는 따르지 않고(부모 기준으로 읽음) warn에 적음."""
     p = el.find("pose")
-    return pose_T(p.text if p is not None else None)
+    if p is None:
+        return pose_T(None)
+    if p.get("relative_to") and warn is not None:
+        warn.append(f"{el.tag} {el.get('name')}: pose relative_to={p.get('relative_to')!r}는 부모 기준으로 읽음")
+    return pose_T(p.text, degrees=(p.get("degrees", "false").strip().lower() == "true"))
 
 
 # ---------- 자르기 ----------
@@ -90,7 +101,8 @@ def box_solid(size, T):
 
 
 def cyl_solid(r, length, T, n=16):
-    ring = [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    R = r / math.cos(math.pi / n)        # 외접 다각형 — 원을 다 덮음(내접이면 반지름이 약 2% 작아 여유가 넓게 나옴)
+    ring = [(R * math.cos(2 * math.pi * k / n), R * math.sin(2 * math.pi * k / n)) for k in range(n)]
     c = np.array([[x, y, zz, 1] for zz in (-length / 2, length / 2) for x, y in ring])
     verts = (T @ c.T).T[:, :3]
     edges = [(k, (k + 1) % n) for k in range(n)] + [(n + k, n + (k + 1) % n) for k in range(n)] + \
@@ -116,6 +128,7 @@ def slice_mesh(tris, T, scale, z):
     segs = []
     for tri in v:
         d = tri[:, 2] - z
+        d[np.abs(d) < EPS] = 0.0           # 평면과 EPS 안 = 평면 위(윗면이 자르는 높이와 같은 물체도 잡음)
         pts = []
         for i in range(3):
             a, b, da, db = tri[i], tri[(i + 1) % 3], d[i], d[(i + 1) % 3]
@@ -129,38 +142,53 @@ def slice_mesh(tris, T, scale, z):
 
 
 def resolve_uri(uri):
-    m = re.match(r"model://([^/]+)(/.*)?", uri)
+    """model://이름[/경로] → 파일. 경로가 없으면 model.config의 <sdf>(없으면 model.sdf). model:// 밖이면 None."""
+    m = re.match(r"model://([^/]+)(/.*)?", uri.strip())
     if not m:
         return None
-    return MODELS / m.group(1) / (m.group(2) or "/model.sdf").lstrip("/")
+    base = MODELS / m.group(1)
+    if m.group(2) and m.group(2) != "/":
+        return base / m.group(2).lstrip("/")
+    cfg = base / "model.config"
+    if cfg.exists():
+        sdf = ET.parse(cfg).getroot().findtext("sdf")
+        if sdf and sdf.strip():
+            return base / sdf.strip()
+    return base / "model.sdf"
 
 
 class Slicer:
     def __init__(self, z, geom):
         self.z, self.geom = z, geom
-        self.polys, self.segs, self.names = [], [], []
+        self.polys, self.meshes, self.names = [], [], []
+        self.skipped = []     # 못 읽고 건너뛴 형상·따르지 않은 자세 (경고)
 
     def model(self, el, T, name):
-        T = T @ child_pose(el)
+        T = T @ child_pose(el, self.skipped)
         for link in el.findall("link"):
-            TL = T @ child_pose(link)
+            TL = T @ child_pose(link, self.skipped)
             for g in link.findall(self.geom):
-                self.geometry(g.find("geometry"), TL @ child_pose(g), name)
+                self.geometry(g.find("geometry"), TL @ child_pose(g, self.skipped), name)
         for sub in el.findall("model"):
             self.model(sub, T, name)
         for inc in el.findall("include"):
             self.include(inc, T)
 
     def include(self, inc, T):
-        path = resolve_uri(inc.findtext("uri", ""))
+        uri = inc.findtext("uri", "")
+        path = resolve_uri(uri)
         if path is None or not path.exists():
+            self.skipped.append(f"include {inc.findtext('name') or uri}: 모델 파일 못 찾음({uri})")
             return
         m = ET.parse(path).getroot().find("model")
+        if m is None:
+            self.skipped.append(f"include {inc.findtext('name') or uri}: {path.name}에 <model> 없음")
+            return
         name = inc.findtext("name") or m.get("name")
-        Ti = T @ child_pose(inc)
-        # include의 pose가 모델 자체 pose를 대신함
+        Ti = T @ child_pose(inc, self.skipped)
+        # include에 pose가 있을 때만 모델 자체 pose를 대신함(SDF 규칙). 없으면 모델 pose를 include 원점 기준으로 씀
         m_pose = m.find("pose")
-        if m_pose is not None:
+        if inc.find("pose") is not None and m_pose is not None:
             m.remove(m_pose)
         self.model(m, Ti, name)
 
@@ -175,23 +203,42 @@ class Slicer:
             poly = slice_convex(*cyl_solid(float(c.findtext("radius")), float(c.findtext("length")), T), self.z)
         elif g.find("mesh") is not None:
             mesh = g.find("mesh")
-            path = resolve_uri(mesh.findtext("uri", ""))
+            uri = mesh.findtext("uri", "")
+            path = resolve_uri(uri)
             if path is None or not path.exists() or path.suffix.lower() != ".stl":
+                why = "model:// 밖 URI" if path is None else ("파일 없음" if not path.exists() else "STL 아님")
+                self.skipped.append(f"{name}: 메시 {uri} ({why})")
                 return
             sc = [float(v) for v in (mesh.findtext("scale") or "1 1 1").split()]
             segs = slice_mesh(read_stl(path), T, np.array(sc), self.z)
             if segs:
-                self.segs += segs
+                self.meshes.append(segs)
                 self.names.append(name)
             return
         else:
+            kinds = [c.tag for c in g]
+            if kinds == ["plane"]:
+                return        # 바닥 평면(높이 0, 라이다 평면에 안 걸림)
+            self.skipped.append(f"{name}: 형상 {','.join(kinds) or '빈 값'} 못 읽음")
             return
         if poly is not None:
             self.polys.append(poly)
             self.names.append(name)
 
 
-def occupancy(world, z, geom, bounds):
+def fill_closed(segs, shape, px):
+    """메시 단면 선분 → 닫힌 윤곽 안까지 채운 칸(uint8). 바깥에서 4-이웃으로 물을 채워 안 닿는 칸 = 선 또는 안쪽."""
+    lines = np.zeros(shape, np.uint8)
+    for a, b in segs:
+        cv2.line(lines, tuple(px(a)), tuple(px(b)), 255, 1)      # 8-이웃 선이라 4-이웃 채움이 새지 않음
+    pad = np.pad(lines, 1)                                         # 테두리 바깥 한 칸에서 시작
+    mask = np.zeros((pad.shape[0] + 2, pad.shape[1] + 2), np.uint8)
+    cv2.floodFill(pad, mask, (0, 0), 128)
+    return np.where(pad[1:-1, 1:-1] == 128, 0, 255).astype(np.uint8)
+
+
+def occupancy(world, z, geom, bounds, warnings=None):
+    """월드 → (격자, 걸린 모델 이름). warnings 목록을 주면 건너뛴 형상·자세 경고를 넣음."""
     root = ET.parse(world).getroot()
     w = root.find("world")
     s = Slicer(z, geom)
@@ -208,8 +255,10 @@ def occupancy(world, z, geom, bounds):
     for poly in s.polys:
         hull = cv2.convexHull(np.array([px(p) for p in poly], np.int32))
         cv2.fillConvexPoly(grid, hull, 255)
-    for a, b in s.segs:
-        cv2.line(grid, tuple(px(a)), tuple(px(b)), 255, 1)
+    for segs in s.meshes:
+        grid |= fill_closed(segs, grid.shape, px)
+    if warnings is not None:
+        warnings += s.skipped
     return grid, sorted(set(s.names))
 
 
@@ -217,16 +266,16 @@ def occupancy(world, z, geom, bounds):
 def load_nodes(layout):
     d = yaml.safe_load(Path(layout).read_text())
     nodes = {}
-    for s in d.get("slots", []):
+    for s in d.get("slots") or []:
         nodes[s["slot_id"]] = (s["pose"]["x"], s["pose"]["y"])
-    for a in d.get("approach_points", []):
+    for a in d.get("approach_points") or []:
         nodes[a["node_id"]] = (a["pose"]["x"], a["pose"]["y"])
-    for a in d.get("aisle_nodes", []):
+    for a in d.get("aisle_nodes") or []:
         nodes[a["node_id"]] = (a["x"], a["y"])
     sp = d.get("mapping_start_pose")
     if sp:
         nodes["START"] = (sp["x"], sp["y"])
-    w = d.get("walls", {}).get("inner_m")
+    w = (d.get("walls") or {}).get("inner_m")
     bounds = (w["x_min"] - 0.3, w["y_min"] - 0.3, w["x_max"] + 0.3, w["y_max"] + 0.3) if w else (-9, -7, 3, 7)
     return nodes, bounds
 
@@ -237,16 +286,18 @@ def required():
     return straight, turn
 
 
-def judge(clear, need):
+def judge(clear, need, unchecked=False):
+    """unchecked: 못 읽은 형상이 있음 → 넓다는 판정(OK)은 믿을 수 없어 「확인 못 함」. 경계·막힘은 그대로(더 나빠질 뿐)."""
     if clear >= need + MARGIN_WARN:
-        return "OK"
+        return UNCHECKED if unchecked else "OK"
     return "경계" if clear >= need - MARGIN_WARN else "막힘"
 
 
-def analyse(grid, bounds, nodes, edges=EDGES):
+def analyse(grid, bounds, nodes, edges=EDGES, unchecked=False):
     x0, y0 = bounds[0], bounds[1]
     free = np.where(grid > 0, 0, 255).astype(np.uint8)
-    dist = cv2.distanceTransform(free, cv2.DIST_L2, 5) * RES      # 칸 가운데 → 가장 가까운 점유 칸 가운데
+    # 칸 가운데 → 가장 가까운 점유 칸 가운데. 정확한 유클리드 거리(5×5 근사는 대각선 쪽을 넓게 봄)
+    dist = cv2.distanceTransform(free, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) * RES
 
     def at(p):
         i, j = int(round((p[1] - y0) / RES)), int(round((p[0] - x0) / RES))
@@ -266,13 +317,13 @@ def analyse(grid, bounds, nodes, edges=EDGES):
         k = int(np.argmin(cl))
         rows.append({"edge": f"{a}→{b}", "len_m": round(float(np.linalg.norm(pb - pa)), 2),
                      "min_clear_m": round(cl[k], 3), "where": tuple(round(float(v), 2) for v in samples[k]),
-                     "empty": judge(cl[k], straight["빈"]), "carry": judge(cl[k], straight["든"])})
+                     "empty": judge(cl[k], straight["빈"], unchecked), "carry": judge(cl[k], straight["든"], unchecked)})
     turns = []
     for name in sorted(TURN_NODES):
         if name in nodes:
             c = at(np.array(nodes[name]))
             turns.append({"node": name, "clear_m": round(c, 3),
-                          "empty": judge(c, turn["빈"]), "carry": judge(c, turn["든"])})
+                          "empty": judge(c, turn["빈"], unchecked), "carry": judge(c, turn["든"], unchecked)})
     return rows, turns, dist
 
 
@@ -285,10 +336,16 @@ def main(argv=None):
     ap.add_argument("--png", help="격자·길 그림 저장 경로")
     a = ap.parse_args(argv)
     nodes, bounds = load_nodes(a.layout)
-    grid, names = occupancy(a.world, a.z, a.geom, bounds)
-    rows, turns, _ = analyse(grid, bounds, nodes)
+    warnings = []
+    grid, names = occupancy(a.world, a.z, a.geom, bounds, warnings)
+    rows, turns, _ = analyse(grid, bounds, nodes, unchecked=bool(warnings))
     straight, turn = required()
     print(f"자른 높이 {a.z} m, {a.geom}, 격자 {RES} m. 걸린 모델: {', '.join(names)}")
+    if warnings:
+        print(f"경고 {len(warnings)}건 — 아래 형상은 빠졌거나 자세가 다를 수 있어 「OK」를 「{UNCHECKED}」로 바꿈:",
+              file=sys.stderr)
+        for w in warnings:
+            print(f"  {w}", file=sys.stderr)
     print(f"필요 여유: 직진 빈 {straight['빈']:.3f} / 든 {straight['든']:.3f} m, "
           f"회전 빈 {turn['빈']:.3f} / 든 {turn['든']:.3f} m (±{MARGIN_WARN} m는 경계)")
     for r in rows:
@@ -309,7 +366,7 @@ def main(argv=None):
         for r, (ea, eb) in zip(rows, EDGES):
             if r.get("missing"):
                 continue
-            col = {"OK": (0, 160, 0), "경계": (0, 160, 255), "막힘": (0, 0, 255)}[r["carry"]]
+            col = {"OK": (0, 160, 0), UNCHECKED: (160, 160, 160), "경계": (0, 160, 255), "막힘": (0, 0, 255)}[r["carry"]]
             cv2.line(img, px(nodes[ea]), px(nodes[eb]), col, 1)
         img = cv2.flip(img, 0)                                     # 위 = +y
         cv2.imwrite(a.png, cv2.resize(img, None, fx=4, fy=4, interpolation=cv2.INTER_NEAREST))
