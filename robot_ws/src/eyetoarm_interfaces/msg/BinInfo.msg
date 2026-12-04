@@ -1,4 +1,4 @@
-# The bin on one pallet in the E pallet registry (E -> screen, inside PalletInfo). E design 4.4. DRAFT.
+# One bin on a pallet in the E pallet registry (E -> screen, inside PalletInfo.bins). E design 4.4. DRAFT.
 # The screen reads counts from here, not from the C BinCount topic (proposal EC-03).
 
 string bin_id                    # <pallet_id>/<gazebo bin model>
