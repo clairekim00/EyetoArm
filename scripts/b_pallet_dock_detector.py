@@ -3,12 +3,14 @@
 B 상세설계 §4.1 2번(정렬 확인), D 지도·좌표 상세설계 §6.4 ①(도킹 마지막 정렬은 파레트 인식 기준 — B 동의 2026-12-02).
 opennav_docking의 SimpleNonChargingDock이 `use_external_detection_pose: true`일 때 읽는 토픽으로 낸다.
 
-입력   /amr1/scan                 sensor_msgs/LaserScan (앞쪽 −90°~+90°, lidar_link)
+입력   /amr1/scan                 sensor_msgs/LaserScan (앞쪽 −90°~+90°, lidar_link). --scan으로 바꿈(B-19 ②, 기본 scan)
 출력   /amr1/detected_dock_pose   geometry_msgs/PoseStamped (lidar_link 기준 파레트 가운데, 방향 = 로봇이 들어갈 방향)
        → 도킹 서버가 fixed_frame(odom)으로 바꿔 씀. 도킹 목표 = 파레트 가운데에 base_link(D §6.3)
 
 찾는 법
   1. 스캔 점을 이웃 거리로 묶고 폭이 좁은 덩어리(다리 0.03 m)만 다리 후보로 둠
+     폭이 넓은 덩어리는 그 안의 뒤 면 직선(팔 받침 등)을 빼고 그 앞에 선 좁은 조각을 다리 후보로 둠(B-16: 받침 면이
+     뒤 다리 뒤 1 cm면 다리와 한 덩어리로 묶여 빠졌음, tests/unit/test_b_pallet_dock_detector.py)
   2. 두 후보 사이가 다리 중심 간격 0.45 m(A 파레트: 다리 중심 ±0.225 m, BA-03)에 가까운 짝을 찾음
   3. 짝의 가운데에서 로봇 앞쪽 법선 방향으로 ±0.225 m → 앞 다리 짝이면 +, 뒤 다리 짝이면 − 가 파레트 가운데
      (로봇은 파레트에 앞으로만 들어감, D §6.1. 「로봇에서 먼 쪽」으로 정하면 뒤 다리가 라이다 바로 앞일 때 뒤집힘 — #275)
@@ -46,7 +48,9 @@ CLUSTER_GAP_M = 0.05         # 이웃 점을 한 덩어리로 묶는 거리 상�
 CLUSTER_GAP_MIN_M = 0.02     # 이웃 점 묶는 거리 = max(이 값, 거리 × 광선 각 × CLUSTER_GAP_RAYS), 상한 CLUSTER_GAP_M.
 CLUSTER_GAP_RAYS = 3.0       # 같은 다리 안 이웃 점 간격은 거리 × 광선 각(0.45 m에서 약 0.008 m). 이웃 파레트 다리가
                              # 7 cm 옆이면 빈 광선 없이 0.047 m 떨어져 찍혀 고정 0.05 m로는 한 덩어리가 됨(#274, Gazebo 녹화로 확인)
-MAX_RANGE_M = 2.0            # 이보다 먼 점은 보지 않음(준비 자세 0.65 m 앞이면 충분, 가안)
+BACK_LINE_TOL_M = 0.006      # 넓은 덩어리에서 뒤 면(받침) 직선 위로 보는 거리(가안: 스캔 잡음보다 크고 다리 두께 0.03 m보다 충분히 작게, B-16)
+BACK_LINE_MIN_PTS = 5        # 뒤 면 직선으로 볼 최소 점 수(가안)
+MAX_RANGE_M = 2.0           # 이보다 먼 점은 보지 않음(준비 자세 0.65 m 앞이면 충분, 가안)
 MAX_FIRST_ANGLE_RAD = math.radians(35)   # 첫 추정: 파레트 방향이 로봇 앞에서 이 각도 안(가안, 거르기만)
 FIRST_MIN_X_M = 0.2          # 첫 추정: 파레트 가운데가 라이다 앞 이 거리~FIRST_MAX_X_M 안(가안). 멀리서 미리 잡지 않게(#274)
 STILL_V_MPS = 0.01           # 첫 추정은 로봇이 멈춰 있을 때만(준비 자세 도착 뒤). 이동 중에 옆 파레트를 미리 잡아
@@ -96,9 +100,50 @@ def leg_candidates(pts, angle_inc=math.radians(1.0)):
     out = []
     for g in groups:
         g = np.asarray(g)[:, :2]
-        if np.hypot(*(g[-1] - g[0])) <= LEG_MAX_WIDTH_M:
-            c = g.mean(axis=0)
+        pieces = [g] if np.hypot(*(g[-1] - g[0])) <= LEG_MAX_WIDTH_M else occluding_pieces(g)
+        for p in pieces:
+            c = p.mean(axis=0)
             out.append(c + LEG_HALF_WIDTH_M * c / np.hypot(*c))
+    return out
+
+
+def occluding_pieces(g):
+    """폭이 넓어 빠지는 덩어리 g (N, 2)에서, 뒤 면 앞에 붙어 선 다리를 떼어 낸다(B-16: 팔 받침 면이 뒤 다리 뒤 1 cm면
+    다리와 받침이 한 덩어리로 묶여 폭 기준으로 빠짐). 덩어리에서 점이 가장 많이 올라가는 직선(받침 면)을 찾아
+    그 위(BACK_LINE_TOL_M 안)의 점을 빼고, 남은 점 중 직선보다 라이다 쪽에 있는 이웃 점 조각이 다리 폭이면 돌려줌.
+    직선 하나로 다 설명되는 덩어리(벽만)는 아무것도 내지 않음 → 가짜 다리를 만들지 않음."""
+    n = len(g)
+    if n < BACK_LINE_MIN_PTS:
+        return []
+    idx = np.arange(0, n, max(1, n // 30))
+    i, j = np.triu_indices(idx.size, 1)
+    i, j = idx[i], idx[j]
+    dvec = g[j] - g[i]
+    length = np.hypot(dvec[:, 0], dvec[:, 1])
+    keep = length >= LEG_MAX_WIDTH_M
+    if not keep.any():
+        return []
+    i, dvec, length = i[keep], dvec[keep], length[keep]
+    nrm = np.column_stack([-dvec[:, 1], dvec[:, 0]]) / length[:, None]
+    dist = np.einsum("pnk,pk->pn", g[None, :, :] - g[i][:, None, :], nrm)   # 직선 후보 p마다 점까지 거리
+    cnt = np.count_nonzero(np.abs(dist) <= BACK_LINE_TOL_M, axis=1)
+    b = int(np.argmax(cnt))
+    if cnt[b] < BACK_LINE_MIN_PTS:
+        return []
+    p0, nrm = g[i[b]], nrm[b]
+    if p0 @ nrm < 0:
+        nrm = -nrm                      # nrm: 라이다(원점)에서 직선 쪽으로
+    dist = (g - p0) @ nrm              # 음수 = 직선보다 라이다 쪽
+    front = dist < -BACK_LINE_TOL_M
+    out, cur = [], []
+    for k in range(n):
+        if front[k]:
+            cur.append(k)
+        if cur and (not front[k] or k == n - 1):
+            p = g[cur]
+            if np.hypot(*(p[-1] - p[0])) <= LEG_MAX_WIDTH_M:
+                out.append(p)
+            cur = []
     return out
 
 
@@ -447,7 +492,7 @@ def _selftest_274(trials=200):
     return good and good2 and good3 and good4 and good5 and good6 and good7
 
 
-def run_ros(ns):
+def run_ros(ns, scan_topic="scan"):
     import rclpy
     from geometry_msgs.msg import PoseStamped
     from rclpy.node import Node
@@ -475,7 +520,7 @@ def run_ros(ns):
             self.create_subscription(String, "lift/load_state", self.on_load_state, latched)
             # 액션 상태 토픽(액션 서버가 보관 QoS로 냄)으로 새 도킹 요청을 앎
             self.create_subscription(GoalStatusArray, "dock_robot/_action/status", self.on_dock_status, latched)
-            self.create_subscription(LaserScan, "scan", self.on_scan, 10)
+            self.create_subscription(LaserScan, scan_topic, self.on_scan, 10)
 
         def on_odom(self, msg):
             q = msg.pose.pose.orientation
@@ -550,5 +595,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--selftest", action="store_true", help="ROS 없이 합성 스캔으로 확인")
     ap.add_argument("--ns", default="amr1", help="로봇 이름공간")
+    ap.add_argument("--scan", default="scan", help="스캔 토픽(이름공간 기준, B-19 ②). 들기 전에만 돌아 원래 scan이면 됨")
     a = ap.parse_args()
-    sys.exit(selftest() if a.selftest else run_ros(a.ns))
+    sys.exit(selftest() if a.selftest else run_ros(a.ns, a.scan))

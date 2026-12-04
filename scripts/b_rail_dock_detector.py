@@ -4,7 +4,8 @@
 (B 상세설계 §7.1 「셀 내려놓기 진입」, 협업 요청 §9.2 DB-03). 도킹 서버는 목표를 시작 때 odom에 한 번 고정하므로
 (opennav_docking 1.3.14 docking_server.cpp:273) 바로잡으려면 detected_dock_pose를 계속 내야 함(simple_non_charging_dock.cpp:151~191).
 
-입력   /amr1/scan              sensor_msgs/LaserScan (lidar_link, 평면 높이 0.04 m — A #309)
+입력   /amr1/scan              sensor_msgs/LaserScan (lidar_link, 평면 높이 0.04 m — A #309). --scan으로 바꿈
+                               (B-19 ②: 파레트를 든 채 돌므로 A가 다리를 지운 scan_filtered가 생기면 그쪽, 기본은 scan)
        /amr1/lift/load_state   std_msgs/String JSON {"attached", ...} (A, TRANSIENT_LOCAL)
        /amr1/tf·tf_static      map → lidar_link (AMCL 위치: 진입 방향 앞뒤와 「어느 셀인지」에만 씀)
 출력   /amr1/detected_dock_pose geometry_msgs/PoseStamped (lidar_link 기준 자리 가운데 = 도킹 목표 base_link, 방향 = 자리 θ)
@@ -394,7 +395,7 @@ def run_ros(a):
     node.create_subscription(String, "lift/load_state", on_load,
                              QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                                         durability=DurabilityPolicy.TRANSIENT_LOCAL))
-    node.create_subscription(LaserScan, "scan", on_scan, 10)
+    node.create_subscription(LaserScan, a.scan, on_scan, 10)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
@@ -408,6 +409,8 @@ def run_ros(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ns", default="amr1")
+    ap.add_argument("--scan", default="scan",
+                    help="스캔 토픽(이름공간 기준). 운반 중 다리를 지운 A 필터 스캔이 생기면 scan_filtered(B-19 ②)")
     ap.add_argument("--layout", default=str(LAYOUT), help="D layout.yaml(CELL_1·CELL_2 자리)")
     ap.add_argument("--rail", type=lambda s: [float(v) for v in s.split(",")], default=[*RAIL_MAP[0], *RAIL_MAP[1]],
                     help="레일 직선 map 두 점 x0,y0,x1,y1 (기본 벨트 프레임 안쪽 면 x 0.420)")
