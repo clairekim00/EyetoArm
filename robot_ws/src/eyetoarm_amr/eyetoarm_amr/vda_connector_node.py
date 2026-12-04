@@ -9,6 +9,8 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
       dock_id는 pick이 붙은 nodeId(BA-04). undock_robot이 두 번 실패하면 「파레트 밑」으로 새 order를 거부하고(BA-05)
       서비스 ~/clear_under_pallet(std_srvs/Trigger, 이름 임시)로 사람이 확인한 뒤 푼다.
       startCharging 앞에도 충전소 dock_robot, 충전소에 도킹해 있으면 다음 order 주행 앞에 undock_robot(BA-07, #558).
+      셀 자리(설정 place_dock.poses) drop 앞에 자리 자세로 dock_robot(place_dock), 실패하면 한 번 물러나 다시, 또 실패면
+      파레트를 든 채 멈춤(PLACE_DOCK_FAILED, FATAL) → 같은 서비스 ~/clear_under_pallet로 푼다(BA-08, #568).
 
 교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
 zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
@@ -98,7 +100,7 @@ class VdaConnectorNode(Node):
             raise ValueError('state_period_s는 0 초과 30 이하(VDA: 적어도 30 s마다)')
 
         settings = load_settings(g('config_file'), g('map_id'))
-        dock_cfg = DockConfig(g('dock_mode'), settings.dock_ids)
+        dock_cfg = DockConfig(g('dock_mode'), settings.dock_ids, settings.place_docks, settings.place_dock_type)
         self._map_id = g('map_id')
         self._nav_frame = g('nav_frame')
         self._nav_wait = float(g('nav_server_wait_s'))
@@ -138,7 +140,8 @@ class VdaConnectorNode(Node):
             dock_ports = DockPorts(dock=dock_client.dock, undock=dock_client.undock,
                                    announce=lambda p: self._pub_dock.publish(String(data=p)),
                                    node_id=lambda: self._core.runner.action_node_id, under_pallet=under_pallet,
-                                   attached=self._get_attached)
+                                   attached=self._get_attached,
+                                   dock_at=dock_client.dock_at, undock_as=dock_client.undock_as)
         self._zone_lock = self._make_zone_lock(g, settings.zone_of_node, group)
         ports = Ports(navigate=self._navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
                       zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
@@ -167,7 +170,7 @@ class VdaConnectorNode(Node):
         # 6) 주기 state(VDA: 사건마다 + 적어도 30 s마다)
         self.create_timer(period, self._core.publish_state, callback_group=group)
         self.get_logger().info(f'VDA 연결부 시작: {topics.topic("order")} ← order, state 주기 {period} s, '
-                               f'도킹 {dock_cfg.mode}')
+                               f'도킹 {dock_cfg.mode}, 내려놓기 도킹 자리 {sorted(dock_cfg.place_docks)}')
 
     def _make_zone_lock(self, g, zone_of_node: dict, group):
         """zone_lock_enabled면 E ZoneLock 클라이언트(갱신 스레드 시작), 아니면 언제나 허락하는 NoZoneLock."""

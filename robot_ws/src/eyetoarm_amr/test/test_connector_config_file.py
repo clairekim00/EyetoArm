@@ -45,3 +45,14 @@ def test_park_is_charger_staging_pose():
 
     assert (park.x, park.y, park.theta) == (charger.x, charger.y, charger.theta)
     assert math.hypot(park.x - (-7.425), park.y - 5.50) < 0.8
+
+
+def test_place_dock_poses_are_cell_slot_poses():
+    """내려놓기 도킹 표(BA-08)는 셀 두 자리뿐이고 값은 D layout.yaml v0 자리 자세(map), 종류는 place_dock."""
+    s = load_settings(str(CONFIG), 'map')
+
+    assert s.place_dock_type == 'place_dock'
+    assert set(s.place_docks) == {'CELL_1', 'CELL_2'}
+    for node_id, theta in (('CELL_1', 1.5708), ('CELL_2', -1.5708)):
+        pose = s.place_docks[node_id]
+        assert (pose.x, pose.y, pose.theta, pose.frame) == (*SLOT_POSE[node_id], theta, 'map'), node_id

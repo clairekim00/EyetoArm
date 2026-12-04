@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import yaml
 
+from eyetoarm_amr.docking import DEFAULT_PLACE_DOCK_TYPE, PlacePose
 from eyetoarm_amr.order_runner import NavTarget
 
 # EX-02 회신: pick = 붙이기 + 올림, drop = 내림 + 떼기, startCharging/stopCharging.
@@ -27,6 +28,8 @@ class ConnectorSettings:
     action_map: dict[str, str]
     dock_ids: dict[str, str] = field(default_factory=dict)   # nodeId → Nav2 dock_id 덮어쓰기(BA-04, 없으면 nodeId 그대로)
     zone_of_node: dict[str, str] = field(default_factory=dict)   # nodeId → 교대 구역 zone_id(§6.3, 가안)
+    place_docks: dict[str, PlacePose] = field(default_factory=dict)   # nodeId → 내려놓기 도킹 자리 자세(BA-08)
+    place_dock_type: str = DEFAULT_PLACE_DOCK_TYPE
 
 
 def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
@@ -61,7 +64,38 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     # 4) 교대 구역 표: zone_id → [nodeId, ...]
     zone_of_node = parse_zone_table(data.get('zone_lock', {}) or {})
 
-    return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node)
+    # 5) 내려놓기 도킹 자리 표(BA-08)
+    place_docks, place_dock_type = parse_place_dock(data.get('place_dock', {}) or {})
+
+    return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node,
+                             place_docks=place_docks, place_dock_type=place_dock_type)
+
+
+def parse_place_dock(section: dict) -> tuple[dict[str, PlacePose], str]:
+    """`place_dock: {dock_type: 이름, poses: {nodeId: {x, y, theta, frame}}}` → (nodeId → 자세, dock_type).
+
+    x·y·theta는 반드시 있어야 하고(자리 자세를 짐작하지 않음) frame 기본은 map. 형이 틀리면 ValueError.
+    """
+    if not isinstance(section, dict):
+        raise ValueError('place_dock은 사전')
+    dock_type = section.get('dock_type', DEFAULT_PLACE_DOCK_TYPE)
+    if not isinstance(dock_type, str) or not dock_type or dock_type != dock_type.strip():
+        raise ValueError(f'place_dock.dock_type이 잘못됨: {dock_type!r}')
+    poses = section.get('poses', {}) or {}
+    if not isinstance(poses, dict):
+        raise ValueError('place_dock.poses는 nodeId → {x, y, theta, frame} 사전')
+
+    out: dict[str, PlacePose] = {}
+    for node_id, pos in poses.items():
+        if not isinstance(node_id, str) or not node_id:
+            raise ValueError(f'place_dock.poses nodeId가 잘못됨: {node_id!r}')
+        if not isinstance(pos, dict) or not all(k in pos for k in ('x', 'y', 'theta')):
+            raise ValueError(f'place_dock.poses {node_id}: x·y·theta 필요')
+        values = [pos[k] for k in ('x', 'y', 'theta')]
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
+            raise ValueError(f'place_dock.poses {node_id}: x·y·theta는 수')
+        out[node_id] = PlacePose(*(float(v) for v in values), frame=pos.get('frame', 'map'))
+    return out, dock_type
 
 
 def parse_zone_table(section: dict) -> dict[str, str]:
