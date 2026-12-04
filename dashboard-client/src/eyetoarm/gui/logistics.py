@@ -11,6 +11,9 @@ SCENES = (
     ("정상 운영", "status_running.json"),
     ("일시정지", "status_paused.json"),
     ("사용자 확인 대기", "status_needs_user.json"),
+    ("오래된 상태·비상정지", "status_stale_estop.json"),
+    ("위치 미확정", "status_unlocalized.json"),
+    ("비상정지·오류", "status_estop_error.json"),
 )
 MODE_LABELS = {"RUNNING": "운영 중", "PAUSED": "일시정지", "STOPPING": "정지 중", "OFF": "꺼짐"}
 TASK_LABELS = {"RUNNING": "진행 중", "PENDING": "대기", "DISPATCHED": "전송됨",
@@ -106,10 +109,10 @@ class LogisticsDisplay:
 
         bins = []
         for pallet in status["pallets"]:
-            bin_info = pallet["bin"]
-            part = bin_info["part_class"]
-            bins.append(f"{PART_LABELS.get(part, part)}  ·  {bin_info['bin_id']}"
-                        f"  ·  {bin_info['count']} / {bin_info['max_count']}")
+            for bin_info in pallet["bins"]:
+                part = bin_info["part_class"]
+                bins.append(f"{PART_LABELS.get(part, part)}  ·  {bin_info['bin_id']}"
+                            f"  ·  {bin_info['count']} / {bin_info['max_count']}")
 
         if status["arm_lock_waiting_user"] is True:
             cause = status["arm_lock_cause"]

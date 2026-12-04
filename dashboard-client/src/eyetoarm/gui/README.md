@@ -80,6 +80,19 @@ Windows에서 D 단위·offscreen/대역 시험을 실행했다. Ubuntu에 임�
 
 저장소의 `docs/gui-impl/D_6일차_클라이언트_API.md`와 `docs/design/D담당_협업_요청_초안.md`에 추가 설명이 있다. 이 문서는 독립 번들에 포함되지 않으며 협업 요청은 미발송이다.
 
+## 물류 상태 예외 장면 (`--demo` 전용)
+
+`python -m eyetoarm.gui.window --demo`를 실행하고 상단 `물류 관제` 탭(Ctrl+3)의 장면 선택에서 아래 예제를 하나씩 불러온다. 이 장면은 JSON 표시 규칙을 확인하는 모의 데이터이며 실제 E 상태나 로봇 제어를 수행하지 않는다.
+
+| 장면 | 확인할 화면 표시 |
+|---|---|
+| `status_stale_estop.json` | 오래된 상태, 주행·주문 미확인, 마지막 위치, 마지막 수신 기준 비상정지·오류 |
+| `status_unlocalized.json` | 위치 미확정, 남아 있는 좌표를 현재 위치로 표시하지 않음 |
+| `status_estop_error.json` | 최신 수신 기준 비상정지와 CRITICAL 오류 |
+| `status_needs_user.json` | 사용자 확인 대기, 작업 실패 사유, 분류 팔 복구 대기 |
+
+오래된 상태 장면에서 `주행 중` 및 현재 위치 좌표가 나타나지 않는지, 위치 미확정 장면에서 좌표가 숨겨지는지 확인한다. MQTT 연결 상태는 `--demo --mqtt-status`로 실행해 `eyetoarm/agent/status`를 수신하며 별도로 확인한다.
+
 ## 설치 기록 (2026-11-12, D 개발 PC)
 
 | 항목 | 값 |

@@ -1,0 +1,289 @@
+{
+    "status_seq":  1,
+    "stamp_ns":  17000000000,
+    "wall_ns":  1796187617000000000,
+    "mode":  "RUNNING",
+    "run_id":  "RUN-20261202-140000",
+    "auto_recovery":  false,
+    "auto_recovery_used":  0,
+    "tasks":  [
+                  {
+                      "task_id":  "T1",
+                      "kind":  "MOVE_PALLET",
+                      "plan_id":  "SWAP/P1/1",
+                      "priority":  1,
+                      "robot_serial":  "amr_1",
+                      "pallet_id":  "P1",
+                      "from_slot":  "CELL_1",
+                      "to_slot":  "SHIP_2",
+                      "needs_zone_lock":  true,
+                      "state":  "RUNNING",
+                      "order_id":  "T1#1",
+                      "order_update_id":  0,
+                      "attempts":  1,
+                      "max_attempts":  2,
+                      "fail_reason":  "",
+                      "created_stamp_ns":  11000000000,
+                      "dispatched_stamp_ns":  13000000000,
+                      "finished_stamp_ns":  0
+                  },
+                  {
+                      "task_id":  "T2",
+                      "kind":  "MOVE_PALLET",
+                      "plan_id":  "FILL/CELL_1",
+                      "priority":  3,
+                      "robot_serial":  "",
+                      "pallet_id":  "P3",
+                      "from_slot":  "STORE_1",
+                      "to_slot":  "CELL_1",
+                      "needs_zone_lock":  true,
+                      "state":  "PENDING",
+                      "order_id":  "",
+                      "order_update_id":  0,
+                      "attempts":  0,
+                      "max_attempts":  2,
+                      "fail_reason":  "",
+                      "created_stamp_ns":  16000000000,
+                      "dispatched_stamp_ns":  0,
+                      "finished_stamp_ns":  0
+                  }
+              ],
+    "robots":  [
+                   {
+                       "serial":  "amr_1",
+                       "connection":  "ONLINE",
+                       "order_id":  "T1#1",
+                       "order_update_id":  0,
+                       "last_node_id":  "CELL_1",
+                       "driving":  true,
+                       "x":  0.19,
+                       "y":  -0.5,
+                       "theta":  0.0,
+                       "map_id":  "map",
+                       "localized":  true,
+                       "stale":  true,
+                       "state_of_charge":  89.83,
+                       "charging":  false,
+                       "estop":  true,
+                       "error_types":  [
+                                           "NODE_UNREACHABLE"
+                                       ],
+                       "error_levels":  [
+                                            "CRITICAL"
+                                        ],
+                       "last_seen_ns":  17000000000
+                   }
+               ],
+    "pallets":  [
+                    {
+                        "pallet_id":  "P1",
+                        "state":  "IN_TRANSIT",
+                        "slot_id":  "",
+                        "on_robot_serial":  "amr_1",
+                        "fill":  "FULL",
+                        "bins":  [
+                                     {
+                                         "bin_id":  "P1/sort_bin_bolt_a",
+                                         "part_class":  "BOLT_A",
+                                         "color":  "blue",
+                                         "count":  10,
+                                         "count_seq":  28,
+                                         "place_table_generation":  1,
+                                         "max_count":  14,
+                                         "near_full_count":  11,
+                                         "fill":  "NORMAL"
+                                     },
+                                     {
+                                         "bin_id":  "P1/sort_bin_bolt_b",
+                                         "part_class":  "BOLT_B",
+                                         "color":  "green",
+                                         "count":  10,
+                                         "count_seq":  29,
+                                         "place_table_generation":  1,
+                                         "max_count":  10,
+                                         "near_full_count":  7,
+                                         "fill":  "FULL"
+                                     }
+                                 ]
+                    },
+                    {
+                        "pallet_id":  "P2",
+                        "state":  "ACTIVE",
+                        "slot_id":  "CELL_2",
+                        "on_robot_serial":  "",
+                        "fill":  "NORMAL",
+                        "bins":  [
+                                     {
+                                         "bin_id":  "P2/sort_bin_bolt_a",
+                                         "part_class":  "BOLT_A",
+                                         "color":  "blue",
+                                         "count":  6,
+                                         "count_seq":  46,
+                                         "place_table_generation":  3,
+                                         "max_count":  14,
+                                         "near_full_count":  11,
+                                         "fill":  "NORMAL"
+                                     },
+                                     {
+                                         "bin_id":  "P2/sort_bin_bolt_b",
+                                         "part_class":  "BOLT_B",
+                                         "color":  "green",
+                                         "count":  6,
+                                         "count_seq":  47,
+                                         "place_table_generation":  3,
+                                         "max_count":  10,
+                                         "near_full_count":  7,
+                                         "fill":  "NORMAL"
+                                     }
+                                 ]
+                    },
+                    {
+                        "pallet_id":  "P3",
+                        "state":  "EMPTY_READY",
+                        "slot_id":  "STORE_1",
+                        "on_robot_serial":  "",
+                        "fill":  "NORMAL",
+                        "bins":  [
+                                     {
+                                         "bin_id":  "P3/sort_bin_bolt_a",
+                                         "part_class":  "BOLT_A",
+                                         "color":  "blue",
+                                         "count":  0,
+                                         "count_seq":  0,
+                                         "place_table_generation":  0,
+                                         "max_count":  14,
+                                         "near_full_count":  11,
+                                         "fill":  "NORMAL"
+                                     },
+                                     {
+                                         "bin_id":  "P3/sort_bin_bolt_b",
+                                         "part_class":  "BOLT_B",
+                                         "color":  "green",
+                                         "count":  0,
+                                         "count_seq":  0,
+                                         "place_table_generation":  0,
+                                         "max_count":  10,
+                                         "near_full_count":  7,
+                                         "fill":  "NORMAL"
+                                     }
+                                 ]
+                    },
+                    {
+                        "pallet_id":  "P4",
+                        "state":  "EMPTY_READY",
+                        "slot_id":  "STORE_2",
+                        "on_robot_serial":  "",
+                        "fill":  "NORMAL",
+                        "bins":  [
+                                     {
+                                         "bin_id":  "P4/sort_bin_bolt_a",
+                                         "part_class":  "BOLT_A",
+                                         "color":  "blue",
+                                         "count":  0,
+                                         "count_seq":  0,
+                                         "place_table_generation":  0,
+                                         "max_count":  14,
+                                         "near_full_count":  11,
+                                         "fill":  "NORMAL"
+                                     },
+                                     {
+                                         "bin_id":  "P4/sort_bin_bolt_b",
+                                         "part_class":  "BOLT_B",
+                                         "color":  "green",
+                                         "count":  0,
+                                         "count_seq":  0,
+                                         "place_table_generation":  0,
+                                         "max_count":  10,
+                                         "near_full_count":  7,
+                                         "fill":  "NORMAL"
+                                     }
+                                 ]
+                    },
+                    {
+                        "pallet_id":  "PN",
+                        "state":  "ACTIVE",
+                        "slot_id":  "CELL_NUT",
+                        "on_robot_serial":  "",
+                        "fill":  "NEAR_FULL",
+                        "bins":  [
+                                     {
+                                         "bin_id":  "PN/sort_bin_nut",
+                                         "part_class":  "NUT",
+                                         "color":  "orange",
+                                         "count":  16,
+                                         "count_seq":  48,
+                                         "place_table_generation":  1,
+                                         "max_count":  18,
+                                         "near_full_count":  15,
+                                         "fill":  "NEAR_FULL"
+                                     }
+                                 ]
+                    }
+                ],
+    "zone_locks":  [
+                       {
+                           "zone_id":  "HZ_CELL_1",
+                           "holder":  "AMR",
+                           "holder_serial":  "amr_1",
+                           "lease_id":  "L1",
+                           "granted_stamp_ns":  13000000000,
+                           "lease_until_ns":  33000000000,
+                           "priority":  "AMR",
+                           "handover_requested":  false,
+                           "handover_to":  "",
+                           "waiting":  [
+
+                                       ],
+                           "publish_stamp_ns":  17000000000
+                       },
+                       {
+                           "zone_id":  "HZ_CELL_2",
+                           "holder":  "ARM",
+                           "holder_serial":  "",
+                           "lease_id":  "L2",
+                           "granted_stamp_ns":  16000000000,
+                           "lease_until_ns":  36000000000,
+                           "priority":  "ARM",
+                           "handover_requested":  false,
+                           "handover_to":  "",
+                           "waiting":  [
+
+                                       ],
+                           "publish_stamp_ns":  17000000000
+                       }
+                   ],
+    "place_table":  [
+                        {
+                            "part_class":  "BOLT_A",
+                            "active":  true,
+                            "generation":  3,
+                            "bin_id":  "P2/sort_bin_bolt_a",
+                            "pallet_id":  "P2",
+                            "slot_id":  "CELL_2",
+                            "color":  "blue"
+                        },
+                        {
+                            "part_class":  "BOLT_B",
+                            "active":  true,
+                            "generation":  3,
+                            "bin_id":  "P2/sort_bin_bolt_b",
+                            "pallet_id":  "P2",
+                            "slot_id":  "CELL_2",
+                            "color":  "green"
+                        },
+                        {
+                            "part_class":  "NUT",
+                            "active":  true,
+                            "generation":  1,
+                            "bin_id":  "PN/sort_bin_nut",
+                            "pallet_id":  "PN",
+                            "slot_id":  "CELL_NUT",
+                            "color":  "orange"
+                        }
+                    ],
+    "blocked_task_ids":  [
+
+                         ],
+    "arm_lock_waiting_user":  false,
+    "arm_lock_cause":  ""
+}

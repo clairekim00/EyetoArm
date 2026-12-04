@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from eyetoarm.gui.logistics import LogisticsDisplay
+from eyetoarm.gui.logistics import LogisticsDisplay, SCENES, load_example
 
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "protocol" / "examples" / "agent_status"
@@ -52,3 +52,31 @@ def test_robot_missing_from_status_is_reported_by_empty_robot_list():
     status = json.loads((EXAMPLES / "status_running.json").read_text(encoding="utf-8"))
     status["robots"] = []
     assert LogisticsDisplay.from_status(status).robots == ()
+
+
+def test_all_logistics_scenes_load_with_pallet_bin_lists():
+    for _, filename in SCENES:
+        assert load_example(filename).mode
+
+
+def test_stale_estop_scene_marks_motion_pose_and_errors_as_last_seen():
+    line = load_example("status_stale_estop.json").robots[0]
+    assert "오래된 상태" in line
+    assert "주행 상태 미확인" in line
+    assert "마지막 위치(현재 위치 아님)" in line
+    assert "비상정지(마지막 수신 기준)" in line
+    assert "오류 NODE_UNREACHABLE (CRITICAL) (마지막 수신 기준)" in line
+    assert "주행 중" not in line
+
+
+def test_unlocalized_scene_does_not_show_last_coordinates_as_current():
+    line = load_example("status_unlocalized.json").robots[0]
+    assert "위치 미확정" in line
+    assert "위치 (0.19, -0.50)" not in line
+
+
+def test_fresh_estop_error_scene_shows_current_reported_status():
+    line = load_example("status_estop_error.json").robots[0]
+    assert "비상정지" in line
+    assert "비상정지(마지막 수신 기준)" not in line
+    assert "오류 NODE_UNREACHABLE (CRITICAL)" in line
