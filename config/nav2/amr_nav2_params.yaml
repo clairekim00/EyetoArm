@@ -8,6 +8,8 @@
 #  - 도킹: pallet_dock(비충전), charger_dock(충전). dock_database는 launch가 config/nav2/docks.yaml로 채움.
 #    파레트 밑에서는 다리가 가까워 도킹 충돌 검사를 끔(상세설계 §3.4-3). 파레트는 라이다 다리 인식 자세로 마지막 정렬
 #  - AMCL 초기 위치는 launch가 로봇 생성 위치(x, y, yaw)로 채움
+#  - 도착 판정 둘: general(xy·yaw 0.25, 보통 주행), precise(도킹 준비 자세, A 협업 요청 B-16).
+#    BT는 config/nav2/bt/ — 기본 BT 경로는 launch가 채우고, precise는 A가 navigate_to_pose의 behavior_tree로 고름
 amcl:
   ros__parameters:
     alpha1: 0.2
@@ -87,6 +89,7 @@ controller_server:
     - progress_checker
     goal_checker_plugins:
     - general_goal_checker
+    - precise_goal_checker
     controller_plugins:
     - FollowPath
     use_realtime_priority: false
@@ -99,6 +102,13 @@ controller_server:
       plugin: nav2_controller::SimpleGoalChecker
       xy_goal_tolerance: 0.25
       yaw_goal_tolerance: 0.25
+    # 도킹 준비 자세(파레트 앞 0.65 m) 전용. 0.25로 서면 옆 0.2 m 벗어난 채 dock_robot이 시작해 인식을 놓침(A 시험 12/4, B-16).
+    # 값은 임시 — B Gazebo 시험으로 정함(B 협업 요청 §9.2 B-16 행)
+    precise_goal_checker:
+      stateful: true
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.05
+      yaw_goal_tolerance: 0.05
     FollowPath:
       plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
       desired_linear_vel: 0.4

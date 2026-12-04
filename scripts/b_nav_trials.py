@@ -14,6 +14,8 @@ Nav2(`scripts/amr_nav2.launch.py`)와 Gazebo가 떠 있어야 한다. 로봇은 
 
     source /opt/ros/jazzy/setup.bash
     python3 scripts/b_nav_trials.py --goal 1.6,0.6,0 --goal 0.5,0,3.1416 --laps 3 --csv nav.csv
+    # 둘째 목표(도킹 준비 자세)만 정밀 BT로(B-16)
+    python3 scripts/b_nav_trials.py --goal -0.5,-1.5,0 --goal 0.35,0,0 --bt config/nav2/bt/b_nav_to_pose_precise.xml --bt-goal 1 --laps 5
 """
 import argparse
 import csv
@@ -91,12 +93,14 @@ def run_ros(a):
     rows = []
     try:
         for lap in range(1, a.laps + 1):
-            for goal in a.goal:
+            for gi, goal in enumerate(a.goal):
                 g = NavigateToPose.Goal()
                 g.pose = PoseStamped()
                 g.pose.header.frame_id = "map"
                 g.pose.pose.position.x, g.pose.pose.position.y = goal[0], goal[1]
                 g.pose.pose.orientation.z, g.pose.pose.orientation.w = math.sin(goal[2] / 2), math.cos(goal[2] / 2)
+                if a.bt and (not a.bt_goal or gi in a.bt_goal):
+                    g.behavior_tree = str(Path(a.bt).resolve())
                 row = {"lap": lap, "goal": f"{goal[0]:.2f},{goal[1]:.2f},{goal[2]:.2f}"}
                 t0 = time.monotonic()
                 f = nav.send_goal_async(g)
@@ -148,6 +152,10 @@ def main(argv=None):
     ap.add_argument("--timeout", type=float, default=120.0, help="목표 하나 최대 시간(s)")
     ap.add_argument("--stop-on-fail", action="store_true", help="실패하면 멈춤")
     ap.add_argument("--ns", default="amr1", help="로봇 이름공간")
+    ap.add_argument("--bt", default="", help="navigate_to_pose behavior_tree 경로(빈 값 = 기본 BT). "
+                    "도킹 준비 자세 정밀 도착: config/nav2/bt/b_nav_to_pose_precise.xml (B-16)")
+    ap.add_argument("--bt-goal", type=int, action="append", default=[],
+                    help="--bt를 쓸 --goal 번호(0부터). 주지 않으면 모든 목표에 --bt")
     ap.add_argument("--csv", help="결과 CSV 경로")
     return run_ros(ap.parse_args(argv))
 
