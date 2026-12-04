@@ -21,7 +21,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_srvs.srv import Trigger
 
 from eyetoarm_interfaces.action import SortPart
-from eyetoarm_interfaces.msg import BinCount, PlaceTable
+from eyetoarm_interfaces.msg import BinCount, PlaceTable, ZoneLockState
 from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan
 from .gazebo_sort_executor import POSE_SOURCES, TRACK_TOPIC, GazeboSortExecutor, SortCanceled, SortFailure
 from .action_server_guard import ActionServerConflict, acquire_action_server_guard
@@ -29,6 +29,8 @@ from .sort_event_log import SortEventLog
 from .bin_count import DEFAULT_BIN_IDS, BinCounter
 from .bin_layout import BinLayoutError, load_layout
 from .place_table import PLACE_TABLE_TOPIC, PlaceTableError, PlaceTableView
+from .arm_zone_lock import (ZONE_LOCK_STATE_TOPIC, ArmZoneLock, ArmZoneLockTiming, RosArmZoneLockCall,
+                            ZoneTableError, load_zone_table)
 
 
 ACTION_NAME = "/sort_part"
@@ -41,6 +43,8 @@ BIN_COUNT_TOPIC = "~/bin_count"            # /c_sort_goal_receiver/bin_count. �
 BIN_COUNT_DEPTH = len(DEFAULT_BIN_IDS)     # QoS 깊이는 미정(「상자 수 이상」, 설계 §9.3). 기본값 = 상자 수
 BIN_COUNTED_CLASSES = ("BOLT_A", "BOLT_B")  # 볼트는 C의 상자 도착 확인에서, 너트는 공급기에서 셈(#515)
 PLACE_TABLE_CHECK_PERIOD_S = 0.5           # #538: 놓을 상자 표가 오래됐는지 보는 주기(실행 기록용)
+ZONE_LOCK_SETTLE_PERIOD_S = 0.5            # #578: 진행 중 목표가 없을 때 넘김 요청을 처리하는 주기(가안)
+ZONE_LOCK_LAYOUT = "config/logistics/layout.yaml"   # #578: 구역 표(D slots[].zone_id), --gazebo-project-root 기준
 
 # #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
 LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
@@ -125,7 +129,12 @@ class SortGoalReceiver(Node):
 
     def __init__(self, action_name: str = ACTION_NAME, backend=None, epoch_file=None, feeder=None, event_log=None,
                  bin_counter=None, bin_count_depth: int = BIN_COUNT_DEPTH,
-                 require_place_table_generation: bool = False, logistics: bool = False) -> None:
+                 require_place_table_generation: bool = False, logistics: bool = False,
+                 zone_lock_enabled: bool = False, zone_of_slot=None, zone_lock_call=None,
+                 zone_lock_timing=None) -> None:
+        """zone_lock_enabled(#578): 교대 구역 잠금을 쓸지(기본 꺼짐, 이동 로봇 연결부와 같음). 물류 연동(logistics)을
+        끈 실행에서는 켜도 무시한다(§5.6). zone_of_slot: slot_id → zone_id(D layout.yaml). zone_lock_call: 시험용
+        서비스 대체(없으면 ROS 서비스)."""
         super().__init__("c_sort_goal_receiver")
         # #538(설계 §5.6): 물류 연동을 켠 실행만 E의 놓을 상자 표를 받아 쓴다. 끈 실행은 표가 없을 때와 같음
         self._place_table = PlaceTableView() if logistics else None
@@ -213,6 +222,10 @@ class SortGoalReceiver(Node):
             self.create_subscription(PlaceTable, PLACE_TABLE_TOPIC, self._on_place_table, qos,
                                      callback_group=ReentrantCallbackGroup())
             self.create_timer(PLACE_TABLE_CHECK_PERIOD_S, self._check_place_table_stale)
+        self._zone_lock = None
+        self._zone_lock_call = None
+        if zone_lock_enabled:
+            self._start_zone_lock(logistics, zone_of_slot, zone_lock_call, zone_lock_timing)
         self._start_timer = (self.create_timer(START_CHECK_PERIOD_S, self._start_check)
                              if backend is not None else None)
         self.get_logger().info(
@@ -432,6 +445,7 @@ class SortGoalReceiver(Node):
 
     def destroy_node(self):
         try:
+            self._close_zone_lock()
             return super().destroy_node()
         finally:
             guard = getattr(self, "_server_guard", None)
@@ -860,6 +874,99 @@ class SortGoalReceiver(Node):
             self.get_logger().warning(f"PlaceTable stale (age_ns={age}): new goals are refused")
             self._record("place_table_stale", age_ns=age, now_ns=now_ns)
 
+    # ---------------------------------------------------------------- #578 교대 구역 잠금
+
+    def _start_zone_lock(self, logistics, zone_of_slot, call, timing):
+        """#578(§5.5·§9.6 D9, EA-07 ①): 교대 구역 잠금을 켠다. 물류 연동을 끈 실행은 교대 구역을 팔 전용으로 보므로
+        (§5.6) 켜도 무시하고 경고한다. 구역 표가 없으면 켜지 않고 ValueError(조용히 잠금 없이 돌지 않게)."""
+        if not logistics:
+            self.get_logger().warning("zone_lock_enabled ignored: logistics is off (handover zone is arm-only, §5.6)")
+            self._record("zone_lock_ignored", reason="logistics_off")
+            return
+        if not zone_of_slot:
+            raise ValueError("zone_lock_enabled needs a slot_id -> zone_id table (D layout.yaml slots)")
+
+        # 서비스는 시험이 가짜를 주지 않으면 E 서비스(전용 노드·실행기로 응답을 받음)
+        if call is None:
+            call = self._zone_lock_call = RosArmZoneLockCall()
+        self._zone_lock = ArmZoneLock(call, self._table_now_ns, zone_of_slot, self._zone_go_home,
+                                      timing=timing or ArmZoneLockTiming(), log=self._zone_log,
+                                      record=self._record)
+
+        # 상태 토픽 QoS는 E 발행자와 같음(RELIABLE, TRANSIENT_LOCAL, 구역마다 하나)
+        zones = {z for z in zone_of_slot.values() if z}
+        qos = QoSProfile(depth=max(1, len(zones)), reliability=ReliabilityPolicy.RELIABLE,
+                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(ZoneLockState, ZONE_LOCK_STATE_TOPIC, self._on_zone_lock_state, qos,
+                                 callback_group=ReentrantCallbackGroup())
+        self.create_timer(ZONE_LOCK_SETTLE_PERIOD_S, self._zone_lock_settle)
+        self._zone_lock.start()
+        self.get_logger().info(f"Zone lock enabled: zones={sorted(zones)} slots={zone_of_slot}")
+        self._record("zone_lock_enabled", zone_of_slot=dict(zone_of_slot))
+
+    def _close_zone_lock(self):
+        """갱신 스레드와 전용 서비스 노드를 닫는다(반납하지 않음: 팔이 구역 안일 수 있음). 실패는 남기고 넘어감."""
+        try:
+            if getattr(self, "_zone_lock", None) is not None:
+                self._zone_lock.close()
+            if getattr(self, "_zone_lock_call", None) is not None:
+                self._zone_lock_call.close()
+        except Exception as exc:   # noqa: BLE001 - 노드 정리를 막지 않음
+            self.get_logger().error(f"Zone lock close failed: {type(exc).__name__}: {exc}")
+
+    def _zone_log(self, level, text):
+        """잠금 모듈의 글을 노드 로그로. rclpy는 한 호출 자리에서 심각도가 바뀌면 ValueError를 내므로 심각도마다
+        호출 자리를 따로 둔다."""
+        if level == "info":
+            self.get_logger().info(text)
+        elif level == "warn":
+            self.get_logger().warning(text)
+        else:
+            self.get_logger().error(text)
+
+    def _on_zone_lock_state(self, msg):
+        """E zone_lock_state 하나를 받음(넘김 요청을 잠금 모듈에 알림)."""
+        self._zone_lock.on_state(msg.zone_id, msg.holder, msg.handover_requested)
+
+    def _zone_go_home(self):
+        """넘기기·반납 전 HOME(교대 구역 밖) 확인. 기존 홈 확인 경로(_home_check)로 필요하면 HOME으로 간다.
+        잠금(E-STOP·복구 필요) 중에는 팔을 움직이지 않고, 이미 HOME일 때만 참. 실행기가 없으면(받기만) 팔이 움직이지
+        않으므로 참."""
+        if self._backend is None:
+            return True
+        try:
+            if self._estop_latched or self._recovery_required:
+                return bool(self._backend.at_home())
+            return self._home_check("zone release")
+        except (SortFailure, RuntimeError) as exc:
+            self.get_logger().error(f"Zone release home check failed: {type(exc).__name__}: {exc}")
+            return False
+
+    def _zone_lock_settle(self):
+        """진행 중 목표가 없을 때만 넘김 요청을 처리한다(실행 잠금을 못 잡으면 다음 주기에)."""
+        if not self._zone_lock.handover_pending() or not self._execution_lock.acquire(blocking=False):
+            return
+        try:
+            self._zone_lock.settle()
+        finally:
+            self._execution_lock.release()
+
+    def _zone_lock_check(self, request):
+        """#578: 목표를 실행하기 전에 그 종류 표 항목의 slot_id 구역 잠금을 쥔다. 못 쥐면 SortFailure(거부 사유).
+        부르는 쪽이 실행 잠금을 잡고 있다(진행 중 목표 없음). 꺼졌으면 아무것도 하지 않는다."""
+        if self._zone_lock is None or request.goal_kind != "PICK_PLACE":
+            return
+        entry = self._table_entry(request.part_class)
+        slot_id = entry.slot_id if entry is not None else ""
+        result = self._zone_lock.ensure(slot_id)
+        if result.ok:
+            return
+        self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
+                                  f"{result.reason} {result.detail}")
+        self._record("zone_lock_goal_refused", goal_id=request.goal_id, part_class=request.part_class,
+                     slot_id=slot_id, zone_id=result.zone_id, reason=result.reason, detail=result.detail)
+        raise SortFailure(result.reason)
+
     def _place_table_current(self, request):
         """#535(설계 §5.4 D7): 목표의 place_table_generation이 C가 아는 지금 표의 같은 종류 세대와 같으면 참.
         지금 세대는 ~/set_sort_plan으로 받은 그 종류의 세대(§9.2)이고, 계획이 없는 종류는 0(표 없음).
@@ -1084,6 +1191,8 @@ class SortGoalReceiver(Node):
                 if not self._place_table_current(request):
                     # #535(§5.4 D7): 받을 때 그 종류의 놓을 상자 표 세대가 다름(엄격 설정이면 0도)
                     raise SortFailure("PLACE_TABLE_STALE")
+                # #578: 교대 구역 잠금(켰을 때만). 못 받으면 ZONE_LOCK_NOT_GRANTED 등으로 이 목표를 받지 않음
+                self._zone_lock_check(request)
                 if request.place_table_generation == 0:
                     # #535 r1: 세대를 모르는 목표는 확인 없이 실행하되 경고와 기록을 남김
                     self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} "
@@ -1187,6 +1296,12 @@ def main(args=None) -> int:
     parser.add_argument("--require-place-table-generation", action="store_true",
                         help="Fail goals whose place_table_generation is 0 (unknown) with PLACE_TABLE_STALE "
                              "(#535; turn on once the map/coordinate side fills the generation)")
+    parser.add_argument("--zone-lock-enabled", action="store_true",
+                        help="#578: hold the handover zone lock (E /central_agent/zone_lock) of the place table slot "
+                             "before each goal. Ignored with a warning unless --logistics")
+    parser.add_argument("--zone-lock-layout", default=ZONE_LOCK_LAYOUT,
+                        help="D layout YAML with slots[].zone_id for --zone-lock-enabled. Relative paths are under "
+                             f"--gazebo-project-root (default {ZONE_LOCK_LAYOUT})")
     parser.add_argument("--bin-count-depth", type=int, default=BIN_COUNT_DEPTH,
                         help=f"BinCount QoS depth (not decided; default {BIN_COUNT_DEPTH} = number of bins)")
     parser.add_argument("--bin-layout", default="",
@@ -1220,6 +1335,15 @@ def main(args=None) -> int:
             bin_layout = load_layout(layout_path)
         except (OSError, BinLayoutError) as exc:
             parser.error(f"--bin-layout {layout_path}: {type(exc).__name__}: {exc}")
+    zone_of_slot = None
+    if parsed.zone_lock_enabled and parsed.logistics:
+        zone_layout = Path(parsed.zone_lock_layout)
+        if not zone_layout.is_absolute():
+            zone_layout = parsed.gazebo_project_root / zone_layout
+        try:
+            zone_of_slot = load_zone_table(zone_layout)
+        except ZoneTableError as exc:
+            parser.error(f"--zone-lock-layout: {exc}")
     # #394: own SIGINT/SIGTERM handling; rclpy's default handler closes the context first, so a running
     # goal could not send its result (C items 1·9①).
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
@@ -1254,7 +1378,8 @@ def main(args=None) -> int:
         node = SortGoalReceiver(parsed.action, backend, parsed.run_state, feeder, event_log,
                                 bin_counter, parsed.bin_count_depth,
                                 require_place_table_generation=parsed.require_place_table_generation,
-                                logistics=parsed.logistics)
+                                logistics=parsed.logistics, zone_lock_enabled=parsed.zone_lock_enabled,
+                                zone_of_slot=zone_of_slot)
         node.get_logger().info(f"SortPart runtime log: {event_log.path}")
         executor.add_node(node)
 
