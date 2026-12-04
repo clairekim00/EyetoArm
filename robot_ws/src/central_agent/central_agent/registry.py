@@ -2,9 +2,11 @@
 
 - 개수 반영: C BinCount의 누적값을 덮어씀. seq·실행·ACTIVE·종류별 세대를 검사하고,
   맞지 않으면 반영하지 않고 이유를 돌려줌(이상 사건은 호출한 쪽이 기록).
-- 채움 정도: 상자마다 NORMAL / NEAR_FULL / FULL. 파레트 하나에 상자 하나라 파레트 = 상자.
-- 파레트 상태 전이: 허용된 것만. ACTIVE에 들어가거나 나올 때만 그 종류의 세대 +1.
-- 자리: 한 자리에 파레트 하나, 예약 하나.
+- 채움 정도: 상자마다 NORMAL / NEAR_FULL / FULL. 파레트는 가장 찬 상자(파레트 하나에 볼트 A·B
+  상자 둘, 12/2 팀 회의 §12.3 ⓒ — 하나라도 차면 파레트째 바꿈 ⓑ).
+- 파레트 상태 전이: 허용된 것만. ACTIVE에 들어가거나 나올 때만 그 파레트 상자 종류들의 세대 +1.
+- 자리: 한 자리에 파레트 하나, 예약 하나. 셀의 대기 파레트는 STAGED(셀 앞자리 둘, A §4.2.1).
+- 옮기지 않는 자리(transport: false, 너트 셀 N3)의 상자는 사람이 비우고 화면 명령으로 0부터(empty_in_place).
 """
 
 from __future__ import annotations
@@ -27,10 +29,14 @@ class RegistryError(ValueError):
 # ---- 만들기 ----
 
 def build_world(cfg: AgentConfig) -> World:
-    """설정에서 시작 세계 상태를 만든다. CELL 자리의 파레트는 ACTIVE, 나머지는 EMPTY_READY."""
+    """설정에서 시작 세계 상태를 만든다.
+
+    CELL 자리의 파레트: 그 종류에 쓰는 파레트가 아직 없으면 ACTIVE, 있으면 대기 STAGED(설정 순서).
+    나머지는 EMPTY_READY.
+    """
     slots = {
-        s.slot_id: Slot(s.slot_id, s.kind, s.part_class, s.vda_node_id, s.in_handover_zone,
-                        s.x, s.y)
+        s.slot_id: Slot(s.slot_id, s.kind, s.vda_node_id, s.zone_id, s.transport, s.part_class,
+                        s.x, s.y, s.passes_through)
         for s in cfg.slots.values()
     }
     thresholds = {
@@ -45,16 +51,23 @@ def build_world(cfg: AgentConfig) -> World:
         slots=slots,
         place_table={pc: PlaceEntry(pc) for pc in PART_CLASSES},
         thresholds=thresholds,
-        zone_locks={z: ZoneLock(z) for z in cfg.agent.get('zone_lock', {}).get('zones', [])},
+        zone_locks={z: ZoneLock(z) for z in cfg.zones},
         near_full_margin=cfg.near_full_margin,
     )
     for pc in cfg.initial_pallets:
-        pallet = Pallet(pc.pallet_id, pc.part_class, S.EMPTY_READY,
-                        Bin(pc.bin_id, pc.part_class, pc.color), load_id=pc.load_id)
+        bins = {b.part_class: Bin(pc.bin_id(b.part_class), b.part_class, b.color)
+                for b in pc.bins}
+        pallet = Pallet(pc.pallet_id, S.EMPTY_READY, bins, load_id=pc.load_id)
         world.pallets[pallet.pallet_id] = pallet
         put_on_slot(world, pallet.pallet_id, pc.slot_id)
-        if slots[pc.slot_id].kind == SlotKind.CELL:
-            set_state(world, pallet.pallet_id, S.ACTIVE)
+    for pc in cfg.initial_pallets:
+        if slots[pc.slot_id].kind != SlotKind.CELL:
+            continue
+        p = world.pallets[pc.pallet_id]
+        taken = any(world.active_pallet(c) is not None for c in p.part_classes)
+        p.state = S.STAGED if taken else S.EMPTY_READY
+        if not taken:
+            set_state(world, p.pallet_id, S.ACTIVE)
     return world
 
 
@@ -68,9 +81,14 @@ def fill_of(count: int, th: Threshold) -> str:
     return Fill.NORMAL
 
 
+def bin_fill(world: World, b: Bin) -> str:
+    return fill_of(b.count, world.thresholds[b.part_class])
+
+
 def pallet_fill(world: World, pallet_id: str) -> str:
+    """가장 찬 상자의 채움 정도(하나라도 차면 파레트째 바꿈, §12.3 ⓑ)."""
     p = _pallet(world, pallet_id)
-    return fill_of(p.bin.count, world.thresholds[p.part_class])
+    return max((bin_fill(world, b) for b in p.bins.values()), key=Fill.ORDER.__getitem__)
 
 
 def set_max_count(world: World, part_class: str, max_count: int) -> str | None:
@@ -132,20 +150,21 @@ def apply_count(world: World, u: CountUpdate) -> CountResult:
     p = world.pallet_by_bin(u.bin_id)
     if p is None:
         return CountResult(False, CountReason.UNKNOWN_BIN)
-    if p.part_class != u.part_class:
+    b = next(x for x in p.bins.values() if x.bin_id == u.bin_id)
+    if b.part_class != u.part_class:
         return CountResult(False, CountReason.CLASS_MISMATCH)
     if p.state != S.ACTIVE:
         return CountResult(False, CountReason.NOT_ACTIVE)
-    if u.place_table_generation != world.place_table[p.part_class].generation:
+    if u.place_table_generation != world.place_table[b.part_class].generation:
         return CountResult(False, CountReason.OLD_GENERATION)
-    if u.count < p.bin.count:
+    if u.count < b.count:
         return CountResult(False, CountReason.COUNT_WENT_DOWN)
 
-    th = world.thresholds[p.part_class]
-    before = fill_of(p.bin.count, th)
-    p.bin.count = u.count
-    p.bin.count_seq = u.seq
-    return CountResult(True, '', before, fill_of(p.bin.count, th))
+    th = world.thresholds[b.part_class]
+    before = fill_of(b.count, th)
+    b.count = u.count
+    b.count_seq = u.seq
+    return CountResult(True, '', before, fill_of(b.count, th))
 
 
 # ---- 파레트 상태 전이 ----
@@ -167,7 +186,7 @@ ALLOWED = {
 SLOT_KINDS = {
     S.ACTIVE: {SlotKind.CELL},
     S.FULL_WAITING: {SlotKind.CELL},
-    S.STAGED: {SlotKind.STAGE},
+    S.STAGED: {SlotKind.STAGE, SlotKind.CELL},          # CELL: 셀 앞자리의 대기 파레트(§12.3)
     S.AT_DRAIN: {SlotKind.DRAIN},
     S.EMPTIED: {SlotKind.DRAIN},
     S.EMPTY_READY: {SlotKind.STORE, SlotKind.DRAIN},   # DRAIN: 비운 직후, 대기 자리로 옮기기 전
@@ -191,8 +210,8 @@ def check_state(world: World, pallet_id: str, new: str, slot_id: str | None = No
         raise RegistryError(f'{pallet_id}: {new}은 자리 위에서만')
     if slot.kind not in SLOT_KINDS.get(new, set()):
         raise RegistryError(f'{pallet_id}: {new} 파레트는 {slot.slot_id}({slot.kind}) 자리에 둘 수 없음')
-    if new in EMPTY_STATES and p.bin.count != 0:
-        raise RegistryError(f'{pallet_id}: {new}은 빈 상자만 (개수 {p.bin.count})')
+    if new in EMPTY_STATES and not p.empty:
+        raise RegistryError(f'{pallet_id}: {new}은 빈 상자만 (개수 {_counts(p)})')
     if new == S.ACTIVE:
         _check_can_activate(world, p, slot.slot_id)
 
@@ -215,32 +234,53 @@ def set_state(world: World, pallet_id: str, new: str) -> None:
 def _apply_state(world: World, p: Pallet, new: str) -> None:
     old = p.state
     p.state = new
-    entry = world.place_table[p.part_class]
-    if old == S.ACTIVE:
-        entry.generation += 1
-        entry.active = False
-        entry.bin_id = entry.pallet_id = entry.slot_id = entry.color = ''
-    if new == S.ACTIVE:
-        entry.generation += 1
-        entry.active = True
-        entry.bin_id, entry.pallet_id = p.bin.bin_id, p.pallet_id
-        entry.slot_id, entry.color = p.slot_id or '', p.bin.color
-        p.bin.place_table_generation = entry.generation
-    if new == S.EMPTIED:
-        p.bin.count = 0
-        p.bin.count_seq = 0
+    for b in p.bins.values():                 # 파레트의 상자 종류마다(볼트 A·B 함께, §12.3 ⓑ)
+        entry = world.place_table[b.part_class]
+        if old == S.ACTIVE:
+            entry.generation += 1
+            entry.active = False
+            entry.bin_id = entry.pallet_id = entry.slot_id = entry.color = ''
+        if new == S.ACTIVE:
+            entry.generation += 1
+            entry.active = True
+            entry.bin_id, entry.pallet_id = b.bin_id, p.pallet_id
+            entry.slot_id, entry.color = p.slot_id or '', b.color
+            b.place_table_generation = entry.generation
+        if new == S.EMPTIED:
+            b.count = 0
+            b.count_seq = 0
 
 
 def _check_can_activate(world: World, p: Pallet, slot_id: str) -> None:
     slot = world.slots.get(slot_id)
-    if slot is None or slot.kind != SlotKind.CELL or slot.part_class != p.part_class:
-        raise RegistryError(f'{p.pallet_id}: ACTIVE는 {p.part_class} CELL 자리에서만 '
+    if slot is None or slot.kind != SlotKind.CELL or slot.part_class not in (None, *p.bins):
+        raise RegistryError(f'{p.pallet_id}: ACTIVE는 {list(p.bins)} 상자를 둘 CELL 자리에서만 '
                             f'(지금 {slot_id})')
-    other = world.active_pallet(p.part_class)
-    if other is not None and other.pallet_id != p.pallet_id:
-        raise RegistryError(f'{p.part_class}에 이미 ACTIVE 파레트 {other.pallet_id}가 있음')
-    if p.bin.count != 0:
-        raise RegistryError(f'{p.pallet_id}: 빈 상자만 ACTIVE가 될 수 있음 (개수 {p.bin.count})')
+    for pc in p.bins:
+        other = world.active_pallet(pc)
+        if other is not None and other.pallet_id != p.pallet_id:
+            raise RegistryError(f'{pc}에 이미 ACTIVE 파레트 {other.pallet_id}가 있음')
+    if not p.empty:
+        raise RegistryError(f'{p.pallet_id}: 빈 상자만 ACTIVE가 될 수 있음 (개수 {_counts(p)})')
+
+
+def empty_in_place(world: World, pallet_id: str) -> None:
+    """옮기지 않는 자리의 상자를 사람이 비움(너트 N3, 회의 #21 「개수 0」 명령).
+
+    개수를 0으로 하고 다시 ACTIVE로 올린다(세대 +1 → C도 그 종류를 0부터 셈, D5).
+    """
+    p = _pallet(world, pallet_id)
+    slot = world.slots.get(p.slot_id or '')
+    if slot is None or slot.transport:
+        raise RegistryError(f'{pallet_id}: 옮기는 자리의 파레트는 교체로 비움')
+    if p.state not in (S.ACTIVE, S.FULL_WAITING):
+        raise RegistryError(f'{pallet_id}: {p.state}에서는 비울 수 없음')
+    if p.state == S.ACTIVE:
+        _apply_state(world, p, S.FULL_WAITING)
+    for b in p.bins.values():
+        b.count = b.count_seq = 0
+    _check_can_activate(world, p, slot.slot_id)
+    _apply_state(world, p, S.ACTIVE)
 
 
 # ---- 위치: 자리 ↔ 로봇 ----
@@ -253,8 +293,8 @@ def _check_put(world: World, p: Pallet, slot_id: str, task_id: str | None) -> No
         raise RegistryError(f'{slot_id}: 이미 {slot.occupied_by}가 있음')
     if slot.reserved_by is not None and slot.reserved_by != task_id:
         raise RegistryError(f'{slot_id}: 작업 {slot.reserved_by}가 예약함')
-    if slot.part_class not in (None, p.part_class):
-        raise RegistryError(f'{slot_id}: {slot.part_class} 자리에 {p.part_class} 파레트')
+    if slot.part_class is not None and slot.part_class not in p.bins:
+        raise RegistryError(f'{slot_id}: {slot.part_class} 자리에 {list(p.bins)} 파레트')
 
 
 def _occupy(world: World, p: Pallet, slot_id: str) -> None:
@@ -300,6 +340,8 @@ def drop_from_robot(world: World, pallet_id: str, slot_id: str, new_state: str,
     p = _pallet(world, pallet_id)
     if p.on_robot is None:
         raise RegistryError(f'{pallet_id}: 로봇 위가 아님')
+    if not _slot(world, slot_id).transport:
+        raise RegistryError(f'{slot_id}: 이동 로봇이 들어가지 않는 자리')
     _check_put(world, p, slot_id, task_id)
     check_state(world, pallet_id, new_state, slot_id)
     _occupy(world, p, slot_id)
@@ -334,6 +376,10 @@ def place_table_entries(world: World) -> list[PlaceEntry]:
 
 
 # ---- 내부 ----
+
+def _counts(p: Pallet) -> dict[str, int]:
+    return {pc: b.count for pc, b in p.bins.items()}
+
 
 def _pallet(world: World, pallet_id: str) -> Pallet:
     try:

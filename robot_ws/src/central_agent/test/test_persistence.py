@@ -23,11 +23,11 @@ def fresh_core(store=None):
 
 
 def mid_swap_loop():
-    """빼기 운반(→ DRAIN)이 로봇 위에서 진행 중인 순간까지 돌린 메모리 루프."""
+    """빼기 운반(셀 → 출하장 SHIP)이 로봇 위에서 진행 중인 순간까지 돌린 메모리 루프."""
     loop = Loop()
     loop.cmd('START')
     loop.cmd('SET_MAX_COUNT', part_class='NUT', max_count=8)
-    loop.run(60, until=lambda lp: any(t.to_slot == 'DRAIN' and t.state == T.RUNNING
+    loop.run(60, until=lambda lp: any(t.to_slot.startswith('SHIP') and t.state == T.RUNNING
                                       for t in lp.world.tasks.values()))
     return loop
 
@@ -44,7 +44,7 @@ def test_round_trip_keeps_registry_generations_tasks_and_settings():
     assert w.agent.mode == AgentMode.PAUSED and w.agent.run_id == old.agent.run_id
     for pid, p in old.pallets.items():
         q = w.pallets[pid]
-        assert (q.state, q.slot_id, q.on_robot, q.bin) == (p.state, p.slot_id, p.on_robot, p.bin)
+        assert (q.state, q.slot_id, q.on_robot, q.bins) == (p.state, p.slot_id, p.on_robot, p.bins)
     assert {pc: e.generation for pc, e in w.place_table.items()} == \
         {pc: e.generation for pc, e in old.place_table.items()}
     assert w.thresholds['NUT'].max_count == 8                    # 대시보드 최대 개수도 남음
@@ -59,14 +59,14 @@ def test_round_trip_keeps_registry_generations_tasks_and_settings():
 def test_assigned_but_unsent_task_goes_back_to_pending():
     loop = Loop()
     w = loop.world
-    t = tasks.new_task(w, TaskKind.MOVE_PALLET, 3, 0, pallet_id='P4', from_slot='STORE_1',
-                       to_slot='STAGE_BOLT_A', target_state=P.STAGED)
+    t = tasks.new_task(w, TaskKind.MOVE_PALLET, 3, 0, pallet_id='P3', from_slot='STORE_1',
+                       to_slot='SHIP_2', target_state=P.EMPTY_READY)
     tasks.assign(w, t, 'amr_1', 0)
     core = fresh_core()
     core.restore_from(loop.core.state_snapshot(), SEC)
     r = core.world.tasks[t.task_id]
     assert (r.state, r.robot) == (T.PENDING, '')
-    assert core.world.slots['STAGE_BOLT_A'].reserved_by is None
+    assert core.world.slots['SHIP_2'].reserved_by is None
 
 
 def test_lost_arm_recovery_reply_goes_to_user():
@@ -83,7 +83,7 @@ def test_lost_arm_recovery_reply_goes_to_user():
 def restarted_mid_swap():
     loop = mid_swap_loop()
     loop.restart_agent()
-    return loop, next(t for t in loop.world.tasks.values() if t.to_slot == 'DRAIN')
+    return loop, next(t for t in loop.world.tasks.values() if t.to_slot.startswith('SHIP'))
 
 
 def test_robot_still_has_the_order_so_task_continues():
@@ -145,6 +145,23 @@ def test_config_mismatch_starts_fresh_and_moves_file(tmp_path):
     assert again.world.agent.mode == AgentMode.OFF and isinstance(
         again.world.amrs['amr_1'], AmrView)
     assert any(x.name.startswith('state.json.bad-') for x in tmp_path.iterdir())
+
+
+def test_old_one_bin_state_file_starts_fresh(tmp_path):
+    # 판 1(파레트 하나에 상자 하나) 상태 파일은 읽지 않고 옮겨 둔 뒤 새로 시작(12/2 팀 회의 모델 변경)
+    store = Store(tmp_path / 'state.json')
+    data = fresh_core().state_snapshot()
+    data['version'] = 1
+    store.write(data)
+    again = fresh_core(Store(tmp_path / 'state.json'))
+    assert '판이 다름' in again.restore(SEC)
+    assert any(x.name.startswith('state.json.bad-') for x in tmp_path.iterdir())
+
+
+def test_bins_other_than_config_start_fresh():
+    data = fresh_core().state_snapshot()
+    data['pallets']['P1']['bins'].pop('BOLT_B')
+    assert '상자 종류가 설정과 다름' in fresh_core().restore_from(data, SEC)
 
 
 def test_core_saves_after_tick_and_command(tmp_path):

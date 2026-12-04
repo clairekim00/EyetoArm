@@ -16,10 +16,11 @@ from test_planner import CONFIG_DIR, PRM, SEC, Sim
 
 
 def failed_task(sim, reason='ACTION_FAILED', attach=False, attempts_before=0):
-    """P4를 STAGE로 옮기는 작업을 로봇에 보내 실패시킨다(attempts_before번 이미 실패)."""
+    """빈 파레트 P3을 출하장 SHIP_2로 옮기는 작업(구역 밖)을 로봇에 보내 실패시킨다
+    (attempts_before번 이미 실패)."""
     w = sim.world
-    t = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now, pallet_id='P4',
-                       from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state='STAGED')
+    t = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.RETURN_EMPTY, sim.now, pallet_id='P3',
+                       from_slot='STORE_1', to_slot='SHIP_2', target_state='EMPTY_READY')
     for _ in range(attempts_before + 1):
         tasks.assign(w, t, 'amr_1', sim.now)
         tasks.dispatch(t, sim.now)
@@ -145,7 +146,7 @@ def test_arm_not_allowed_by_c_waits_for_user(sim):
 
 def test_arm_waits_while_robot_in_zone(sim):
     lock_arm(sim)
-    zl = sim.world.zone_locks['HANDOVER']
+    zl = sim.world.zone_locks['HZ_CELL_1']
     zl.holder, zl.holder_serial = Holder.AMR, 'amr_1'
     assert recovers(sim) == []
     zl.holder, zl.holder_serial = Holder.NONE, ''

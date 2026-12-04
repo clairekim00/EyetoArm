@@ -40,7 +40,7 @@ def cmd(core, command, now=0, **kw):
     return core.on_command({'request_id': kw.pop('rid', ''), 'command': command, **kw}, now, WALL)
 
 
-def robot_state(order_id='', last_node='n_park', actions=None, loads=(), soc=0.9,
+def robot_state(order_id='', last_node='PARK', actions=None, loads=(), soc=0.9,
                 charging=False):
     snap = {'orderId': order_id, 'orderUpdateId': 0, 'lastNodeId': last_node,
             'lastNodeSequenceId': 0, 'nodeStates': [], 'edgeStates': [], 'driving': False,
@@ -58,11 +58,11 @@ def alive(core, now, **state_kw):
     assert core.on_vda('vda5050/v3/eyetoarm/amr_1/state', robot_state(**state_kw), now) == ''
 
 
-def count(core, pallet_id, n, seq):
-    p = core.world.pallets[pallet_id]
-    return core.on_bin_count({'bin_id': p.bin.bin_id, 'part_class': p.part_class, 'count': n,
+def count(core, pallet_id, n, seq, pc='BOLT_A'):
+    b = core.world.pallets[pallet_id].bins[pc]
+    return core.on_bin_count({'bin_id': b.bin_id, 'part_class': pc, 'count': n,
                               'seq': seq, 'place_table_generation':
-                              core.world.place_table[p.part_class].generation, 'run_epoch': 1})
+                              core.world.place_table[pc].generation, 'run_epoch': 1})
 
 
 # ---- 화면 명령 (EC-01) ----
@@ -99,6 +99,22 @@ def test_set_max_count_and_auto_recovery(core):
     assert cmd(core, 'SET_AUTO_RECOVERY', flag='yes')['reason'] == 'BAD_COMMAND'
 
 
+def test_empty_bin_resets_fixed_nut_bin(core):
+    # N3·안건 #21: 너트 상자는 옮기지 않음 → 사람이 비운 뒤 EMPTY_BIN으로 0부터(세대 +1)
+    cmd(core, 'START')
+    alive(core, SEC)
+    count(core, 'PN', 10, 1, pc='NUT')
+    core.tick(2 * SEC, WALL + 2)
+    pn = core.world.pallets['PN']
+    assert pn.state == 'FULL_WAITING' and not core.world.place_table['NUT'].active
+    assert cmd(core, 'EMPTY_BIN', part_class='BOLT_A')['reason'] == 'NOT_FIXED_BIN'
+    assert cmd(core, 'EMPTY_BIN', part_class='SCREW')['reason'] == 'UNKNOWN_PART_CLASS'
+    assert cmd(core, 'EMPTY_BIN', part_class='NUT')['accepted']
+    e = core.world.place_table['NUT']
+    assert (pn.state, pn.bins['NUT'].count, e.active, e.generation) == ('ACTIVE', 0, True, 3)
+    assert count(core, 'PN', 1, 2, pc='NUT').applied
+
+
 def test_retry_and_cancel_blocked_tasks(core):
     w = core.world
     a = tasks.new_task(w, TaskKind.GO_TO, 6, 0, to_slot='PARK', state=T.BLOCKED)
@@ -118,19 +134,19 @@ def test_bad_vda_message_is_logged_not_applied(core):
 
 
 def test_zone_lock_service(core):
-    r = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'ACQUIRE'}, SEC)
+    r = core.on_zone_lock({'zone_id': 'HZ_CELL_1', 'requester': 'ARM', 'action': 'ACQUIRE'}, SEC)
     assert r.reason == 'AGENT_OFF'                    # 물류 연동이 꺼져 있으면 허가 안 함
     cmd(core, 'START')
-    r = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'ACQUIRE'}, SEC)
+    r = core.on_zone_lock({'zone_id': 'HZ_CELL_1', 'requester': 'ARM', 'action': 'ACQUIRE'}, SEC)
     assert r.granted
-    r2 = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'RELEASE',
+    r2 = core.on_zone_lock({'zone_id': 'HZ_CELL_1', 'requester': 'ARM', 'action': 'RELEASE',
                             'lease_id': r.lease_id}, SEC)
-    assert r2.granted and core.world.zone_locks['HANDOVER'].holder == 'NONE'
+    assert r2.granted and core.world.zone_locks['HZ_CELL_1'].holder == 'NONE'
 
 
-# ---- tick: 꽉 참 → 표에서 내림·HOLD → order → state로 성공 ----
+# ---- tick: 꽉 참 → 대기 파레트로 넘김 → 빼기 order → state로 성공 ----
 
-def test_full_bin_sends_hold_and_valid_order_then_succeeds(core):
+def test_full_bin_switches_to_standby_and_valid_order_then_succeeds(core):
     cmd(core, 'START')
     now = SEC
     alive(core, now)
@@ -142,8 +158,10 @@ def test_full_bin_sends_hold_and_valid_order_then_succeeds(core):
         out = core.tick(now, WALL + i)
         sent += [m for t, m in out.mqtt if t == ORDER_TOPIC]
         plans += out.sort_plan
-    assert {'part_class': 'BOLT_A', 'action': 'HOLD', 'place_table_generation': 2} in plans
+    assert plans == []                                # 셀의 대기 파레트가 있어 HOLD 없음(§12.3)
+    assert core.world.place_table['BOLT_B'].pallet_id == 'P2'
     first = sent[0]
+    assert [n['nodeId'] for n in first['nodes']] == ['CELL_1', 'SHIP_2']
     amr_vm.validate_order(first)                      # 로봇 쪽 형식 검사 통과
     oid = first['orderId']
     task = core.world.tasks[oid.split('#')[0]]
@@ -157,16 +175,30 @@ def test_full_bin_sends_hold_and_valid_order_then_succeeds(core):
     assert any(f'작업 {task.task_id} SUCCEEDED' in e for e in out.events)
 
 
+def test_no_standby_pallet_sends_hold_for_both_bolt_classes(core):
+    # 셀에 대기 파레트가 없을 때 차면 볼트 A·B 두 종류 모두 HOLD(그 뒤 세대), 너트는 그대로
+    cmd(core, 'START')
+    alive(core, SEC)
+    count(core, 'P1', 10, 1)
+    alive(core, 2 * SEC)
+    core.tick(2 * SEC, WALL + 2)                      # P1 → P2로 넘김(세대 3)
+    count(core, 'P2', 10, 2, pc='BOLT_B')
+    alive(core, 3 * SEC)
+    plans = core.tick(3 * SEC, WALL + 3).sort_plan     # CELL_1은 아직 비어 있음
+    assert sorted((p['part_class'], p['action'], p['place_table_generation']) for p in plans) \
+        == [('BOLT_A', 'HOLD', 4), ('BOLT_B', 'HOLD', 4)]
+
+
 def test_order_build_error_fails_task(core):
     cmd(core, 'START')
-    core.world.pallets['P4'].load_id = 'bad id'       # 미리 가져다 두기 대상 파레트
+    core.world.pallets['P1'].load_id = 'bad id'       # 빼기 대상 파레트
     alive(core, SEC)
-    count(core, 'P1', 7, 1)                           # 꽉 참에 가까움 → P4를 STAGE로
+    count(core, 'P1', 10, 1)                          # 꽉 참 → P1을 출하장으로
     events = []
     for i in range(2, 5):
         alive(core, i * SEC)
         events += core.tick(i * SEC, WALL + i).events
-    t = next(t for t in core.world.tasks.values() if t.pallet_id == 'P4')
+    t = next(t for t in core.world.tasks.values() if t.pallet_id == 'P1')
     assert t.fail_reason == 'ORDER_BUILD_ERROR' and t.state in (T.FAILED, T.BLOCKED)
     assert any('order 못 만듦' in e for e in events)
 
@@ -177,10 +209,10 @@ def test_stop_charging_is_not_resent_every_tick(core):
     count(core, 'P1', 10, 1)
     topics = []
     for i in range(1, 7):                            # 로봇이 아직 충전 중이라고 계속 알림
-        alive(core, i * SEC, soc=0.45, charging=True, last_node='n_charger_1')
+        alive(core, i * SEC, soc=0.45, charging=True, last_node='CHARGER_1')
         topics += [t for t, _ in core.tick(i * SEC, WALL + i).mqtt]
     stops = [t for t in topics if t.endswith('/instantActions')]
-    assert len(stops) == 2                            # t=3 s에 보내고, 3 s 뒤(t=6 s)에 다시
+    assert len(stops) == 2                            # t=2 s에 보내고, 3 s 뒤(t=5 s)에 다시
 
 
 # ---- 상태 스냅샷 (#244 예시와 같은 모양) ----
@@ -304,10 +336,9 @@ def test_issue_265_lost_order_after_reconnect_swap_finishes_without_user():
             return
         real_on_order(msg)
     loop.amr.on_order = flaky
-    loop.run(150, until=lambda lp: lp.world.place_table['BOLT_A'].pallet_id == 'P4'
-             and lp.world.pallets['P1'].state == 'EMPTY_READY'
+    loop.run(150, until=lambda lp: lp.world.pallets['P1'].state == 'EMPTY_READY'
              and (lp.world.pallets['P1'].slot_id or '').startswith('STORE'))
-    assert dropped and loop.world.place_table['BOLT_A'].pallet_id == 'P4'
+    assert dropped and loop.world.pallets['P1'].slot_id.startswith('STORE')
     assert not [t for t in loop.world.tasks.values() if t.state == T.BLOCKED]
     assert all(t.attempts == 1 for t in loop.world.tasks.values() if t.state == T.SUCCEEDED)
 
@@ -318,12 +349,12 @@ def test_issue_265_unsent_stop_charging_is_resent_next_tick(core):
     count(core, 'P1', 10, 1)
     sent = []
     for i in range(1, 5):
-        alive(core, i * SEC, soc=0.45, charging=True, last_node='n_charger_1')
+        alive(core, i * SEC, soc=0.45, charging=True, last_node='CHARGER_1')
         for t, m in core.tick(i * SEC, WALL + i).mqtt:
             if t.endswith('/instantActions'):
                 sent.append(i)
                 core.on_unsent(t, m, i * SEC)                  # 연결이 없어 못 보냄
-    assert sent == [3, 4]                                      # 3 s 막음 없이 다음 tick에 다시
+    assert sent == [2, 3, 4]                                   # 3 s 막음 없이 다음 tick에 다시
 
 
 # ---- #269: 다시 켜도(상태 파일 없이) run_id가 겹치지 않음 ----

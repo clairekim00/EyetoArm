@@ -26,7 +26,7 @@ from central_agent.model import (
     AgentMode, Bin, Pallet, Task, TaskState as T, World,
 )
 
-VERSION = 1
+VERSION = 2          # 2: 파레트 하나에 상자 여럿(12/2 팀 회의 §12.3). 1은 읽지 않고 새로 시작
 MISMATCH = 'RESTART_MISMATCH'
 
 
@@ -43,7 +43,7 @@ def dump(world: World, extra: dict | None = None) -> dict:
         'agent': {'mode': a.mode, 'auto_recovery': a.auto_recovery,
                   'auto_recovery_used': a.auto_recovery_used, 'run_id': a.run_id},
         'pallets': {pid: {'state': p.state, 'slot_id': p.slot_id, 'on_robot': p.on_robot,
-                          'bin': dataclasses.asdict(p.bin)}
+                          'bins': {pc: dataclasses.asdict(b) for pc, b in p.bins.items()}}
                     for pid, p in sorted(world.pallets.items())},
         'slots': {sid: {'occupied_by': s.occupied_by, 'reserved_by': s.reserved_by}
                   for sid, s in sorted(world.slots.items())},
@@ -95,7 +95,9 @@ def restore(world: World, data: dict) -> dict:
     for pid, d in data['pallets'].items():
         p: Pallet = world.pallets[pid]
         p.state, p.slot_id, p.on_robot = d['state'], d['slot_id'], d['on_robot']
-        p.bin = Bin(**d['bin'])
+        if set(d['bins']) != set(p.bins):
+            raise RestoreError(f'{pid}: 상자 종류가 설정과 다름 {sorted(d["bins"])}')
+        p.bins = {pc: Bin(**d['bins'][pc]) for pc in p.bins}     # 설정 순서
     for sid, d in data['slots'].items():
         world.slots[sid].occupied_by, world.slots[sid].reserved_by = (d['occupied_by'],
                                                                       d['reserved_by'])

@@ -80,6 +80,7 @@ class D:
     RECOVER_ARM = 'RECOVER_ARM'              # ★ C ~/recover_run(initiator AGENT, §8.1)
     CANCEL_TASK = 'CANCEL_TASK'
     DEACTIVATE = 'DEACTIVATE'                # 표에서 내림(ACTIVE → FULL_WAITING)
+    ACTIVATE = 'ACTIVATE'                    # 셀의 대기 파레트를 표에 올림(STAGED → ACTIVE)
     SET_SORT_PLAN = 'SET_SORT_PLAN'          # ★ C ~/set_sort_plan
     EMPTY_PALLET = 'EMPTY_PALLET'            # 시뮬 비우기(AT_DRAIN → EMPTIED → EMPTY_READY)
     SET_LOCK_PRIORITY = 'SET_LOCK_PRIORITY'
@@ -92,8 +93,6 @@ class D:
     NOTIFY = 'NOTIFY'                        # ★ 화면 알림
     SET_MODE = 'SET_MODE'
 
-
-NUT_NEEDS_USER = 'NUT_SWAP_NEEDS_USER'
 
 
 # ---- 로봇 이용 가능 상태 (§4.3) ----
@@ -228,17 +227,16 @@ def _slot_free(world: World, slot_id: str) -> bool:
     return s.occupied_by is None and s.reserved_by is None and not _open_to_slot(world, slot_id)
 
 
-def _slot_of(world: World, kind: str, part_class: str | None) -> str | None:
+def _slot_of(world: World, kind: str, part_class: str | None = None) -> str | None:
     for s in world.slots.values():
-        if s.kind == kind and s.part_class == part_class:
+        if s.kind == kind and s.part_class == part_class and s.transport:
             return s.slot_id
     return None
 
 
 def _zone_for(world: World, *slot_ids: str) -> str:
-    if any(slot_ids) and any(world.slots[s].in_handover_zone for s in slot_ids if s):
-        return next(iter(world.zone_locks), '')
-    return ''
+    """작업이 지나는 교대 구역: 출발·도착 자리 가운데 구역 안 자리의 구역(D layout 자리별 구역)."""
+    return next((world.slots[s].zone_id for s in slot_ids if s and world.slots[s].zone_id), '')
 
 
 def _create(out: list[Decision], world: World, kind: str, priority: int, **f) -> None:
@@ -247,101 +245,130 @@ def _create(out: list[Decision], world: World, kind: str, priority: int, **f) ->
         zone_id=_zone_for(world, f.get('from_slot', ''), f.get('to_slot', '')), **f)))
 
 
+def plan_of(p: Pallet) -> str:
+    """교체 한 번 = 빠지는 파레트 하나. 그 파레트가 ACTIVE가 된 세대로 묶는다(빼기·비우기·되돌리기가
+    같은 plan_id). 표 세대는 내릴 때·올릴 때 +1이라 지금 값을 쓰면 갈라진다(#246)."""
+    gen = min((b.place_table_generation for b in p.bins.values()), default=0)
+    return f'SWAP/{p.pallet_id}/{gen}'
+
+
+NUT_FULL_NOTE = '너트 상자가 꽉 참: 사람이 비운 뒤 화면에서 「개수 0」(EMPTY_BIN)을 보내 주세요'
+
+
 def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
-    """§5.3 파레트 교체를 부품 종류마다 파레트 상태에서 다시 계산한다(재시작에도 안전)."""
+    """§5.3 파레트 교체(12/2 팀 회의 §12.3: 셀 앞자리 둘, 파레트마다 볼트 A·B 상자 둘).
+
+    파레트 상태에서 매 tick 다시 계산한다(재시작에도 안전).
+    1. 쓰는 파레트(ACTIVE)의 상자 하나라도 꽉 참 → 표에서 내리고(FULL_WAITING), 셀에 대기
+       파레트(STAGED)가 있으면 같은 tick에 그 파레트를 올림(두 종류 세대 +1, HOLD 없음).
+       쓰는 파레트가 없는데 대기 파레트가 있으면(빈 파레트가 막 도착) 올림.
+    2. 꽉 찬 파레트를 출하장(DRAIN)으로. 안쪽 자리(passes_through)부터 채움.
+    3. 빈 셀에 빈 파레트를 대기로: 출하장에서 비운 것 먼저, 없으면 보관 자리(STORE).
+       쓰는 파레트가 없으면 P1, 있으면 P3(미리 가져다 두기).
+    4. 출하장의 파레트: 비우고(시뮬) 남는 빈 파레트는 보관 자리로(P5).
+    5. 옮기지 않는 자리(너트 셀, N3)의 상자가 꽉 참 → 표에서 내리고 화면 알림. 사람이 비운 뒤
+       EMPTY_BIN 명령으로 다시 0부터.
+    표에 그 종류의 쓰는 상자가 없으면 HOLD, 다시 오르면 PLACE(C ~/set_sort_plan).
+    """
     out: list[Decision] = []
     planned_to: set[str] = set()      # 이번 tick에 만든 작업의 도착 자리(중복 방지)
+    planned: set[str] = set()         # 이번 tick에 작업을 만든 파레트
+
+    def passable(slot_id: str) -> bool:
+        return all(world.slots[x].occupied_by is None and world.slots[x].reserved_by is None
+                   and x not in planned_to for x in world.slots[slot_id].passes_through)
 
     def free(slot_id: str) -> bool:
-        return slot_id not in planned_to and _slot_free(world, slot_id)
+        return slot_id not in planned_to and _slot_free(world, slot_id) and passable(slot_id)
 
-    def move(prio: int, pallet_id: str, frm: str, to: str, target: str, plan: str) -> None:
+    def idle(p: Pallet) -> bool:
+        return p.pallet_id not in planned and not _open_for_pallet(world, p.pallet_id)
+
+    def move(prio: int, p: Pallet, to: str, target: str, plan: str) -> None:
         planned_to.add(to)
-        _create(out, world, TaskKind.MOVE_PALLET, prio, pallet_id=pallet_id, from_slot=frm,
-                to_slot=to, target_state=target, plan_id=plan)
+        planned.add(p.pallet_id)
+        _create(out, world, TaskKind.MOVE_PALLET, prio, pallet_id=p.pallet_id,
+                from_slot=p.slot_id, to_slot=to, target_state=target, plan_id=plan)
 
+    slots = world.slots
+    on_transport = [p for p in sorted(world.pallets.values(), key=lambda p: p.pallet_id)
+                    if not (p.slot_id and not slots[p.slot_id].transport)]
+    cells = [s.slot_id for s in slots.values() if s.kind == SlotKind.CELL and s.transport]
+    # 안쪽 자리(지나는 자리가 있는 곳)부터 채우고, 꺼낼 때는 바깥부터
+    drains = sorted((s.slot_id for s in slots.values() if s.kind == SlotKind.DRAIN),
+                    key=lambda x: -len(slots[x].passes_through))
+    stores = [s.slot_id for s in slots.values() if s.kind == SlotKind.STORE]
+
+    # 1. 쓰는 파레트 교체
+    active = next((p for p in on_transport if p.state == P.ACTIVE), None)
+    standby = [p for p in on_transport if p.state == P.STAGED and p.slot_id in cells and idle(p)]
+    leaving = active if active is not None and registry.pallet_fill(
+        world, active.pallet_id) == Fill.FULL else None
+    coming = standby[0] if standby and (active is None or leaving is not None) else None
+    if leaving is not None:
+        out.append(Decision(D.DEACTIVATE, pallet_id=leaving.pallet_id))
+    if coming is not None:
+        out.append(Decision(D.ACTIVATE, pallet_id=coming.pallet_id))
+
+    # 5. 옮기지 않는 자리의 상자(너트)
+    fixed_leaving = []
+    for p in world.pallets.values():
+        if p.slot_id and not slots[p.slot_id].transport and p.state == P.ACTIVE \
+                and registry.pallet_fill(world, p.pallet_id) == Fill.FULL:
+            fixed_leaving.append(p)
+            out.append(Decision(D.DEACTIVATE, pallet_id=p.pallet_id))
+            out.append(Decision(D.NOTIFY, pallet_id=p.pallet_id,
+                                part_class='·'.join(p.part_classes), value=NUT_FULL_NOTE))
+
+    # 표에 없는 종류는 HOLD, 다시 오르면 PLACE. 이번 tick의 내림·올림 뒤 세대를 보낸다.
     for pc in PART_CLASSES:
-        cell = _slot_of(world, SlotKind.CELL, pc)
-        stage = _slot_of(world, SlotKind.STAGE, pc)
         entry = world.place_table[pc]
-        active = world.active_pallet(pc)
-        # 교체 한 번 = 빠지는 상자 하나. 그 상자가 ACTIVE가 된 세대로 묶는다(미리 가져다 두기·빼기·
-        # 넣기·되돌리기가 모두 같은 plan_id). 표 세대는 내릴 때·올릴 때 +1이라 그대로 쓰면 갈라진다.
-        out_gen = (active.bin.place_table_generation if active is not None
-                   else max(entry.generation - 1, 0))
-        plan = f'SWAP/{pc}/{out_gen}'
-
-        def plan_of(p: Pallet) -> str:
-            return f'SWAP/{pc}/{p.bin.place_table_generation}'
-        mine = [p for p in world.pallets.values() if p.part_class == pc]
-        staged = next((p for p in mine if p.state == P.STAGED and not _open_for_pallet(
-            world, p.pallet_id)), None)
-        staging = bool(stage) and any(t.to_slot == stage for t in world.open_tasks())
-        spare = sorted((p for p in mine if p.state == P.EMPTY_READY and p.slot_id
-                        and world.slots[p.slot_id].kind == SlotKind.STORE
-                        and not _open_for_pallet(world, p.pallet_id)),
-                       key=lambda p: p.pallet_id)
-
-        if active is not None:
-            fill = registry.pallet_fill(world, active.pallet_id)
-            # 1. 꽉 참에 가까움 → 빈 파레트를 예비 자리에 미리
-            if fill in (Fill.NEAR_FULL, Fill.FULL) and stage and staged is None \
-                    and not staging and spare and free(stage):
-                move(Priority.STAGE_EMPTY, spare[0].pallet_id, spare[0].slot_id, stage,
-                     P.STAGED, plan)
-            # 2. 꽉 참 → 표에서 내림
-            if fill == Fill.FULL:
-                out.append(Decision(D.DEACTIVATE, pallet_id=active.pallet_id, part_class=pc))
-        # 3. 표에 없는 종류는 HOLD, 다시 오르면 PLACE (C ~/set_sort_plan)
-        #    같은 tick에 DEACTIVATE가 먼저 반영되므로 세대는 그 뒤의 값(+1)을 보낸다.
-        deactivating = active is not None and registry.pallet_fill(
-            world, active.pallet_id) == Fill.FULL
-        want = SortPlan.PLACE if entry.active and not deactivating else SortPlan.HOLD
+        down = any(pc in p.bins for p in [leaving, *fixed_leaving] if p is not None)
+        up = coming is not None and pc in coming.bins
+        gen = entry.generation + int(down) + int(up)
+        want = SortPlan.PLACE if up or (entry.active and not down) else SortPlan.HOLD
         if world.sort_plan[pc] != want:
-            gen = entry.generation + (1 if deactivating else 0)
             out.append(Decision(D.SET_SORT_PLAN, part_class=pc, value=want, generation=gen))
-        # 4. 꽉 찬 파레트를 비우는 곳으로 (너트는 사용자 확인 뒤, §5.3)
-        drain = _slot_of(world, SlotKind.DRAIN, None)
-        for p in mine:
-            if p.state == P.FULL_WAITING and p.slot_id and not _open_for_pallet(
-                    world, p.pallet_id) and drain and free(drain):
-                move(Priority.SWAP, p.pallet_id, p.slot_id, drain, P.AT_DRAIN, plan_of(p))
-                if pc == 'NUT':
-                    out.append(Decision(D.NOTIFY, part_class=pc,
-                                        value='너트 파레트 교체: 너트 공급을 멈춘 뒤 재시도해 주세요'))
-        # 5. 셀이 비면 예비 파레트(없으면 대기 자리의 빈 파레트)를 셀로
-        if cell and free(cell) and active is None and not any(
-                p.state == P.FULL_WAITING and p.slot_id == cell for p in mine):
-            stage_task = next((t for t in world.open_tasks() if stage and t.to_slot == stage),
-                              None)
-            if staged is not None:
-                move(Priority.SWAP, staged.pallet_id, staged.slot_id, cell, P.ACTIVE, plan)
-            elif not staging and spare:
-                move(Priority.SWAP, spare[0].pallet_id, spare[0].slot_id, cell, P.ACTIVE, plan)
-            elif stage_task is not None and stage_task.state == T.PENDING:
-                # 미리 가져다 두기가 아직 시작 전: 셀이 먼저 비었으면 예비 자리를 거치지 않고
-                # 셀로 바로(P1). P3를 못 맡는 로봇(충전 중 끼워 넣기 뒤 등)도 맡을 수 있게.
-                out.append(Decision(D.CANCEL_TASK, task_id=stage_task.task_id,
-                                    value='CELL_EMPTY_FIRST'))
-                move(Priority.SWAP, stage_task.pallet_id, stage_task.from_slot, cell, P.ACTIVE,
-                     plan)
-        # 6·7. 비우는 곳의 파레트: 비우고(시뮬) 대기 자리로
-        for p in mine:
-            if p.slot_id == drain and p.state == P.AT_DRAIN:
-                out.append(Decision(D.EMPTY_PALLET, pallet_id=p.pallet_id))
-            elif p.slot_id == drain and p.state == P.EMPTY_READY and not _open_for_pallet(
-                    world, p.pallet_id):
-                store = next((s.slot_id for s in world.slots.values()
-                              if s.kind == SlotKind.STORE and free(s.slot_id)), None)
-                if store:
-                    move(Priority.RETURN_EMPTY, p.pallet_id, drain, store, P.EMPTY_READY,
-                         plan_of(p))
+
+    # 2. 꽉 찬 파레트를 출하장으로
+    for p in on_transport:
+        if (p.state == P.FULL_WAITING or p is leaving) and p.slot_id in cells and idle(p):
+            to = next((d for d in drains if free(d)), None)
+            if to is not None:
+                move(Priority.SWAP, p, to, P.AT_DRAIN, plan_of(p))
+
+    # 3. 빈 셀에 빈 파레트를 대기로
+    has_active = (active is not None and leaving is None) or coming is not None
+    spare = [p for d in reversed(drains) for p in on_transport
+             if p.slot_id == d and p.state == P.EMPTY_READY and passable(d)]
+    spare += [p for p in on_transport if p.slot_id in stores and p.state == P.EMPTY_READY]
+    for cell in cells:
+        if not free(cell):
+            continue
+        src = next((p for p in spare if idle(p)), None)
+        if src is None:
+            break
+        move(Priority.STAGE_EMPTY if has_active else Priority.SWAP, src, cell, P.STAGED,
+             f'FILL/{cell}')
+        has_active = True                     # 두 번째 빈 셀은 미리 가져다 두기
+
+    # 4. 출하장: 비우고(시뮬) 빈 파레트는 보관 자리로
+    for d in drains:
+        p = world.pallets.get(slots[d].occupied_by or '')
+        if p is None:
+            continue
+        if p.state == P.AT_DRAIN:
+            out.append(Decision(D.EMPTY_PALLET, pallet_id=p.pallet_id))
+        elif p.state == P.EMPTY_READY and idle(p) and passable(d):
+            to = next((x for x in stores if free(x)), None)
+            if to is not None:
+                move(Priority.RETURN_EMPTY, p, to, P.EMPTY_READY, plan_of(p))
     return out
 
 
 def _battery_tasks(world: World, avail: dict[str, str], prm: Params) -> list[Decision]:
     out: list[Decision] = []
-    charger = _slot_of(world, SlotKind.CHARGER, None)
+    charger = _slot_of(world, SlotKind.CHARGER)
     if not charger:
         return out
     for serial, a in avail.items():
@@ -360,7 +387,7 @@ def _battery_tasks(world: World, avail: dict[str, str], prm: Params) -> list[Dec
 def _park_tasks(world: World, avail: dict[str, str]) -> list[Decision]:
     """P6: 할 일 없는 로봇이 교대 구역 node에 있으면 대기 자리로."""
     out: list[Decision] = []
-    park = _slot_of(world, SlotKind.PARK, None)
+    park = _slot_of(world, SlotKind.PARK)
     zone_nodes = {s.vda_node_id for s in world.slots.values() if s.in_handover_zone}
     for serial, a in avail.items():
         if a == Avail.IDLE and park and world.amrs[serial].last_node_id in zone_nodes and not any(
@@ -373,8 +400,9 @@ def _lock_decisions(world: World, now_ns: int, prm: Params,
                     active: bool = True) -> list[Decision]:
     """§7: 우선 쪽, 넘김 요청, 이동 로봇에 미리 주기, 반납 확인.
 
-    이동 로봇 우선은 어떤 파레트라도 FULL이 되거나 그 구역을 지나는 작업이 실제로 생길 때부터
-    (§7 규칙 1, D 회신 8). NEAR_FULL의 미리 가져다 두기는 구역 밖이라 분류 팔 우선을 유지한다.
+    이동 로봇 우선은 그 구역 자리의 파레트가 FULL이 되거나 그 구역을 지나는 작업이 실제로 생길
+    때부터(§7 규칙 1, D 회신 8). 구역은 셀 자리마다 하나라(12/2 회의 §12.3 ⓐ) 다른 셀의 꽉 참은
+    세지 않는다 — 파레트가 넘어간 셀에서 분류 팔이 계속 놓아야 한다.
     사용자 결정 대기(BLOCKED·FAILED) 작업은 언제 움직일지 모르므로 세지 않는다.
 
     active=False(PAUSED·STOPPING): 새 작업을 보내지 않으므로 허가·넘김 요청은 하지 않고,
@@ -384,17 +412,16 @@ def _lock_decisions(world: World, now_ns: int, prm: Params,
         return _lock_housekeeping(world, now_ns, prm)
     out: list[Decision] = []
     user_wait = {t.pallet_id for t in world.open_tasks() if t.state in (T.BLOCKED, T.FAILED)}
-    any_full = any(
+    full_zones = {world.slots[p.slot_id].zone_id for p in world.pallets.values() if p.slot_id and (
         (p.state == P.ACTIVE and registry.pallet_fill(world, p.pallet_id) == Fill.FULL)
-        or (p.state == P.FULL_WAITING and p.pallet_id not in user_wait)
-        for p in world.pallets.values())
+        or (p.state == P.FULL_WAITING and p.pallet_id not in user_wait))}
     waiting = [t for t in world.open_tasks() if t.needs_zone_lock and t.state in
                (T.ASSIGNED, T.WAIT_LOCK)]
-    zone_nodes = {s.vda_node_id for s in world.slots.values() if s.in_handover_zone}
     for zid, lock in world.zone_locks.items():
+        zone_nodes = _zone_nodes(world, zid)
         zone_work = any(t.zone_id == zid and t.state in (T.PENDING,) + T.ON_ROBOT
                         for t in world.open_tasks())
-        want = Holder.AMR if any_full or zone_work else Holder.ARM
+        want = Holder.AMR if zid in full_zones or zone_work else Holder.ARM
         if lock.priority != want:
             out.append(Decision(D.SET_LOCK_PRIORITY, zone_id=zid, value=want))
         w = next((t for t in sorted(waiting, key=lambda t: (t.priority, t.created_ns))
@@ -421,6 +448,10 @@ def _lock_decisions(world: World, now_ns: int, prm: Params,
     return out
 
 
+def _zone_nodes(world: World, zone_id: str) -> set[str]:
+    return {s.vda_node_id for s in world.slots.values() if s.zone_id == zone_id}
+
+
 def amr_outside(world: World, serial: str, zone_nodes: set[str]) -> bool:
     """로봇이 교대 구역 node 밖에 있다고 안다. 위치를 모르면(다시 켠 뒤 state를 아직 못 받음,
     last_node_id 빈 값) 밖으로 보지 않는다 — 구역 안에 서 있을 수 있다(#283)."""
@@ -440,8 +471,8 @@ def _lock_housekeeping(world: World, now_ns: int, prm: Params) -> list[Decision]
     """운전 중이 아닐 때의 잠금 정리: 분류 팔 우선, 일 마친 로봇의 잠금 반납, 넘김 요청 내림."""
     out: list[Decision] = []
     sent = (T.DISPATCHED, T.RUNNING)
-    zone_nodes = {s.vda_node_id for s in world.slots.values() if s.in_handover_zone}
     for zid, lock in world.zone_locks.items():
+        zone_nodes = _zone_nodes(world, zid)
         moving = any(t.zone_id == zid and t.state in sent for t in world.tasks.values())
         want = Holder.AMR if moving else Holder.ARM
         if lock.priority != want:
@@ -557,9 +588,6 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
             f = {n: getattr(d.task, n) for n in ('pallet_id', 'from_slot', 'to_slot',
                                                  'target_state', 'zone_id', 'plan_id', 'robot')}
             t = tasks.new_task(world, d.task.kind, d.task.priority, now_ns, **f)
-            p = world.pallets.get(t.pallet_id)
-            if p is not None and p.part_class == 'NUT' and t.target_state == P.AT_DRAIN:
-                t.state, t.fail_reason = T.BLOCKED, NUT_NEEDS_USER   # 사용자 확인 뒤(§5.3)
             created.append(t)
         elif k == D.ASSIGN:
             tasks.assign(world, world.tasks[d.task_id], d.serial, now_ns)
@@ -580,6 +608,8 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
             tasks.cancel(world, world.tasks[d.task_id], now_ns, d.value)
         elif k == D.DEACTIVATE:
             registry.set_state(world, d.pallet_id, P.FULL_WAITING)
+        elif k == D.ACTIVATE:
+            registry.set_state(world, d.pallet_id, P.ACTIVE)
         elif k == D.SET_SORT_PLAN:
             world.sort_plan[d.part_class] = d.value
         elif k == D.EMPTY_PALLET:

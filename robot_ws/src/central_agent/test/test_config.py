@@ -16,17 +16,32 @@ def test_shipped_config_loads():
     for t in cfg.thresholds.values():
         assert t.max_count == 10                      # 팀 회의 2026-12-01 기본값
         assert t.near_full_count == 7 and not t.near_full_from_d   # D 값 전 임시: max - 3
-    cells = {s.part_class for s in cfg.slots.values() if s.kind == 'CELL'}
-    assert cells == set(PART_CLASSES)                 # 파레트 하나에 상자 하나 → 셀 자리 셋
-    active = [p for p in cfg.initial_pallets if cfg.slots[p.slot_id].kind == 'CELL']
-    assert sorted(p.part_class for p in active) == sorted(PART_CLASSES)
-    assert active[0].bin_id.startswith(active[0].pallet_id + '/sort_bin_')
-    assert 'tick 1.0 s' in cfg.summary()
+    # 자리·구역은 D layout.yaml(12/2 회의: 셀 앞자리 둘·자리별 구역, 너트 셀은 운반 안 함)
+    assert cfg.layout_path.endswith('config/logistics/layout.yaml')
+    cells = {s.slot_id: (s.zone_id, s.transport) for s in cfg.slots.values() if s.kind == 'CELL'}
+    assert cells == {'CELL_1': ('HZ_CELL_1', True), 'CELL_2': ('HZ_CELL_2', True),
+                     'CELL_NUT': ('', False)}
+    assert cfg.zones == ('HZ_CELL_1', 'HZ_CELL_2')
+    assert cfg.slots['SHIP_2'].passes_through == ('SHIP_1',)
+    assert [s.slot_id for s in cfg.slots.values() if s.temporary] == ['STORE_1', 'STORE_2']
+    # 파레트 하나에 볼트 A·B 상자 둘, 너트 상자는 너트 셀에 그대로
+    p1 = cfg.initial_pallets[0]
+    assert (p1.slot_id, p1.part_classes, p1.load_id) == ('CELL_1', ('BOLT_A', 'BOLT_B'),
+                                                         'pallet_p1')
+    assert p1.bin_id('BOLT_B') == 'P1/sort_bin_bolt_b'
+    assert 'tick 1.0 s' in cfg.summary() and 'E 임시 STORE_1·STORE_2' in cfg.summary()
+
+
+LAYOUT = Path(load_config(CONFIG_DIR).layout_path)
 
 
 def _copy_config(tmp_path: Path, **overrides) -> Path:
-    for name in ('agent.yaml', 'thresholds.yaml', 'slots.yaml'):
-        data = yaml.safe_load((CONFIG_DIR / name).read_text(encoding='utf-8'))
+    """E 설정 셋과 D layout.yaml을 임시 폴더로 복사(바꿀 것은 overrides[파일 이름](data))."""
+    for name, src in (('agent.yaml', CONFIG_DIR), ('thresholds.yaml', CONFIG_DIR),
+                      ('slots.yaml', CONFIG_DIR), ('layout.yaml', LAYOUT.parent)):
+        data = yaml.safe_load((src / name).read_text(encoding='utf-8'))
+        if name == 'slots.yaml':
+            data['layout_file'] = str(tmp_path / 'layout.yaml')
         if name in overrides:
             overrides[name](data)
         (tmp_path / name).write_text(yaml.safe_dump(data, allow_unicode=True), encoding='utf-8')
@@ -47,19 +62,54 @@ def test_max_over_upper_limit_rejected(tmp_path):
         load_config(_copy_config(tmp_path, **{'thresholds.yaml': over}))
 
 
-def test_missing_cell_slot_rejected(tmp_path):
-    def drop_cell(d):
-        d['slots'] = [s for s in d['slots'] if s['slot_id'] != 'CELL_NUT']
+def test_missing_nut_bin_rejected(tmp_path):
+    def drop_nut(d):
         d['initial_pallets'] = [p for p in d['initial_pallets'] if p['slot_id'] != 'CELL_NUT']
-    with pytest.raises(ConfigError, match='NUT의 CELL'):
-        load_config(_copy_config(tmp_path, **{'slots.yaml': drop_cell}))
+    with pytest.raises(ConfigError, match='NUT 상자가 있는 파레트가 CELL'):
+        load_config(_copy_config(tmp_path, **{'slots.yaml': drop_nut}))
 
 
-def test_pallet_in_wrong_class_slot_rejected(tmp_path):
+def test_no_transport_cell_rejected(tmp_path):
+    def no_cells(d):
+        for s in d['slots']:
+            if s['kind'] == 'CELL':
+                s['transport'] = False
+    with pytest.raises(ConfigError, match='transport: true'):
+        load_config(_copy_config(tmp_path, **{'layout.yaml': no_cells}))
+
+
+def test_bolt_pallet_on_nut_cell_rejected(tmp_path):
     def wrong(d):
-        d['initial_pallets'][0]['slot_id'] = 'STAGE_NUT'   # BOLT_A 파레트를 너트 예비 자리에
+        d['initial_pallets'][2]['slot_id'] = 'CELL_NUT'    # 볼트 파레트를 너트 셀에
+        d['initial_pallets'] = [p for p in d['initial_pallets'] if p['pallet_id'] != 'PN']
     with pytest.raises(ConfigError, match='둘 수 없음'):
         load_config(_copy_config(tmp_path, **{'slots.yaml': wrong}))
+
+
+def test_temporary_slot_named_like_d_slot_rejected(tmp_path):
+    # D가 같은 이름의 자리를 정하면 E 임시 자리를 지우라고 알려 줌
+    def dup(d):
+        d['temporary_slots'][0]['slot_id'] = 'SHIP_1'
+    with pytest.raises(ConfigError, match='임시 자리를 지움'):
+        load_config(_copy_config(tmp_path, **{'slots.yaml': dup}))
+
+
+def test_unknown_zone_and_rule_slot_rejected(tmp_path):
+    def zone(d):
+        d['slots'][0]['zone_id'] = 'HZ_X'
+    with pytest.raises(ConfigError, match='없는 구역 HZ_X'):
+        load_config(_copy_config(tmp_path, **{'layout.yaml': zone}))
+    def rule(d):
+        d['slot_rules'] = {'SHIP_2': {'passes_through': ['SHIP_9']}}
+    with pytest.raises(ConfigError, match='SHIP_9'):
+        load_config(_copy_config(tmp_path, **{'slots.yaml': rule}))
+
+
+def test_missing_layout_file_is_config_error(tmp_path):
+    def gone(d):
+        d['layout_file'] = 'no/such/layout.yaml'
+    with pytest.raises(ConfigError, match='layout 파일을 찾지 못함'):
+        load_config(_copy_config(tmp_path, **{'slots.yaml': gone}))
 
 
 # ---- 담당자 A 코드 검토 요청 (A 협업 요청 §9 E-05~E-07) ----
@@ -83,10 +133,11 @@ def test_small_max_without_d_has_near_full_at_least_1(tmp_path):
 @pytest.mark.parametrize('name,change,match', [
     ('thresholds.yaml', lambda d: d['part_classes']['NUT'].update(max_count='ten'),
      r'part_classes\.NUT\.max_count'),
-    ('slots.yaml', lambda d: d['slots'][0].pop('slot_id'), r'slots\[0\]: slot_id 없음'),
-    ('slots.yaml', lambda d: d['slots'][1].update(xy='x'), r'slots\[1\]'),
-    ('slots.yaml', lambda d: d['initial_pallets'][0].pop('color'),
-     r'initial_pallets\[0\]: color 없음'),
+    ('layout.yaml', lambda d: d['slots'][0].pop('slot_id'), r'slots\[0\]: slot_id 없음'),
+    ('layout.yaml', lambda d: d['slots'][1].update(pose='x'), r'slots\[1\]'),
+    ('slots.yaml', lambda d: d['initial_pallets'][0].pop('bins'),
+     r'initial_pallets\[0\]: bins 없음'),
+    ('slots.yaml', lambda d: d['bins'].pop('NUT'), r'bins\.NUT'),
     ('agent.yaml', lambda d: d.update(tick_period_s='fast'), 'tick_period_s'),
 ])
 def test_bad_values_give_config_error_with_item(tmp_path, name, change, match):

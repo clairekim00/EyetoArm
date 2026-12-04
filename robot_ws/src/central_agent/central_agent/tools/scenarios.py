@@ -90,17 +90,18 @@ class Scenario:
         raise NotImplementedError
 
     def swap_done(self, snap: dict) -> bool:
-        """그 종류의 상자가 새 파레트로 바뀌고, 빠진 파레트가 비워져 대기 자리로 돌아감."""
+        """그 종류의 상자가 새 파레트로 바뀌고, 빠진 파레트가 출하장에서 비워져 보관 자리나 빈 셀의
+        대기 파레트로 돌아감(12/2 팀 회의 §12.3: 셀 앞자리 둘)."""
         e, old = table(snap, self.part_class), pallet(snap, self.start_pallet)
         return bool(e.get('active') and e.get('pallet_id') not in ('', self.start_pallet)
-                    and old.get('state') == 'EMPTY_READY'
-                    and old.get('slot_id', '').startswith('STORE'))
+                    and old.get('state') in ('EMPTY_READY', 'STAGED')
+                    and not old.get('slot_id', '').startswith('SHIP'))
 
 
 class S1(Scenario):
     def __init__(self) -> None:
         super().__init__('S1', '볼트 A 개수가 꽉 참까지 오름',
-                         '빈 파레트 미리 옮김 → 꽉 참에서 빼기·넣기 → 새 파레트 ACTIVE, 옛 파레트 비워 대기 자리로')
+                         '꽉 참에서 셀의 대기 파레트로 넘김 → 찬 파레트 출하장으로 → 비워 빈 셀이나 보관 자리로')
 
     def check(self, snap, ctx):
         if blocked(snap):
@@ -282,7 +283,7 @@ class S6(Scenario):
     def check(self, snap, ctx):
         if not self.before:
             run = next((t for t in tasks(snap) if t['state'] == 'RUNNING'
-                        and t['to_slot'] == 'DRAIN'), None)       # 꽉 찬 파레트 빼는 중
+                        and t['to_slot'].startswith('SHIP')), None)   # 꽉 찬 파레트 빼는 중
             if run is not None:
                 self.before = {'seq': snap['status_seq'], 'task': run['task_id'],
                                'gen': {e['part_class']: e['generation']

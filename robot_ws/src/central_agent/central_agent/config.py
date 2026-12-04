@@ -1,11 +1,13 @@
 """설정 파일 읽기와 검사 (ROS 의존 없음).
 
-config/agent.yaml, config/thresholds.yaml, config/slots.yaml을 읽어 하나로 묶는다.
+config/agent.yaml, config/thresholds.yaml, config/slots.yaml(E)과 담당자 D의
+config/logistics/layout.yaml(자리·좌표·VDA node·교대 구역)을 읽어 하나로 묶는다.
 값의 뜻은 E 상세설계 §4.4(기준값)·§4.5(자리)·§12(임시값)를 따른다.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,25 +47,42 @@ def effective_near_full(max_count: int, d_value: int | None, margin: int) -> int
 class SlotConfig:
     slot_id: str
     kind: str
-    part_class: str | None
     vda_node_id: str
-    in_handover_zone: bool
-    x: float = 0.0
+    zone_id: str = ''               # 교대 구역(D layout zones). '' = 구역 밖
+    transport: bool = True          # False면 이동 로봇이 들어가지 않음(너트 셀, N3)
+    part_class: str | None = None   # 옮기지 않는 자리에 놓인 상자의 종류(너트 셀). 나머지는 None
+    x: float = 0.0                  # 지도 좌표 m (배터리 어림)
     y: float = 0.0
+    passes_through: tuple[str, ...] = ()   # 들고 나올 때 지나는 자리(비어 있어야 함)
+    temporary: bool = False         # D 파일에 없는 E 임시 자리
+
+    @property
+    def in_handover_zone(self) -> bool:
+        return bool(self.zone_id)
+
+
+@dataclass(frozen=True)
+class BinConfig:
+    part_class: str
+    gazebo_bin: str
+    color: str
 
 
 @dataclass(frozen=True)
 class PalletConfig:
+    """파레트 하나에 상자 여럿(12/2 팀 회의: 볼트 A·B 둘). 너트 상자는 옮기지 않는 파레트 하나로."""
     pallet_id: str
-    part_class: str
     slot_id: str
-    gazebo_bin: str
-    color: str
+    bins: tuple[BinConfig, ...]
     load_id: str = ''   # VDA pick·drop의 loadId = Gazebo 파레트 모델 이름(EA-04 A 보탬). 비면 pallet_id
 
+    def bin_id(self, part_class: str) -> str:
+        b = next(b for b in self.bins if b.part_class == part_class)
+        return f'{self.pallet_id}/{b.gazebo_bin}'
+
     @property
-    def bin_id(self) -> str:
-        return f'{self.pallet_id}/{self.gazebo_bin}'
+    def part_classes(self) -> tuple[str, ...]:
+        return tuple(b.part_class for b in self.bins)
 
 
 @dataclass(frozen=True)
@@ -73,13 +92,19 @@ class AgentConfig:
     slots: dict[str, SlotConfig]
     initial_pallets: tuple[PalletConfig, ...] = field(default_factory=tuple)
     near_full_margin: int = 3   # 담당자 D 값이 없을 때 near_full = max - margin
+    zones: tuple[str, ...] = ()  # 교대 구역(D layout zones 순서)
+    layout_path: str = ''
+    map_id: str = ''
 
     def summary(self) -> str:
         kinds = {k: sum(1 for s in self.slots.values() if s.kind == k) for k in SLOT_KINDS}
         th = ', '.join(f'{t.part_class} {t.near_full_count}/{t.max_count}'
                        for t in self.thresholds.values())
+        temp = [s.slot_id for s in self.slots.values() if s.temporary]
         return (f'tick {self.agent["tick_period_s"]} s, stale {self.agent["stale_after_s"]} s, '
-                f'slots {len(self.slots)} ({", ".join(f"{k} {n}" for k, n in kinds.items() if n)}), '
+                f'layout {self.layout_path} ({self.map_id}), '
+                f'slots {len(self.slots)} ({", ".join(f"{k} {n}" for k, n in kinds.items() if n)}'
+                f'{", E 임시 " + "·".join(temp) if temp else ""}), zones {list(self.zones)}, '
                 f'pallets {len(self.initial_pallets)}, near_full/max [{th}]')
 
 
@@ -135,36 +160,86 @@ def _thresholds(data: dict[str, Any]) -> dict[str, Threshold]:
     return out
 
 
-def _slots(data: dict[str, Any]) -> dict[str, SlotConfig]:
+def find_layout(config_dir: Path, rel: str) -> Path:
+    """layout 파일: 절대 경로면 그대로, 아니면 설정 폴더에서 위로 올라가며 rel을 찾는다(소스·설치 폴더 모두)."""
+    p = Path(rel)
+    if p.is_absolute():
+        return p
+    here = config_dir.resolve()
+    for d in (here, *here.parents):
+        if (d / p).exists():
+            return d / p
+    raise ConfigError(f'layout 파일을 찾지 못함: {rel} ({config_dir}에서 위로)')
+
+
+def _xy(pose: Any, where: str) -> tuple[float, float]:
+    try:
+        if isinstance(pose, dict):
+            return float(pose['x']), float(pose['y'])
+        return float(pose[0]), float(pose[1])
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise ConfigError(f'{where}: 좌표 형식이 맞지 않음 ({pose!r})') from None
+
+
+def _slot_row(row: Any, where: str, temporary: bool) -> SlotConfig:
+    if not isinstance(row, dict):
+        raise ConfigError(f'{where}: 표여야 함')
+    try:
+        slot_id, kind = str(row['slot_id']), str(row['kind'])
+        node = str(row.get('vda_node_id') or slot_id)
+    except KeyError as e:
+        raise ConfigError(f'{where}: {e.args[0]} 없음') from None
+    if kind not in SLOT_KINDS:
+        raise ConfigError(f'{slot_id}: 모르는 자리 종류 {kind}')
+    pose = row.get('pose', row.get('xy', [0.0, 0.0]))
+    x, y = _xy(pose, f'{where}.pose')
+    transport = row.get('transport', True)
+    if not isinstance(transport, bool):
+        raise ConfigError(f'{slot_id}: transport는 true/false ({transport!r})')
+    classes = {str(b.get('part_class')) for b in (row.get('bins') or []) if isinstance(b, dict)}
+    part_class = next(iter(classes)) if not transport and len(classes) == 1 else None
+    return SlotConfig(slot_id=slot_id, kind=kind, vda_node_id=node,
+                      zone_id=str(row.get('zone_id') or ''), transport=transport,
+                      part_class=part_class, x=x, y=y, temporary=temporary)
+
+
+def _slots(layout: dict[str, Any], e: dict[str, Any]) -> tuple[dict[str, SlotConfig], tuple[str, ...]]:
+    """D layout slots + E 임시 자리 + E 자리 규칙. 구역 이름은 D layout zones."""
+    zones = []
+    for i, z in enumerate(layout.get('zones') or []):
+        if not isinstance(z, dict) or not z.get('zone_id'):
+            raise ConfigError(f'layout zones[{i}]: zone_id 없음')
+        zones.append(str(z['zone_id']))
+    if len(set(zones)) != len(zones):
+        raise ConfigError(f'layout 구역 이름 중복: {zones}')
     out: dict[str, SlotConfig] = {}
-    for i, row in enumerate(data.get('slots') or []):
-        where = f'slots.yaml slots[{i}]'
-        try:
-            xy = row.get('xy') or [0.0, 0.0]
-            slot = SlotConfig(
-                slot_id=str(row['slot_id']),
-                kind=str(row['kind']),
-                part_class=row.get('part_class'),
-                vda_node_id=str(row['vda_node_id']),
-                in_handover_zone=bool(row.get('in_handover_zone', False)),
-                x=float(xy[0]),
-                y=float(xy[1]),
-            )
-        except KeyError as e:
-            raise ConfigError(f'{where}: {e.args[0]} 없음') from None
-        except (TypeError, ValueError, IndexError, AttributeError) as e:
-            raise ConfigError(f'{where}: 값 형식이 맞지 않음 ({e})') from None
+    rows = [(f'layout slots[{i}]', r, False) for i, r in enumerate(layout.get('slots') or [])]
+    rows += [(f'slots.yaml temporary_slots[{i}]', r, True)
+             for i, r in enumerate(e.get('temporary_slots') or [])]
+    for where, row, temp in rows:
+        slot = _slot_row(row, where, temp)
         if slot.slot_id in out:
-            raise ConfigError(f'자리 이름 중복: {slot.slot_id}')
-        if slot.kind not in SLOT_KINDS:
-            raise ConfigError(f'{slot.slot_id}: 모르는 자리 종류 {slot.kind}')
-        if slot.kind in ('CELL', 'STAGE') and slot.part_class not in PART_CLASSES:
-            raise ConfigError(f'{slot.slot_id}: {slot.kind} 자리에는 부품 종류가 있어야 함')
+            raise ConfigError(f'자리 이름 중복: {slot.slot_id}' +
+                              (' (D가 정했으면 slots.yaml 임시 자리를 지움)' if temp else ''))
+        if slot.zone_id and slot.zone_id not in zones:
+            raise ConfigError(f'{slot.slot_id}: layout zones에 없는 구역 {slot.zone_id}')
         out[slot.slot_id] = slot
-    for pc in PART_CLASSES:
-        if not any(s.kind == 'CELL' and s.part_class == pc for s in out.values()):
-            raise ConfigError(f'{pc}의 CELL 자리가 없음 (파레트 하나에 상자 하나, 계획 v2.5)')
-    return out
+    nodes = [s.vda_node_id for s in out.values()]
+    dup = sorted({n for n in nodes if nodes.count(n) > 1})
+    # 같은 자리 두 이름(충전소 = 대기소)은 node가 달라야 VDA에서 구별된다
+    if dup:
+        raise ConfigError(f'VDA node 이름 중복: {dup}')
+    for slot_id, rule in (e.get('slot_rules') or {}).items():
+        if slot_id not in out:
+            raise ConfigError(f'slots.yaml slot_rules: 없는 자리 {slot_id}')
+        through = tuple(str(x) for x in (rule or {}).get('passes_through') or [])
+        bad = [x for x in through if x not in out or x == slot_id]
+        if bad:
+            raise ConfigError(f'slots.yaml slot_rules.{slot_id}.passes_through: 없는 자리 {bad}')
+        out[slot_id] = dataclasses.replace(out[slot_id], passes_through=through)
+    if not any(s.kind == 'CELL' and s.transport for s in out.values()):
+        raise ConfigError('이동 로봇이 들어가는 CELL 자리(transport: true)가 없음')
+    return out, tuple(zones)
 
 
 def is_valid_load_id(value: str) -> bool:
@@ -172,25 +247,41 @@ def is_valid_load_id(value: str) -> bool:
     return bool(value) and all(c.isascii() and (c.isalnum() or c == '_') for c in value)
 
 
-def _pallets(data: dict[str, Any], slots: dict[str, SlotConfig]) -> tuple[PalletConfig, ...]:
+def _bin_models(e: dict[str, Any]) -> dict[str, BinConfig]:
+    out = {}
+    for pc in PART_CLASSES:
+        row = (e.get('bins') or {}).get(pc)
+        if not isinstance(row, dict) or not row.get('gazebo_bin') or not row.get('color'):
+            raise ConfigError(f'slots.yaml bins.{pc}: gazebo_bin·color가 있어야 함')
+        out[pc] = BinConfig(pc, str(row['gazebo_bin']), str(row['color']))
+    return out
+
+
+def _pallets(e: dict[str, Any], slots: dict[str, SlotConfig]) -> tuple[PalletConfig, ...]:
+    models = _bin_models(e)
     out: list[PalletConfig] = []
     used_slots: set[str] = set()
-    for i, row in enumerate(data.get('initial_pallets') or []):
+    for i, row in enumerate(e.get('initial_pallets') or []):
+        where = f'slots.yaml initial_pallets[{i}]'
         try:
-            p = PalletConfig(**{k: str(row[k]) for k in
-                                ('pallet_id', 'part_class', 'slot_id', 'gazebo_bin', 'color')},
+            classes = [str(c) for c in row['bins']]
+            p = PalletConfig(pallet_id=str(row['pallet_id']), slot_id=str(row['slot_id']),
+                             bins=tuple(models[c] for c in classes if c in models),
                              load_id=str(row.get('load_id') or row['pallet_id']))
-        except KeyError as e:
-            raise ConfigError(f'slots.yaml initial_pallets[{i}]: {e.args[0]} 없음') from None
-        except (TypeError, AttributeError) as e:
-            raise ConfigError(f'slots.yaml initial_pallets[{i}]: 형식이 맞지 않음 ({e})') from None
-        if p.part_class not in PART_CLASSES:
-            raise ConfigError(f'{p.pallet_id}: 모르는 부품 종류 {p.part_class}')
+        except KeyError as e_:
+            raise ConfigError(f'{where}: {e_.args[0]} 없음') from None
+        except (TypeError, AttributeError) as e_:
+            raise ConfigError(f'{where}: 형식이 맞지 않음 ({e_})') from None
+        unknown = [c for c in classes if c not in PART_CLASSES]
+        if unknown or not classes:
+            raise ConfigError(f'{p.pallet_id}: 상자 종류가 없거나 모름 {unknown}')
+        if len(set(classes)) != len(classes):
+            raise ConfigError(f'{p.pallet_id}: 같은 종류 상자가 둘')
         slot = slots.get(p.slot_id)
         if slot is None:
             raise ConfigError(f'{p.pallet_id}: 없는 자리 {p.slot_id}')
-        if slot.part_class not in (None, p.part_class):
-            raise ConfigError(f'{p.pallet_id}: {p.part_class} 파레트를 {slot.slot_id}'
+        if not slot.transport and slot.part_class not in (None, *classes):
+            raise ConfigError(f'{p.pallet_id}: {classes} 상자를 {slot.slot_id}'
                               f'({slot.part_class} 자리)에 둘 수 없음')
         if p.slot_id in used_slots:
             raise ConfigError(f'{p.slot_id}에 파레트가 둘')
@@ -202,10 +293,21 @@ def _pallets(data: dict[str, Any], slots: dict[str, SlotConfig]) -> tuple[Pallet
             raise ConfigError(f'load_id 중복: {p.load_id}')
         used_slots.add(p.slot_id)
         out.append(p)
+    for pc in PART_CLASSES:
+        if not any(pc in p.part_classes and slots[p.slot_id].kind == 'CELL' for p in out):
+            raise ConfigError(f'{pc} 상자가 있는 파레트가 CELL 자리에 없음')
+    fixed = {pc for p in out if not slots[p.slot_id].transport for pc in p.part_classes}
+    moved = {pc for p in out if slots[p.slot_id].transport for pc in p.part_classes}
+    if fixed & moved:
+        raise ConfigError(f'옮기는 파레트와 옮기지 않는 자리에 같은 종류 {sorted(fixed & moved)}')
     return tuple(out)
 
 
-def load_config(config_dir: str | Path) -> AgentConfig:
+def load_config(config_dir: str | Path, layout_file: str | Path | None = None) -> AgentConfig:
+    """agent.yaml·thresholds.yaml·slots.yaml(E)과 D layout.yaml을 읽는다.
+
+    layout_file: 주면 그 파일(시험·다른 배치), 아니면 slots.yaml의 layout_file.
+    """
     d = Path(config_dir)
     agent = _read_yaml(d / 'agent.yaml')
     for key in ('tick_period_s', 'stale_after_s'):
@@ -217,9 +319,15 @@ def load_config(config_dir: str | Path) -> AgentConfig:
             raise ConfigError(f'agent.yaml: {key}는 0보다 큰 수여야 함 ({agent.get(key)!r})')
     th_data = _read_yaml(d / 'thresholds.yaml')
     thresholds = _thresholds(th_data)
-    slots_data = _read_yaml(d / 'slots.yaml')
-    slots = _slots(slots_data)
-    pallets = _pallets(slots_data, slots)
+    e = _read_yaml(d / 'slots.yaml')
+    rel = layout_file or e.get('layout_file')
+    if not rel:
+        raise ConfigError('slots.yaml: layout_file 없음 (D config/logistics/layout.yaml)')
+    path = find_layout(d, str(rel))
+    layout = _read_yaml(path)
+    slots, zones = _slots(layout, e)
+    pallets = _pallets(e, slots)
     return AgentConfig(agent=agent, thresholds=thresholds, slots=slots, initial_pallets=pallets,
                        near_full_margin=_int(th_data.get('near_full_margin', 3),
-                                             'thresholds.yaml near_full_margin'))
+                                             'thresholds.yaml near_full_margin'),
+                       zones=zones, layout_path=str(path), map_id=str(layout.get('map_id', '')))

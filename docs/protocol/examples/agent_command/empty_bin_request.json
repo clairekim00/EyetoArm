@@ -1,0 +1,9 @@
+{
+  "request_id": "gui-20261204-0012",
+  "command": "EMPTY_BIN",
+  "task_id": "",
+  "flag": false,
+  "part_class": "NUT",
+  "max_count": 0,
+  "requester": "GUI"
+}

@@ -14,16 +14,28 @@ from central_agent.model import (
     AgentMode, AmrView, CountUpdate, Holder, PalletState as P, Priority, SortPlan, TaskKind,
     TaskState as T,
 )
-from central_agent.planner import NUT_NEEDS_USER, D, Params, apply, decide
+from central_agent.planner import NUT_FULL_NOTE, D, Params, apply, decide
 from central_agent.registry import apply_count, build_world, set_state
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
 SEC = 1_000_000_000
 PRM = Params()
+Z1, Z2 = 'HZ_CELL_1', 'HZ_CELL_2'      # 셀 자리별 교대 구역(D layout, 12/2 회의 §12.3 ⓐ)
+
+
+def tasks_mod_move(w, pallet_id, frm, to):
+    """시험 준비: 빈 파레트를 다른 자리로 옮겨 둠(로봇 없이)."""
+    from central_agent import registry
+    registry.take_onto_robot(w, pallet_id, 'setup')
+    registry.drop_from_robot(w, pallet_id, to, P.EMPTY_READY)
 
 
 class Sim:
-    """세계 상태 + 가짜 상대. tick()은 decide → apply → 상대 반응."""
+    """세계 상태 + 가짜 상대. tick()은 decide → apply → 상대 반응.
+
+    가짜 분류 팔은 쓰는 파레트(볼트 표)가 있는 셀의 구역을 쥐고 놓는다(구역은 셀 자리마다, §12.3 ⓐ).
+    쓰는 파레트가 다른 셀로 넘어가면 옛 구역은 반납하고 새 구역을 잡는다.
+    """
 
     def __init__(self, soc=90.0, robot=True, arm_holds_lock=True):
         self.world = build_world(load_config(CONFIG_DIR))
@@ -33,6 +45,7 @@ class Sim:
         self.log = []                 # (tick, decision)
         self.robot_ok = True          # False면 가짜 로봇이 order를 수행하지 않음
         self.arm_cooperates = True    # False면 넘김 요청을 무시하고 잠금을 쥠
+        self.arm_works = arm_holds_lock
         self.world.arm.last_seen_ns = self.now
         if robot:
             park = self.world.slots['PARK']
@@ -40,20 +53,22 @@ class Sim:
                 'amr_1', connection='ONLINE', localized=True, soc=soc, x=park.x, y=park.y,
                 last_node_id=park.vda_node_id, last_seen_ns=self.now)
         if arm_holds_lock:
-            r = zonelock.acquire(self.world, 'HANDOVER', Holder.ARM, '', '', self.now,
-                                 PRM.lease_ns)
+            r = zonelock.acquire(self.world, Z1, Holder.ARM, '', '', self.now, PRM.lease_ns)
             self.arm_lease = r.lease_id
 
     @property
     def lock(self):
-        return self.world.zone_locks['HANDOVER']
+        return self.world.zone_locks[Z1]
 
-    def count(self, pallet_id, count):
-        p = self.world.pallets[pallet_id]
+    def zone(self, zone_id):
+        return self.world.zone_locks[zone_id]
+
+    def count(self, pallet_id, count, pc='BOLT_A'):
+        b = self.world.pallets[pallet_id].bins[pc]
         self.seq += 1
         return apply_count(self.world, CountUpdate(
-            p.bin.bin_id, p.part_class, count, self.seq,
-            self.world.place_table[p.part_class].generation, sort_job_id='J', run_epoch=1))
+            b.bin_id, pc, count, self.seq, self.world.place_table[pc].generation,
+            sort_job_id='J', run_epoch=1))
 
     def tick(self, n=1, prm=PRM):
         for _ in range(n):
@@ -87,14 +102,20 @@ class Sim:
                     v.charging = True
 
     def _arm(self):
-        w, lock = self.world, self.lock
-        if lock.holder == Holder.ARM and lock.handover_requested and self.arm_cooperates:
-            zonelock.release(w, 'HANDOVER', lock.lease_id)       # 한 건 마치고 HOME에서 반납
-        elif lock.holder == Holder.ARM:
-            zonelock.acquire(w, 'HANDOVER', Holder.ARM, '', lock.lease_id, self.now,
-                             PRM.lease_ns)                       # 임대 갱신
-        elif lock.holder == Holder.NONE:
-            zonelock.acquire(w, 'HANDOVER', Holder.ARM, '', '', self.now, PRM.lease_ns)
+        if not self.arm_works:
+            return
+        w = self.world
+        e = w.place_table['BOLT_A']
+        working = w.slots[e.slot_id].zone_id if e.active else ''
+        for zid, lock in w.zone_locks.items():
+            done = lock.handover_requested or zid != working
+            if lock.holder == Holder.ARM and done and self.arm_cooperates:
+                zonelock.release(w, zid, lock.lease_id)          # 한 건 마치고 HOME에서 반납
+            elif lock.holder == Holder.ARM:
+                zonelock.acquire(w, zid, Holder.ARM, '', lock.lease_id, self.now,
+                                 PRM.lease_ns)                   # 임대 갱신
+            elif lock.holder == Holder.NONE and zid == working:
+                zonelock.acquire(w, zid, Holder.ARM, '', '', self.now, PRM.lease_ns)
 
     def kinds(self, kind):
         return [d for _, d in self.log if d.kind == kind]
@@ -103,6 +124,9 @@ class Sim:
         return [(t.pallet_id, t.from_slot, t.to_slot) for t in
                 sorted(self.world.tasks.values(), key=lambda t: int(t.task_id[1:]))
                 if t.kind == TaskKind.MOVE_PALLET]
+
+    def task_to(self, prefix):
+        return next((t for t in self.world.tasks.values() if t.to_slot.startswith(prefix)), None)
 
 
 def state_history(sim, pallet_id, ticks):
@@ -115,58 +139,127 @@ def state_history(sim, pallet_id, ticks):
     return hist
 
 
-# ---- 교체 한 바퀴 (작업계획 12/4 완료 기준, 상세설계 §5.3) ----
+# ---- 교체 한 바퀴 (작업계획 12/4 완료 기준, 상세설계 §5.3, 12/2 팀 회의 §12.3) ----
 
-def test_full_swap_cycle_follows_design_5_3():
+def test_full_swap_cycle_follows_team_decision_12_3():
     sim = Sim()
     w = sim.world
-    sim.count('P1', 7)                               # 꽉 참에 가까움
-    sim.tick(5)
-    assert w.pallets['P4'].state == P.STAGED         # 1. 빈 파레트를 예비 자리에
-    assert w.place_table['BOLT_A'].generation == 1   #    아직 표는 그대로
-    assert sim.lock.holder == Holder.ARM             #    교대 구역 밖 작업이라 잠금은 분류 팔
-    sim.count('P1', 10)                              # 꽉 참
-    p1 = state_history(sim, 'P1', 25)
-    assert p1 == [P.ACTIVE, P.FULL_WAITING, P.AT_DRAIN, P.EMPTY_READY]
-    e = w.place_table['BOLT_A']
-    assert (e.active, e.pallet_id, e.generation) == (True, 'P4', 3)    # 2(+1)·6(+1)
-    assert w.pallets['P4'].state == P.ACTIVE
-    assert sim.moves() == [('P4', 'STORE_1', 'STAGE_BOLT_A'),          # 1
-                           ('P1', 'CELL_BOLT_A', 'DRAIN'),             # 4
-                           ('P4', 'STAGE_BOLT_A', 'CELL_BOLT_A'),      # 5
-                           ('P1', 'DRAIN', 'STORE_1')]                 # 7
-    swap_plans = {t.plan_id for t in w.tasks.values() if t.kind == TaskKind.MOVE_PALLET}
-    assert swap_plans == {'SWAP/BOLT_A/1'}          # 교체 한 번의 네 작업은 같은 plan_id
-    plans = [(d.part_class, d.value, d.generation) for d in sim.kinds(D.SET_SORT_PLAN)]
-    assert plans == [('BOLT_A', SortPlan.HOLD, 2), ('BOLT_A', SortPlan.PLACE, 3)]   # 3·6
-    assert w.place_table['BOLT_B'].generation == 1   # 다른 종류는 그대로
-    assert sim.kinds(D.REQUEST_HANDOVER)             # 분류 팔에 넘김 요청
-    assert all(t.state == T.SUCCEEDED for t in w.tasks.values())
+    sim.count('P1', 7)                               # 꽉 참에 가까움: 셀에 대기 파레트가 있어 할 일 없음
     sim.tick(3)
-    assert sim.lock.holder == Holder.ARM and not sim.lock.handover_requested  # 분류 팔로 돌아감
+    assert not w.tasks and sim.lock.priority == Holder.ARM
+    sim.count('P1', 10, pc='BOLT_B')                 # 볼트 B 상자가 꽉 참(A는 덜 참)
+    sim.tick()
+    t = sim.now // SEC
+    assert [d.kind for n, d in sim.log if n == t][:2] == [D.DEACTIVATE, D.ACTIVATE]   # 같은 tick
+    for pc in ('BOLT_A', 'BOLT_B'):                  # 두 종류 함께 P2로, 세대 함께 +2
+        e = w.place_table[pc]
+        assert (e.active, e.pallet_id, e.slot_id, e.generation) == (True, 'P2', 'CELL_2', 3)
+    assert w.place_table['NUT'].generation == 1      # 너트는 그대로
+    p1 = state_history(sim, 'P1', 30)                 # 가짜 로봇은 한 tick에 들고 내림
+    assert p1 == [P.FULL_WAITING, P.AT_DRAIN, P.EMPTY_READY]
+    assert sim.moves() == [('P1', 'CELL_1', 'SHIP_2'),        # 찬 파레트는 안쪽 출하장부터
+                           ('P3', 'STORE_1', 'CELL_1'),       # 빈 셀에 빈 파레트를 대기로
+                           ('P1', 'SHIP_2', 'STORE_1')]       # 비운 파레트는 보관 자리로
+    assert w.pallets['P3'].state == P.STAGED and w.pallets['P1'].slot_id == 'STORE_1'
+    plans = {t.pallet_id: t.plan_id for t in w.tasks.values() if t.kind == TaskKind.MOVE_PALLET}
+    assert plans == {'P1': 'SWAP/P1/1', 'P3': 'FILL/CELL_1'}   # 빠진 파레트 하나 = plan 하나
+    assert not sim.kinds(D.SET_SORT_PLAN)            # 대기 파레트가 있어 HOLD 없음
+    # 쓰는 파레트가 셀 2로 넘어가 분류 팔이 셀 1 구역을 스스로 반납 → 넘김 요청 없이 로봇에 줌
+    assert {d.zone_id for d in sim.kinds(D.GRANT_LOCK)} == {Z1}
+    assert not [d for d in sim.kinds(D.REQUEST_HANDOVER) if d.zone_id == Z2]
+    assert all(t.state == T.SUCCEEDED for t in w.tasks.values())
+    assert sim.zone(Z2).holder == Holder.ARM         # 분류 팔은 셀 2에서 계속 놓음
+    assert all(d.zone_id != Z2 or d.value == Holder.ARM for d in sim.kinds(D.SET_LOCK_PRIORITY))
+    sim.tick(3)
+    assert sim.lock.holder == Holder.NONE and not sim.lock.handover_requested
     assert sim.lock.priority == Holder.ARM
 
 
-def test_other_classes_keep_sorting_during_swap():
+def test_next_swap_goes_back_to_cell_1():
     sim = Sim()
+    w = sim.world
+    sim.count('P1', 10)
+    sim.tick(30)                                      # 첫 교체 끝: P2 쓰는 중, P3 셀 1 대기
+    sim.count('P2', 10)
+    sim.tick()
+    assert w.place_table['BOLT_A'].pallet_id == 'P3' and w.pallets['P2'].state == P.FULL_WAITING
+    sim.tick(30)
+    assert sim.moves()[3:5] == [('P2', 'CELL_2', 'SHIP_2'), ('P1', 'STORE_1', 'CELL_2')]
+
+
+def test_no_standby_holds_both_bolt_classes_and_nut_keeps_sorting():
+    sim = Sim()
+    sim.robot_ok = False                              # 로봇이 빈 셀을 아직 못 채움
     sim.count('P1', 10)
     sim.tick(2)
-    assert sim.world.sort_plan == {'BOLT_A': SortPlan.HOLD, 'BOLT_B': SortPlan.PLACE,
+    sim.count('P2', 10, pc='BOLT_B')
+    sim.tick()
+    assert sim.world.sort_plan == {'BOLT_A': SortPlan.HOLD, 'BOLT_B': SortPlan.HOLD,
                                    'NUT': SortPlan.PLACE}
-    assert sim.count('P2', 1).applied                # 볼트 B 개수는 계속 반영
+    assert [(d.part_class, d.generation) for d in sim.kinds(D.SET_SORT_PLAN)] == [
+        ('BOLT_A', 4), ('BOLT_B', 4)]
+    assert sim.count('PN', 1, pc='NUT').applied       # 너트 개수는 계속 반영
 
 
-def test_nut_swap_waits_for_user():
+def test_standby_arriving_after_full_is_activated():
     sim = Sim()
-    sim.count('P3', 10)
-    sim.tick(4)
-    rm = [t for t in sim.world.tasks.values() if t.pallet_id == 'P3' and t.to_slot == 'DRAIN']
-    assert rm and rm[0].state == T.BLOCKED and rm[0].fail_reason == NUT_NEEDS_USER
-    assert any(d.part_class == 'NUT' for d in sim.kinds(D.NOTIFY))
-    assert sim.world.pallets['P3'].state == P.FULL_WAITING
-    tasks.retry(sim.world, rm[0], sim.now)           # 사용자가 공급을 멈추고 재시도
-    sim.tick(20)
-    assert rm[0].state == T.SUCCEEDED and sim.world.place_table['NUT'].active
+    sim.robot_ok = False
+    sim.count('P1', 10)
+    sim.tick(2)
+    sim.count('P2', 10)
+    sim.tick(2)                                       # 둘 다 꽉 참, 표에 볼트 없음(HOLD)
+    sim.robot_ok = True
+    sim.tick(40)
+    e = sim.world.place_table['BOLT_A']
+    assert e.active and e.pallet_id in ('P3', 'P4')   # 빈 파레트가 셀에 닿으면 올림
+    assert [d.value for d in sim.kinds(D.SET_SORT_PLAN) if d.part_class == 'BOLT_A'] == [
+        SortPlan.HOLD, SortPlan.PLACE]
+
+
+def test_inner_ship_slot_only_when_outer_is_empty():
+    # D layout: SHIP_2 접근점은 SHIP_1 파레트와 0.02 m → SHIP_1이 비어 있을 때만 SHIP_2에 들고 남
+    sim = Sim()
+    sim.robot_ok = False
+    w = sim.world
+    tasks_mod_move(w, 'P3', 'STORE_1', 'SHIP_1')      # 바깥 SHIP_1에 빈 파레트
+    sim.count('P1', 10)
+    sim.tick()
+    assert not [t for t in w.tasks.values() if t.pallet_id == 'P1']   # SHIP_2는 지나갈 수 없음
+    back = next(t for t in w.tasks.values() if t.pallet_id == 'P3')
+    assert (back.from_slot, back.to_slot) == ('SHIP_1', 'STORE_1')  # 바깥 파레트를 먼저 치움
+    sim.robot_ok = True
+    sim.tick(6)
+    rm = next(t for t in w.tasks.values() if t.pallet_id == 'P1')
+    assert rm.to_slot == 'SHIP_2'                     # SHIP_1이 빈 뒤 안쪽부터
+
+
+def test_pick_from_inner_ship_slot_waits_for_outer():
+    sim = Sim()
+    sim.robot_ok = False
+    w = sim.world
+    tasks_mod_move(w, 'P3', 'STORE_1', 'SHIP_2')      # 안쪽에 빈 파레트
+    tasks_mod_move(w, 'P4', 'STORE_2', 'SHIP_1')      # 바깥에도
+    sim.tick()
+    froms = sorted(t.from_slot for t in w.tasks.values())
+    assert froms == ['SHIP_1']                        # 바깥 것만 보관 자리로(안쪽은 막힘)
+
+
+def test_empty_pallet_at_ship_goes_straight_to_free_cell():
+    # 셀이 비어 있고 출하장에 비운 파레트가 있으면 보관 자리를 거치지 않고 셀로(빈 파레트 STORE보다 먼저)
+    from central_agent import registry
+    sim = Sim()
+    sim.robot_ok = False
+    w = sim.world
+    sim.count('P1', 10)
+    set_state(w, 'P1', P.FULL_WAITING)
+    set_state(w, 'P2', P.ACTIVE)
+    registry.take_onto_robot(w, 'P1', 'setup')
+    registry.drop_from_robot(w, 'P1', 'SHIP_2', P.AT_DRAIN)
+    set_state(w, 'P1', P.EMPTIED)
+    set_state(w, 'P1', P.EMPTY_READY)
+    sim.tick()
+    fill = next(t for t in w.tasks.values() if t.to_slot == 'CELL_1')
+    assert (fill.pallet_id, fill.from_slot) == ('P1', 'SHIP_2')
 
 
 # ---- 막는 조건 (§6.1) ----
@@ -195,7 +288,7 @@ def test_stale_arm_blocks_everything():
 def test_faulty_or_offline_robot_gets_no_task(break_robot):
     sim = Sim()
     break_robot(sim.world.amrs['amr_1'])
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     ds = decide(sim.world, sim.now, PRM)
     assert any(d.kind == D.CREATE_TASK for d in ds)          # 작업은 생김
     apply(sim.world, ds, sim.now, PRM)
@@ -206,7 +299,7 @@ def test_blocked_task_on_robot_stops_new_tasks():
     sim = Sim()
     t = tasks.new_task(sim.world, TaskKind.GO_TO, Priority.PARK, 0, to_slot='PARK',
                        robot='amr_1', state=T.BLOCKED)
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     sim.tick(3)
     assert t.state == T.BLOCKED
     assert not sim.kinds(D.ASSIGN)
@@ -219,20 +312,20 @@ def test_robot_fault_before_dispatch_unassigns():
     t = None
     for _ in range(10):
         sim.tick()
-        t = next((x for x in sim.world.tasks.values() if x.to_slot == 'DRAIN'), None)
+        t = sim.task_to('SHIP')
         if t is not None and t.state == T.WAIT_LOCK:
             break
     assert t is not None and t.state == T.WAIT_LOCK
     sim.world.amrs['amr_1'].estop = True
     sim.tick()
     assert t.state == T.PENDING and t.fail_reason == 'FAULT' and t.robot == ''
-    assert sim.world.slots['DRAIN'].reserved_by is None
+    assert sim.world.slots[t.to_slot].reserved_by is None
 
 
 def test_failed_task_goes_to_user():
     sim = Sim()
     sim.robot_ok = False
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     sim.tick(3)
     t = next(iter(sim.world.tasks.values()))
     tasks.mark_running(t, sim.now)
@@ -248,16 +341,16 @@ def test_one_new_task_per_robot_per_tick_and_priority_order():
     sim.robot_ok = False
     w = sim.world
     w.amrs['amr_1'].estop = True                      # 작업이 쌓이는 동안 로봇을 못 씀
-    sim.count('P1', 7)                                # P3 빈 파레트 미리(볼트 A)
-    sim.count('P2', 10)                               # 꽉 참 → 다음 tick에 P1 빼기 작업
+    tasks.new_task(w, TaskKind.GO_TO, Priority.PARK, sim.now, to_slot='PARK')   # 먼저 생긴 P6
+    sim.count('P1', 10)                               # 꽉 참 → P1 빼기(P1)
     sim.tick(3)
     pending = [t for t in w.tasks.values() if t.state == T.PENDING]
-    assert {t.priority for t in pending} >= {Priority.SWAP, Priority.STAGE_EMPTY}
+    assert {t.priority for t in pending} >= {Priority.SWAP, Priority.PARK}
     w.amrs['amr_1'].estop = False
     sim.tick()
     assigns = sim.kinds(D.ASSIGN)
     assert len(assigns) == 1                          # 로봇 1대 → 한 번에 1건
-    assert w.tasks[assigns[0].task_id].priority == Priority.SWAP   # P1이 P3보다 먼저
+    assert w.tasks[assigns[0].task_id].priority == Priority.SWAP   # P1이 P6보다 먼저
 
 
 def test_low_battery_robot_charges_instead_of_swap():
@@ -282,7 +375,7 @@ def test_not_enough_battery_for_move_is_not_assigned():
     sim = Sim(soc=40.0)                               # 낮음(30) 위
     sim.robot_ok = False
     hungry = replace(PRM, drive_pct_per_m=5.0)        # 몇 m만 가도 위험 기준(15) 밑
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     sim.tick(3, prm=hungry)
     assert not sim.kinds(D.ASSIGN)
     assert sim.world.tasks['T1'].state == T.PENDING
@@ -306,7 +399,7 @@ def test_battery_hysteresis_and_stop_charging():
 def test_carrying_robot_does_not_go_charge_mid_transport():
     sim = Sim()
     sim.robot_ok = False
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     sim.tick(3)
     t = next(iter(sim.world.tasks.values()))
     tasks.mark_running(t, sim.now)
@@ -318,37 +411,61 @@ def test_carrying_robot_does_not_go_charge_mid_transport():
 
 # ---- 교대 구역 잠금 (§7) ----
 
-def test_lock_priority_switches_to_amr_on_full_not_near_full():
+def test_lock_priority_is_per_cell_zone_and_starts_on_full():
     sim = Sim()
+    sim.robot_ok = False
     sim.tick()
     assert sim.lock.priority == Holder.ARM
-    sim.count('P2', 7)                               # 꽉 참에 가까움: 미리 가져다 두기는 구역 밖
-    sim.tick(3)
+    sim.count('P1', 7)                               # 꽉 참에 가까움: 아직 분류 팔 우선
+    sim.tick(2)
     assert sim.lock.priority == Holder.ARM
-    assert any(t.to_slot == 'STAGE_BOLT_B' for t in sim.world.tasks.values())
-    sim.count('P2', 10)
+    sim.count('P1', 10)
     sim.tick()
-    assert sim.lock.priority == Holder.AMR
-    assert [d.value for d in sim.kinds(D.SET_LOCK_PRIORITY)] == [Holder.AMR]
+    assert sim.lock.priority == Holder.AMR           # 셀 1 구역만 이동 로봇 우선
+    assert sim.zone(Z2).priority == Holder.ARM       # 넘겨받은 셀 2에서는 분류 팔이 계속 놓음
+    assert [(d.zone_id, d.value) for d in sim.kinds(D.SET_LOCK_PRIORITY)] == [(Z1, Holder.AMR)]
+    r = zonelock.acquire(sim.world, Z2, Holder.ARM, '', '', sim.now, PRM.lease_ns)
+    assert r.granted
 
 
 def test_lock_priority_follows_real_zone_task():
     sim = Sim(robot=False)                           # 배정 없이 작업만 있음
     tasks.new_task(sim.world, TaskKind.GO_TO, Priority.PARK, 0, to_slot='PARK',
-                   zone_id='HANDOVER')
+                   zone_id=Z1)
     sim.tick()
     assert sim.lock.priority == Holder.AMR
 
 
-def test_lock_priority_back_to_arm_while_nut_swap_waits_for_user():
+def test_lock_priority_back_to_arm_while_swap_waits_for_user():
     sim = Sim()
-    sim.count('P3', 10)
-    sim.tick(4)
-    rm = next(t for t in sim.world.tasks.values() if t.to_slot == 'DRAIN')
+    sim.robot_ok = False
+    sim.count('P1', 10)
+    sim.tick(3)
+    rm = sim.task_to('SHIP')
+    tasks.fail(sim.world, rm, sim.now, 'DOCKING_FAILED') if rm.state == T.DISPATCHED else None
+    if rm.state != T.FAILED:
+        tasks.mark_running(rm, sim.now)
+        tasks.fail(sim.world, rm, sim.now, 'DOCKING_FAILED')
+    sim.tick(2)
     assert rm.state == T.BLOCKED
     assert Holder.AMR in [d.value for d in sim.kinds(D.SET_LOCK_PRIORITY)]
     assert sim.lock.priority == Holder.ARM            # 사용자 대기 동안 분류 팔을 굶기지 않음
-    assert sim.lock.holder == Holder.ARM
+
+
+def test_full_nut_bin_notifies_and_waits_for_empty_bin():
+    # N3: 너트는 운반하지 않음 → 꽉 차면 표에서 내리고(HOLD) 화면 알림. 사람이 비운 뒤 EMPTY_BIN
+    from central_agent.registry import empty_in_place
+    sim = Sim()
+    sim.count('PN', 10, pc='NUT')
+    sim.tick(3)
+    assert not sim.world.tasks                        # 운반 작업은 만들지 않음
+    assert [d.value for d in sim.kinds(D.NOTIFY)] == [NUT_FULL_NOTE]   # 한 번만
+    assert sim.world.pallets['PN'].state == P.FULL_WAITING
+    assert sim.world.sort_plan['NUT'] == SortPlan.HOLD
+    assert sim.world.sort_plan['BOLT_A'] == SortPlan.PLACE
+    empty_in_place(sim.world, 'PN')
+    sim.tick()
+    assert sim.world.sort_plan['NUT'] == SortPlan.PLACE and sim.world.place_table['NUT'].active
 
 
 def test_arm_lock_is_not_taken_away():
@@ -356,13 +473,14 @@ def test_arm_lock_is_not_taken_away():
     sim.arm_cooperates = False                       # 분류 팔이 아직 한 건을 하는 중
     sim.count('P1', 10)
     sim.tick(6)
-    t = next(t for t in sim.world.tasks.values() if t.to_slot == 'DRAIN')
+    t = sim.task_to('SHIP')
     assert t.state == T.WAIT_LOCK                     # 보내지 않고 기다림
     assert sim.lock.holder == Holder.ARM and sim.lock.handover_requested
     assert not sim.kinds(D.GRANT_LOCK)
-    assert all(sim.world.tasks[d.task_id].to_slot != 'DRAIN' for d in sim.kinds(D.DISPATCH))
+    assert all(not sim.world.tasks[d.task_id].to_slot.startswith('SHIP')
+               for d in sim.kinds(D.DISPATCH))
     # 넘김 요청 중에도 분류 팔의 갱신은 받아 줌
-    r = zonelock.acquire(sim.world, 'HANDOVER', Holder.ARM, '', sim.lock.lease_id, sim.now,
+    r = zonelock.acquire(sim.world, Z1, Holder.ARM, '', sim.lock.lease_id, sim.now,
                          PRM.lease_ns)
     assert r.granted
     sim.arm_cooperates = True                        # 한 건 마치고 반납
@@ -372,9 +490,9 @@ def test_arm_lock_is_not_taken_away():
 
 def test_arm_gets_no_new_lease_while_handover_requested():
     sim = Sim()
-    zonelock.release(sim.world, 'HANDOVER', sim.arm_lease)
+    zonelock.release(sim.world, Z1, sim.arm_lease)
     sim.lock.handover_requested = True
-    r = zonelock.acquire(sim.world, 'HANDOVER', Holder.ARM, '', '', sim.now, PRM.lease_ns)
+    r = zonelock.acquire(sim.world, Z1, Holder.ARM, '', '', sim.now, PRM.lease_ns)
     assert not r.granted and r.reason == 'QUEUED'
 
 
@@ -395,12 +513,12 @@ def test_zone_lock_service_replies():
     sim = Sim()
     w = sim.world
     assert zonelock.acquire(w, 'NOPE', Holder.ARM, '', '', 0, 1).reason == 'UNKNOWN_ZONE'
-    r = zonelock.acquire(w, 'HANDOVER', Holder.AMR, 'amr_1', '', sim.now, PRM.lease_ns)
+    r = zonelock.acquire(w, Z1, Holder.AMR, 'amr_1', '', sim.now, PRM.lease_ns)
     assert not r.granted and r.reason == 'HELD_BY_OTHER' and 'AMR' in sim.lock.waiting
-    r = zonelock.acquire(w, 'HANDOVER', Holder.ARM, '', 'L999', sim.now, PRM.lease_ns)
+    r = zonelock.acquire(w, Z1, Holder.ARM, '', 'L999', sim.now, PRM.lease_ns)
     assert r.reason == 'LEASE_MISMATCH'
     w.agent.mode = AgentMode.OFF
-    assert zonelock.acquire(w, 'HANDOVER', Holder.ARM, '', '', 0, 1).reason == 'AGENT_OFF'
+    assert zonelock.acquire(w, Z1, Holder.ARM, '', '', 0, 1).reason == 'AGENT_OFF'
 
 
 # ---- 정지 ----
@@ -408,7 +526,7 @@ def test_zone_lock_service_replies():
 def test_stopping_cancels_pending_and_turns_off():
     sim = Sim()
     sim.robot_ok = False
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     sim.world.amrs['amr_1'].estop = True             # 배정 못 하게
     sim.tick(2)
     sim.world.agent.mode = AgentMode.STOPPING
@@ -421,7 +539,7 @@ def test_stopping_cancels_pending_and_turns_off():
 
 def _running_task(sim):
     sim.robot_ok = False
-    sim.count('P1', 7)
+    sim.count('P1', 10)
     sim.tick(3)
     t = next(iter(sim.world.tasks.values()))
     tasks.mark_running(t, sim.now)
@@ -435,7 +553,10 @@ def test_failed_task_is_blocked_while_paused():
     tasks.fail(sim.world, t, sim.now, 'DOCKING_FAILED')
     sim.tick()
     assert t.state == T.BLOCKED and t.fail_reason == 'DOCKING_FAILED'
-    assert [d.kind for n, d in sim.log if n == sim.now // SEC] == [D.BLOCK_TASK]  # 그 밖은 없음
+    now = [d.kind for n, d in sim.log if n == sim.now // SEC]
+    # 새 작업·배정·보내기는 없음. 로봇이 구역에 들어가지 않은 채 실패했으니 잠금 정리는 함
+    assert now[0] == D.BLOCK_TASK and set(now) <= {D.BLOCK_TASK, D.SET_LOCK_PRIORITY,
+                                                   D.RELEASE_LOCK}
 
 
 def test_failed_task_is_blocked_while_arm_is_stale():
@@ -486,10 +607,8 @@ def test_full_swap_interrupts_charging():
     first = sim.world.tasks[sim.kinds(D.ASSIGN)[0].task_id]
     assert first.priority == Priority.SWAP and first.kind == TaskKind.MOVE_PALLET
     sim.tick(30)
-    assert sim.world.place_table['BOLT_A'].active          # 교체 끝남
-    stage = next(t for t in sim.world.tasks.values() if t.to_slot == 'STAGE_BOLT_A')
-    assert stage.state == T.CANCELED                       # 셀이 먼저 비어 P4는 셀로 바로
-    assert sim.world.place_table['BOLT_A'].pallet_id == 'P4'
+    assert sim.world.place_table['BOLT_A'].pallet_id == 'P2'   # 대기 파레트로 바로 넘어감
+    assert sim.world.pallets['P1'].state == P.EMPTY_READY      # 빼기·비우기 끝
     assert any(t.kind == TaskKind.CHARGE and t.state == T.SUCCEEDED
                for t in sim.world.tasks.values())          # 그 뒤 다시 충전하러 감
 
@@ -521,7 +640,7 @@ def _robot_took_zone_lock(sim):
     t = None
     for _ in range(20):
         sim.tick()
-        t = next((x for x in sim.world.tasks.values() if x.to_slot == 'DRAIN'), None)
+        t = sim.task_to('SHIP')
         if t is not None and t.state == T.RUNNING:
             break
     sim.robot_ok = False
@@ -536,9 +655,9 @@ def test_paused_releases_robot_lock_after_zone_work_and_grants_nothing():
     sim.lock.handover_requested, sim.lock.handover_to = True, Holder.AMR
     tasks.succeed(sim.world, t, sim.now)                       # 로봇이 구역 일을 마치고
     v = sim.world.amrs['amr_1']
-    v.last_node_id = sim.world.slots['DRAIN'].vda_node_id     # 구역 밖으로 나감
-    tasks.new_task(sim.world, TaskKind.GO_TO, Priority.PARK, sim.now, to_slot='CELL_NUT',
-                   zone_id='HANDOVER', robot='amr_1', state=T.WAIT_LOCK)
+    v.last_node_id = sim.world.slots[t.to_slot].vda_node_id   # 구역 밖으로 나감
+    tasks.new_task(sim.world, TaskKind.GO_TO, Priority.PARK, sim.now, to_slot='CELL_1',
+                   zone_id=Z1, robot='amr_1', state=T.WAIT_LOCK)
     sim.robot_ok = True
     sim.tick(2)
     assert sim.lock.holder != Holder.AMR or sim.lock.holder_serial != 'amr_1'
@@ -560,7 +679,7 @@ def test_stop_to_off_clears_zone_locks():
     t = _robot_took_zone_lock(sim)
     sim.world.agent.mode = AgentMode.STOPPING
     tasks.succeed(sim.world, t, sim.now)
-    sim.world.amrs['amr_1'].last_node_id = 'n_drain'
+    sim.world.amrs['amr_1'].last_node_id = t.to_slot
     sim.tick()
     assert sim.world.agent.mode == AgentMode.OFF
     lk = sim.lock
@@ -570,8 +689,12 @@ def test_stop_to_off_clears_zone_locks():
 
 # ---- #261: 같은 tick에 취소한 작업을 다시 배정하지 않음(로봇 2대) ----
 
-def test_issue_261_canceled_stage_task_is_not_reassigned_same_tick():
-    """amr_2가 꽉 찬 P1을 들고 가는 중(셀 빔), P4 → STAGE 대기, amr_1은 놂(A 재현 그대로)."""
+def test_issue_261_two_robots_fill_freed_cell_without_double_assign():
+    """amr_2가 꽉 찬 P1을 들고 가는 중(셀 1 빔), amr_1은 놂 → 빈 셀 채우기는 amr_1 한 대만.
+
+    옛 재현(#261: 같은 tick에 취소한 「미리 가져다 두기」를 다시 배정)은 셀 앞자리 둘 배치에서
+    그 취소 경로가 없어졌다. 같은 자리(로봇 2대·셀이 빈 순간)에서 배정이 겹치지 않는지 본다.
+    """
     sim = Sim()
     w = sim.world
     park = w.slots['PARK']
@@ -579,27 +702,24 @@ def test_issue_261_canceled_stage_task_is_not_reassigned_same_tick():
                               x=park.x, y=park.y, last_node_id=park.vda_node_id,
                               last_seen_ns=sim.now)
     set_state(w, 'P1', P.FULL_WAITING)
+    set_state(w, 'P2', P.ACTIVE)
     drain = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now, pallet_id='P1',
-                           from_slot='CELL_BOLT_A', to_slot='DRAIN', target_state=P.AT_DRAIN,
-                           zone_id='HANDOVER')
+                           from_slot='CELL_1', to_slot='SHIP_2', target_state=P.AT_DRAIN,
+                           zone_id=Z1)
     tasks.assign(w, drain, 'amr_2', sim.now)
     tasks.dispatch(drain, sim.now)
     tasks.mark_running(drain, sim.now)
     tasks.mark_attached(w, drain)
-    stage = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now,
-                           pallet_id='P4', from_slot='STORE_1', to_slot='STAGE_BOLT_A',
-                           target_state=P.STAGED)
     ds = decide(w, sim.now, PRM)
-    assert [d.kind for d in ds if d.task_id == stage.task_id] == [D.CANCEL_TASK]
     apply(w, ds, sim.now, PRM)                                # 예외 없음
-    assert stage.state == T.CANCELED and w.slots['STAGE_BOLT_A'].reserved_by is None
-    # 다음 tick: 셀로 바로 가는 새 작업(P4 → CELL)을 놀던 amr_1이 맡음
+    fill = next(t for t in w.tasks.values() if t.to_slot == 'CELL_1')
+    assert (fill.pallet_id, fill.priority) == ('P3', Priority.STAGE_EMPTY)
     w.amrs['amr_1'].last_seen_ns = w.amrs['amr_2'].last_seen_ns = sim.now + SEC
     w.arm.last_seen_ns = sim.now + SEC
     ds = decide(w, sim.now + SEC, PRM)
-    to_cell = next(t for t in w.tasks.values() if t.to_slot == 'CELL_BOLT_A')
     assert [(d.task_id, d.serial) for d in ds if d.kind == D.ASSIGN] == \
-        [(to_cell.task_id, 'amr_1')]
+        [(fill.task_id, 'amr_1')]
+    apply(w, ds, sim.now + SEC, PRM)
 
 
 # ---- #267: RETRY가 CHARGE·GO_TO의 로봇을 지우지 않음 ----
@@ -650,8 +770,8 @@ def test_issue_267_go_to_keeps_robot_but_move_pallet_is_freed():
     w = sim.world
     go = tasks.new_task(w, TaskKind.GO_TO, Priority.PARK, 0, to_slot='PARK', robot='amr_1',
                         state=T.BLOCKED)
-    mv = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, 0, pallet_id='P4',
-                        from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state=P.STAGED,
+    mv = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, 0, pallet_id='P3',
+                        from_slot='STORE_1', to_slot='SHIP_2', target_state=P.EMPTY_READY,
                         robot='amr_1', state=T.BLOCKED)
     tasks.retry(w, go, sim.now)
     tasks.retry(w, mv, sim.now)
@@ -678,8 +798,8 @@ def _two_robots(sim, amr1_charging=True, amr2='idle'):
 def _pending_drain(sim):
     set_state(sim.world, 'P1', P.FULL_WAITING)
     return tasks.new_task(sim.world, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now,
-                          pallet_id='P1', from_slot='CELL_BOLT_A', to_slot='DRAIN',
-                          target_state=P.AT_DRAIN, zone_id='HANDOVER')
+                          pallet_id='P1', from_slot='CELL_1', to_slot='SHIP_1',
+                          target_state=P.AT_DRAIN, zone_id=Z1)
 
 
 def _kinds(ds):
@@ -713,16 +833,16 @@ def test_two_idle_robots_never_get_the_same_task():
     sim = Sim()
     _two_robots(sim, amr1_charging=False)
     w = sim.world
-    one = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now, pallet_id='P4',
-                         from_slot='STORE_1', to_slot='STAGE_BOLT_A', target_state=P.STAGED)
+    one = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.RETURN_EMPTY, sim.now,
+                         pallet_id='P3', from_slot='STORE_1', to_slot='SHIP_2',
+                         target_state=P.EMPTY_READY)
     ds = decide(w, sim.now, PRM)
     assert _kinds(ds) == [(D.ASSIGN, one.task_id, 'amr_1')]
     apply(w, ds, sim.now, PRM)                        # 예외 없음
-    two = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now, pallet_id='P5',
-                         from_slot='STORE_2', to_slot='STAGE_BOLT_B', target_state=P.STAGED)
-    three = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.STAGE_EMPTY, sim.now,
-                           pallet_id='P6', from_slot='STORE_3', to_slot='STAGE_NUT',
-                           target_state=P.STAGED)
+    two = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.RETURN_EMPTY, sim.now,
+                         pallet_id='P4', from_slot='STORE_2', to_slot='SHIP_1',
+                         target_state=P.EMPTY_READY)
+    three = tasks.new_task(w, TaskKind.GO_TO, Priority.PARK, sim.now, to_slot='PARK')
     w.amrs['amr_1'].last_seen_ns = w.amrs['amr_2'].last_seen_ns = sim.now
     assert _kinds(decide(w, sim.now, PRM)) == [(D.ASSIGN, two.task_id, 'amr_2')]
     assert three.state == T.PENDING                   # 로봇마다 한 tick에 1건
