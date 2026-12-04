@@ -13,13 +13,15 @@ string SET_AUTO_RECOVERY=SET_AUTO_RECOVERY
 string RETRY=RETRY
 string CANCEL=CANCEL
 string SET_MAX_COUNT=SET_MAX_COUNT
+string EMPTY_BIN=EMPTY_BIN       # a person emptied a bin that is not transported (nut, N3): count back to 0.
+                                 # Name is an E proposal (12/2 agenda 21), to be agreed with owner C
 
 string request_id                # set by the sender, new per request. A repeated id is not executed
                                  # again; the same reply is returned (safe resend after reconnect)
 string command                   # one of the constants above
 string task_id                   # RETRY | CANCEL only
 bool flag                        # SET_AUTO_RECOVERY only: true = on
-string part_class                # SET_MAX_COUNT only: BOLT_A | BOLT_B | NUT
+string part_class                # SET_MAX_COUNT | EMPTY_BIN: BOLT_A | BOLT_B | NUT (EMPTY_BIN: NUT)
 uint32 max_count                 # SET_MAX_COUNT only: applies to every bin of this class, incl. swapped-in ones
 string requester                 # who sent it (log / "who started recovery"), e.g. GUI
 ---
@@ -27,5 +29,6 @@ string request_id                # echoed
 bool accepted                    # accepted only; the real state change shows in AgentStatus.mode
 string reason                    # empty when accepted. BAD_STATE | UNKNOWN_TASK | BAD_COMMAND |
                                  # SET_MAX_COUNT: OVER_LIMIT | BAD_VALUE | UNKNOWN_PART_CLASS
+                                 # EMPTY_BIN: UNKNOWN_PART_CLASS | NOT_FIXED_BIN (bolt bins are emptied by swap)
 string mode                      # mode after this command: OFF | RUNNING | PAUSED | STOPPING
 string run_id                    # current run id (new on each accepted START)

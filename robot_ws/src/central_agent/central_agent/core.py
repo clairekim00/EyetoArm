@@ -28,7 +28,7 @@ from central_agent.model import (
 from central_agent.planner import D
 
 COMMANDS = ('START', 'PAUSE', 'RESUME', 'STOP', 'SET_AUTO_RECOVERY', 'RETRY', 'CANCEL',
-            'SET_MAX_COUNT')
+            'SET_MAX_COUNT', 'EMPTY_BIN')
 MAX_ATTEMPTS = recovery.MAX_ATTEMPTS   # 첫 시도 + 자동 재시도 1회(계획 §2.1)
 RECENT_DONE_NS = 10 * 10**9      # 상태 스냅샷에 끝난 작업을 남겨 두는 시간
 STOP_CHARGING_RESEND_NS = 3 * 10**9
@@ -164,6 +164,19 @@ class AgentCore:
             if msg.get('part_class') not in PART_CLASSES:
                 return 'UNKNOWN_PART_CLASS'
             return registry.set_max_count(w, msg['part_class'], n) or ''
+        elif cmd == 'EMPTY_BIN':
+            # 옮기지 않는 상자(너트, N3)를 사람이 비운 뒤 「개수 0」(회의 #21, 이름은 C와 정할 것)
+            pc = msg.get('part_class')
+            if pc not in PART_CLASSES:
+                return 'UNKNOWN_PART_CLASS'
+            p = next((p for p in w.pallets.values() if pc in p.bins and p.slot_id
+                      and not w.slots[p.slot_id].transport), None)
+            if p is None:
+                return 'NOT_FIXED_BIN'      # 옮기는 상자는 파레트 교체로 비움
+            try:
+                registry.empty_in_place(w, p.pallet_id)
+            except registry.RegistryError:
+                return 'BAD_STATE'
         return ''
 
     def _new_run_id(self, wall_s: float) -> str:
@@ -552,12 +565,16 @@ class AgentCore:
                 'last_seen_ns': robot.last_seen_ns or 0}
 
     def _pallet(self, p) -> dict:
-        th = self.world.thresholds[p.part_class]
-        b = p.bin
-        return {'pallet_id': p.pallet_id, 'part_class': p.part_class, 'state': p.state,
+        """PalletInfo: 파레트 하나에 상자 여럿(볼트 A·B, 12/2 팀 회의 §12.3 ⓒ)."""
+        return {'pallet_id': p.pallet_id, 'state': p.state,
                 'slot_id': p.slot_id or '', 'on_robot_serial': p.on_robot or '',
-                'bin': {'bin_id': b.bin_id, 'part_class': b.part_class, 'color': b.color,
-                        'count': b.count, 'count_seq': b.count_seq,
-                        'place_table_generation': b.place_table_generation,
-                        'max_count': th.max_count, 'near_full_count': th.near_full_count,
-                        'fill': registry.fill_of(b.count, th)}}
+                'fill': registry.pallet_fill(self.world, p.pallet_id),
+                'bins': [self._bin(b) for b in p.bins.values()]}
+
+    def _bin(self, b) -> dict:
+        th = self.world.thresholds[b.part_class]
+        return {'bin_id': b.bin_id, 'part_class': b.part_class, 'color': b.color,
+                'count': b.count, 'count_seq': b.count_seq,
+                'place_table_generation': b.place_table_generation,
+                'max_count': th.max_count, 'near_full_count': th.near_full_count,
+                'fill': registry.fill_of(b.count, th)}

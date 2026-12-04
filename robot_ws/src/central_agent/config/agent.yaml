@@ -6,8 +6,7 @@ get_run_poll_period_s: 0.5         # C get_run 조회 주기. 임시(12/2 계약
 stale_after_s: 3.0                 # 사본·놓을 상자 표 「오래됨」 기준. 임시(12/2 계약)
 place_table_republish_s: 1.0       # 놓을 상자 표·잠금 상태 재발행. 임시(12/2 계약)
 
-zone_lock:
-  zones: [HANDOVER]                # 교대 구역 이름. 임시(ED-01 배치 뒤 바꿈)
+zone_lock:                         # 구역 이름·자리는 D layout.yaml의 zones·slots[].zone_id(12/2 회의: 자리별 두 구역)
   lease_s: 20.0                    # 임대 시간. 임시(12/2 계약, 분류 팔 한 건 시간을 잰 뒤)
 
 battery:                           # §6.3, 계획 §2.8 값 미결 참고값(ts_power)

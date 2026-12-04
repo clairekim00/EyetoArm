@@ -66,8 +66,7 @@ def test_swap_round_trip_log_gives_transport_metrics():
     loop = Loop()
     lines = recorded(loop)
     loop.cmd('START')
-    loop.run(120, until=lambda lp: lp.world.place_table['BOLT_A'].pallet_id == 'P4'
-             and lp.world.pallets['P1'].state == 'EMPTY_READY'
+    loop.run(120, until=lambda lp: lp.world.pallets['P1'].state == 'EMPTY_READY'
              and (lp.world.pallets['P1'].slot_id or '').startswith('STORE'))
     recs = events(lines)
     assert all(COMMON <= r.keys() for r in recs)
@@ -80,7 +79,7 @@ def test_swap_round_trip_log_gives_transport_metrics():
         if r['kind'] == 'MOVE_PALLET':
             tasks.setdefault(r['task_id'], []).append(r)
     done_tasks = {tid: h for tid, h in tasks.items() if h[-1]['state'] == 'SUCCEEDED'}
-    assert len(done_tasks) == 4                   # 교체 한 바퀴(다음 바퀴 작업은 아직 진행 중)
+    assert len(done_tasks) >= 3                   # 빼기·빈 셀 채우기·되돌리기(가짜 분류가 빨라 다음 교체도 섞임)
     for tid, hist in done_tasks.items():
         states = [h['state'] for h in hist]
         assert states[0] == 'PENDING', (tid, states)
@@ -94,7 +93,7 @@ def test_swap_round_trip_log_gives_transport_metrics():
     counts = events(lines, 'count')
     assert counts and counts[0]['applied'] and counts[0]['bin_id'].startswith('P1/')
     kinds = {r['kind'] for r in events(lines, 'decision')}
-    assert {'CREATE_TASK', 'DEACTIVATE', 'SET_SORT_PLAN', 'GRANT_LOCK'} <= kinds
+    assert {'CREATE_TASK', 'DEACTIVATE', 'ACTIVATE', 'SET_SORT_PLAN', 'GRANT_LOCK'} <= kinds
     robot = events(lines, 'robot')
     assert robot[0]['prev'] == '' and {r['state'] for r in robot} >= {'IDLE', 'BUSY'}
 
@@ -143,11 +142,11 @@ def test_zone_lock_requests_logged_but_not_renewals():
     lines = recorded(loop)
     loop.cmd('START')
     core, now = loop.core, SEC
-    r = core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'ACQUIRE'}, now)
+    r = core.on_zone_lock({'zone_id': 'HZ_CELL_1', 'requester': 'ARM', 'action': 'ACQUIRE'}, now)
     assert r.granted
-    core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'ACQUIRE',
+    core.on_zone_lock({'zone_id': 'HZ_CELL_1', 'requester': 'ARM', 'action': 'ACQUIRE',
                        'lease_id': r.lease_id}, now)              # 갱신은 남기지 않음
-    core.on_zone_lock({'zone_id': 'HANDOVER', 'requester': 'ARM', 'action': 'RELEASE',
+    core.on_zone_lock({'zone_id': 'HZ_CELL_1', 'requester': 'ARM', 'action': 'RELEASE',
                        'lease_id': r.lease_id}, now)
     zl = events(lines, 'zone_lock')
     assert [(z['action'], z['granted']) for z in zl] == [('ACQUIRE', True), ('RELEASE', True)]

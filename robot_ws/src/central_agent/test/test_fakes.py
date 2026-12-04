@@ -89,9 +89,10 @@ class Loop:
 
 
 def swapped(loop):
-    e = loop.world.place_table['BOLT_A']
-    return e.active and e.pallet_id == 'P4' and loop.world.pallets['P1'].state == P.EMPTY_READY \
-        and loop.world.pallets['P1'].slot_id.startswith('STORE')
+    """교체 한 바퀴: 볼트를 P1 아닌 파레트에 놓고, P1은 출하장에서 비워져 보관 자리나 셀 대기로."""
+    e, p1 = loop.world.place_table['BOLT_A'], loop.world.pallets['P1']
+    return e.active and e.pallet_id != 'P1' and p1.state in (P.EMPTY_READY, P.STAGED) \
+        and p1.slot_id is not None and not p1.slot_id.startswith('SHIP')
 
 
 # ---- 가짜 상대 단독 ----
@@ -134,20 +135,27 @@ def test_fake_amr_state_passes_robot_side_order_check_shape():
 # ---- E 단독 한 바퀴 ----
 
 def test_s1_full_bin_swap_round_trip():
-    """S1: 볼트 A 개수가 꽉 참까지 → 미리 가져다 두기 → 빼기·넣기 → 비우기 → 되돌리기."""
+    """S1(12/2 팀 회의 §12.3): P1 볼트 A 꽉 참 → 같은 tick에 셀 대기 파레트 P2로 넘김(HOLD 없음)
+    → P1을 안쪽 출하장 SHIP_2로 → 빈 CELL_1에 STORE_1의 P3을 대기로 → P1 비워 보관 자리로."""
     loop = Loop()
     loop.cmd('START')
-    loop.run(120, until=swapped)
+    loop.run(60, until=lambda lp: lp.world.pallets['P1'].state == P.EMPTY_READY)
     w = loop.world
+    assert w.pallets['P1'].slot_id == 'SHIP_2', loop.events[-10:]
+    for pc in ('BOLT_A', 'BOLT_B'):                         # 두 종류가 함께 P2로, 세대 함께 +2
+        e = w.place_table[pc]
+        assert (e.active, e.pallet_id, e.slot_id, e.generation) == (True, 'P2', 'CELL_2', 3)
+    assert not any('HOLD' in e for e in loop.events)        # 대기 파레트가 있어 HOLD 없음
+    assert loop.sorter.counts['BOLT_A'] >= 1                # 새 상자(P2)에 다시 세기 시작
+    assert w.pallets['P2'].bins['BOLT_A'].count == loop.sorter.counts['BOLT_A']
+    fill = next(t for t in w.tasks.values() if t.to_slot == 'CELL_1')
+    assert (fill.pallet_id, fill.from_slot, fill.target_state, fill.zone_id) == (
+        'P3', 'STORE_1', P.STAGED, 'HZ_CELL_1')
+    loop.run(120, until=swapped)
     assert swapped(loop), loop.events[-10:]
     moves = [(t.pallet_id, t.from_slot, t.to_slot) for t in sorted(
         w.tasks.values(), key=lambda t: int(t.task_id[1:])) if t.state == T.SUCCEEDED]
-    assert moves == [('P4', 'STORE_1', 'STAGE_BOLT_A'), ('P1', 'CELL_BOLT_A', 'DRAIN'),
-                     ('P4', 'STAGE_BOLT_A', 'CELL_BOLT_A'), ('P1', 'DRAIN', 'STORE_1')]
-    assert w.place_table['BOLT_A'].generation == 3          # 내릴 때 +1, 올릴 때 +1
-    assert loop.sorter.counts['BOLT_A'] >= 1                # 새 상자(P4)에 다시 세기 시작
-    assert w.pallets['P4'].bin.count == loop.sorter.counts['BOLT_A']
-    assert loop.sorter.plan['BOLT_A'] == 'PLACE'            # 교체 중 HOLD → 끝나고 PLACE
+    assert moves[:2] == [('P1', 'CELL_1', 'SHIP_2'), ('P3', 'STORE_1', 'CELL_1')]
     assert all(o['version'] == '3.0.0' for o in loop.orders)
 
 
@@ -162,9 +170,7 @@ def test_s2_pick_fails_once_then_user_retry_finishes_swap():
     assert loop.cmd('RETRY', task_id=t.task_id)['accepted']
     loop.run(150, until=swapped)
     assert swapped(loop)
-    # 실패한 것은 미리 가져다 두기(P4 → STAGE). 재시도를 기다리는 동안 셀이 먼저 비면
-    # 그 작업을 취소하고 P4를 셀로 바로 옮긴다(#253). 아니면 재시도가 그대로 성공.
-    assert t.state == T.SUCCEEDED or t.fail_reason == 'CELL_EMPTY_FIRST'
+    assert t.state == T.SUCCEEDED and t.attempts == 2
 
 
 def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_refused():
@@ -181,7 +187,7 @@ def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_refused():
 @pytest.mark.parametrize('soc', [45.0])
 def test_charging_robot_is_interrupted_for_full_swap(soc):
     """충전 중 끼워 넣기(#253): 가짜 로봇이 실제로 stopCharging을 받아 운반한다."""
-    loop = Loop(soc=soc, start_node='n_charger_1')
+    loop = Loop(soc=soc, start_node='CHARGER_1')
     loop.amr.charging = True
     loop.world.amr_low['amr_1'] = True
     loop.cmd('START')

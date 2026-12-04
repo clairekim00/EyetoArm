@@ -18,7 +18,7 @@ from central_agent.planner import D
 from central_agent.registry import build_world
 from test_fakes import CONFIG_DIR, SEC, Loop
 
-ZONE = 'HANDOVER'
+ZONE = 'HZ_CELL_1'
 
 
 def fresh_core(store=None, log=None):
@@ -36,8 +36,8 @@ def _robot_ok(core, now_ns, node=''):
 
 
 def _failed_task(w, reason, attempts=1):
-    t = tasks.new_task(w, TaskKind.MOVE_PALLET, 3, 0, pallet_id='P4', from_slot='STORE_1',
-                       to_slot='STAGE_BOLT_A', target_state=P.STAGED)
+    t = tasks.new_task(w, TaskKind.MOVE_PALLET, 3, 0, pallet_id='P3', from_slot='STORE_1',
+                       to_slot='SHIP_2', target_state=P.EMPTY_READY)
     t.robot, t.state, t.fail_reason, t.attempts = 'amr_1', T.FAILED, reason, attempts
     return t
 
@@ -48,7 +48,7 @@ def test_issue_281_task_robot_not_in_config_starts_fresh(tmp_path):
     loop = Loop()
     loop.cmd('START')
     loop.cmd('SET_MAX_COUNT', part_class='NUT', max_count=8)
-    loop.run(60, until=lambda lp: any(t.to_slot == 'DRAIN' and t.state == T.RUNNING
+    loop.run(60, until=lambda lp: any(t.to_slot.startswith('SHIP') and t.state == T.RUNNING
                                       for t in lp.world.tasks.values()))
     data = loop.core.state_snapshot()
     running = [d for d in data['tasks'] if d['state'] == T.RUNNING]
@@ -109,8 +109,8 @@ def _amr_holds_zone_with_blocked_task():
     lk = w.zone_locks[ZONE]
     lk.holder, lk.holder_serial, lk.lease_until_ns = Holder.AMR, 'amr_1', 10**18
     t = _failed_task(w, 'ACTION_FAILED', attempts=2)
-    t.state, t.zone_id, t.to_slot = T.BLOCKED, ZONE, 'CELL_BOLT_A'
-    core.world.amrs['amr_1'].last_node_id = 'n_cell_bolt_a'        # 구역 안에 멈춤
+    t.state, t.zone_id, t.to_slot = T.BLOCKED, ZONE, 'CELL_1'
+    core.world.amrs['amr_1'].last_node_id = 'CELL_1'        # 구역 안에 멈춤
     w.agent.mode = AgentMode.RUNNING
     return core
 
@@ -123,7 +123,7 @@ def test_issue_283_restart_keeps_amr_lock_until_robot_position_known():
     out = planner.decide(core.world, 601 * SEC, core.params)
     assert not kinds(out, D.RELEASE_LOCK, 'AMR_DONE')
     # 위치를 받아 구역 밖이면 그때 푼다
-    _robot_ok(core, 602 * SEC, node='n_store_1')
+    _robot_ok(core, 602 * SEC, node='STORE_1')
     out = planner.decide(core.world, 602 * SEC, core.params)
     assert kinds(out, D.RELEASE_LOCK, 'AMR_DONE')
 
@@ -149,12 +149,12 @@ def test_issue_284_restore_waits_for_sim_clock(tmp_path):
     loop = Loop()
     loop.cmd('START')
     loop.cmd('SET_MAX_COUNT', part_class='NUT', max_count=8)
-    loop.run(60, until=lambda lp: any(t.to_slot == 'DRAIN' and t.state == T.RUNNING
+    loop.run(60, until=lambda lp: any(t.to_slot.startswith('SHIP') and t.state == T.RUNNING
                                       for t in lp.world.tasks.values()))
     state = tmp_path / 'state.json'
     Store(state).write(loop.core.state_snapshot())
     os.environ['ROS_DOMAIN_ID'] = str(100 + os.getpid() % 100)     # 다른 /clock과 안 섞이게
-    rclpy.init(args=['--ros-args', '-p', f'state_file:={state}', '-p', f'event_log_dir:={tmp_path}',
+    rclpy.init(args=['--ros-args', '-p', f'config_dir:={CONFIG_DIR}', '-p', f'state_file:={state}', '-p', f'event_log_dir:={tmp_path}',
                      '-p', 'use_sim_time:=true'])
     node = clock_node = None
     try:

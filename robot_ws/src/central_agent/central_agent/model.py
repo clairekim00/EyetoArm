@@ -120,27 +120,45 @@ class Bin:
 
 @dataclass
 class Pallet:
-    """파레트 하나에 상자 하나 (계획 v2.5)."""
+    """파레트 하나에 상자 여럿 (12/2 팀 회의: 볼트 A·B 둘, A 상세설계 §12.3 ⓒ).
+
+    상태는 파레트 하나에 하나: 쓰는 파레트(ACTIVE)면 상자 모두가 놓을 상자 표에 오르고,
+    상자 하나라도 꽉 차면 파레트째 바꾼다(덜 찬 상자도 함께 나감, ⓑ).
+    너트 상자는 옮기지 않는 자리(transport: false)에 놓인 상자 하나짜리 파레트로 다룬다(N3).
+    """
     pallet_id: str
-    part_class: str
     state: str
-    bin: Bin
+    bins: dict[str, Bin]            # part_class -> Bin (설정 순서)
     slot_id: str | None = None      # 자리 위. 로봇 위면 None
     on_robot: str | None = None     # 로봇 serial. 자리 위면 None
     load_id: str = ''               # VDA loadId = Gazebo 파레트 모델 이름. 비면 pallet_id
+
+    @property
+    def part_classes(self) -> tuple[str, ...]:
+        return tuple(self.bins)
+
+    @property
+    def empty(self) -> bool:
+        return all(b.count == 0 for b in self.bins.values())
 
 
 @dataclass
 class Slot:
     slot_id: str
     kind: str
-    part_class: str | None
     vda_node_id: str
-    in_handover_zone: bool
-    x: float = 0.0                  # 지도 좌표 m (배터리 어림용, 담당자 D 값 전 임시)
+    zone_id: str = ''               # 교대 구역(D layout). '' = 구역 밖
+    transport: bool = True          # False: 이동 로봇이 들어가지 않음(너트 셀, N3)
+    part_class: str | None = None   # 옮기지 않는 자리에 놓인 상자의 종류. 나머지 None
+    x: float = 0.0                  # 지도 좌표 m (배터리 어림, D layout pose)
     y: float = 0.0
+    passes_through: tuple[str, ...] = ()   # 들고 나올 때 지나는 자리(비어 있어야 함)
     occupied_by: str | None = None  # pallet_id
     reserved_by: str | None = None  # task_id
+
+    @property
+    def in_handover_zone(self) -> bool:
+        return bool(self.zone_id)
 
 
 @dataclass
@@ -308,7 +326,7 @@ class World:
 
     def pallet_by_bin(self, bin_id: str) -> Pallet | None:
         for p in self.pallets.values():
-            if p.bin.bin_id == bin_id:
+            if any(b.bin_id == bin_id for b in p.bins.values()):
                 return p
         return None
 
@@ -317,6 +335,6 @@ class World:
 
     def active_pallet(self, part_class: str) -> Pallet | None:
         for p in self.pallets.values():
-            if p.part_class == part_class and p.state == PalletState.ACTIVE:
+            if part_class in p.bins and p.state == PalletState.ACTIVE:
                 return p
         return None

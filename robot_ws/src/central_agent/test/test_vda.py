@@ -34,7 +34,14 @@ def world():
     return build_world(load_config(CONFIG_DIR))
 
 
-def move(pallet_id='P1', frm='CELL_BOLT_A', to='DRAIN'):
+def slots_text() -> str:
+    """E slots.yaml 글을 다른 폴더에서 읽히게(layout_file을 절대 경로로)."""
+    layout = load_config(CONFIG_DIR).layout_path
+    return (CONFIG_DIR / 'slots.yaml').read_text().replace(
+        'layout_file: config/logistics/layout.yaml', f'layout_file: {layout}')
+
+
+def move(pallet_id='P1', frm='CELL_1', to='SHIP_1'):
     return Task('T3', TaskKind.MOVE_PALLET, 1, 0, pallet_id=pallet_id, from_slot=frm, to_slot=to,
                 target_state=P.AT_DRAIN, robot='amr_1', order_id='T3#1', attempts=1)
 
@@ -57,18 +64,23 @@ def test_move_pallet_order_has_pick_and_drop_with_load_id(world):
     assert (order['version'], order['serialNumber'], order['timestamp']) == \
         ('3.0.0', 'amr_1', '2026-12-02T05:00:00.500Z')
     start, end = order['nodes']
-    assert (start['nodeId'], end['nodeId']) == ('n_cell_bolt_a', 'n_drain')
+    assert (start['nodeId'], end['nodeId']) == ('CELL_1', 'SHIP_1')
     assert [a['actionType'] for a in start['actions']] == ['pick']
     assert [a['actionType'] for a in end['actions']] == ['drop']
     for a in start['actions'] + end['actions']:
-        assert params(a) == {'loadId': 'pallet_bolt_a'} and a['blockingType'] == 'HARD'
+        assert params(a) == {'loadId': 'pallet_p1'} and a['blockingType'] == 'HARD'
     assert [e['sequenceId'] for e in order['edges']] == [1]
     robot_accepts(order)
 
 
-def test_pallet_without_load_id_uses_pallet_id(world):
-    order = build_order(world, move('P4', 'STORE_1', 'STAGE_BOLT_A'), HEADER, 0, TS)
-    assert params(order['nodes'][0]['actions'][0]) == {'loadId': 'P4'}
+def test_pallet_without_load_id_uses_pallet_id(tmp_path):
+    for name in ('agent.yaml', 'thresholds.yaml'):
+        (tmp_path / name).write_text((CONFIG_DIR / name).read_text())
+    (tmp_path / 'slots.yaml').write_text(slots_text().replace(', load_id: pallet_p3}', '}'))
+    w = build_world(load_config(tmp_path))
+    assert w.pallets['P3'].load_id == 'P3'
+    order = build_order(w, move('P3', 'STORE_1', 'SHIP_2'), HEADER, 0, TS)
+    assert params(order['nodes'][0]['actions'][0]) == {'loadId': 'P3'}
     robot_accepts(order)
 
 
@@ -83,7 +95,7 @@ def test_charge_and_go_to_orders(world):
 
 
 def test_bad_load_id_is_not_sent(world):
-    world.pallets['P1'].load_id = 'pallet-bolt-a'          # 로봇 쪽이 거부할 글자
+    world.pallets['P1'].load_id = 'pallet-p1'          # 로봇 쪽이 거부할 글자
     with pytest.raises(OrderBuildError):
         build_order(world, move(), HEADER, 0, TS)
 
@@ -98,11 +110,11 @@ def test_order_needs_order_id_and_known_slots(world):
 def test_config_rejects_bad_or_duplicate_load_id(tmp_path):
     for name in ('agent.yaml', 'thresholds.yaml'):
         (tmp_path / name).write_text((CONFIG_DIR / name).read_text())
-    text = (CONFIG_DIR / 'slots.yaml').read_text()
-    (tmp_path / 'slots.yaml').write_text(text.replace('load_id: pallet_bolt_b', 'load_id: pallet_bolt_a'))
+    text = slots_text()
+    (tmp_path / 'slots.yaml').write_text(text.replace('load_id: pallet_p2', 'load_id: pallet_p1'))
     with pytest.raises(ConfigError, match='load_id 중복'):
         load_config(tmp_path)
-    (tmp_path / 'slots.yaml').write_text(text.replace('load_id: pallet_nut', 'load_id: pallet nut'))
+    (tmp_path / 'slots.yaml').write_text(text.replace('load_id: pallet_p3', 'load_id: pallet p3'))
     with pytest.raises(ConfigError, match='영문'):
         load_config(tmp_path)
 
@@ -167,12 +179,12 @@ def step(world, msg, now):
 
 
 def test_apply_state_fills_robot_view(robot_world):
-    v = apply_state(robot_world, state('T1#1', 'n_park', soc=0.42, charging=True, estop='MANUAL',
-                                       loads=['pallet_bolt_a']), 7)
+    v = apply_state(robot_world, state('T1#1', 'PARK', soc=0.42, charging=True, estop='MANUAL',
+                                       loads=['pallet_p1']), 7)
     assert (v.order_id, v.last_node_id, v.soc, v.charging, v.estop) == \
-        ('T1#1', 'n_park', 42.0, True, True)
+        ('T1#1', 'PARK', 42.0, True, True)
     assert (v.x, v.y, v.localized, v.last_seen_ns) == (1.0, 2.0, True, 7)
-    assert v.loads == ['pallet_bolt_a']
+    assert v.loads == ['pallet_p1']
     assert v.connection == 'ONLINE'
 
 
@@ -202,20 +214,20 @@ def test_vda_error_disconnect_and_reconnect_are_reflected_in_status(robot_world)
     state_topic = 'vda5050/v3/eyetoarm/amr_1/state'
     connection_topic = 'vda5050/v3/eyetoarm/amr_1/connection'
 
-    first = state('T3#1', 'n_cell_bolt_a', soc=0.72)
+    first = state('T3#1', 'CELL_1', soc=0.72)
     assert core.on_vda(state_topic, first, SEC) == ''
 
-    rejected = state('T3#1', 'n_drain')
+    rejected = state('T3#1', 'SHIP_1')
     del rejected['mobileRobotPosition']['x']
     problem = core.on_vda(state_topic, rejected, 2 * SEC)
     assert problem.startswith('VDA 메시지 버림: state: 형식이 틀림')
     robot = core.status(4 * SEC + 1, 0)['robots'][0]
     assert (robot['order_id'], robot['last_node_id'], robot['x'], robot['stale']) == \
-        ('T3#1', 'n_cell_bolt_a', 1.0, True)
+        ('T3#1', 'CELL_1', 1.0, True)
 
     error = amr_vm.make_error('NODE_UNREACHABLE', 'WARNING', 'navigation',
                               [('orderId', 'T3#1')])
-    faulted = state('T3#1', 'n_cell_bolt_a', errors=[error])
+    faulted = state('T3#1', 'CELL_1', errors=[error])
     assert core.on_vda(state_topic, faulted, 5 * SEC) == ''
     robot = core.status(5 * SEC, 0)['robots'][0]
     assert robot['error_types'] == ['NODE_UNREACHABLE']
@@ -225,11 +237,11 @@ def test_vda_error_disconnect_and_reconnect_are_reflected_in_status(robot_world)
     assert core.on_vda(connection_topic, broken, 6 * SEC) == ''
     assert core.status(6 * SEC, 0)['robots'][0]['connection'] == 'CONNECTION_BROKEN'
 
-    recovered = state('T3#1', 'n_drain', soc=0.68)
+    recovered = state('T3#1', 'SHIP_1', soc=0.68)
     assert core.on_vda(state_topic, recovered, 7 * SEC) == ''
     robot = core.status(7 * SEC, 0)['robots'][0]
     assert (robot['connection'], robot['order_id'], robot['last_node_id'], robot['stale']) == \
-        ('ONLINE', 'T3#1', 'n_drain', False)
+        ('ONLINE', 'T3#1', 'SHIP_1', False)
     assert robot['error_types'] == robot['error_levels'] == []
 
 
@@ -238,19 +250,19 @@ def test_move_pallet_success_flow(robot_world):
     t = sent(w, move())
     pick, drop = 'T3#1/pick', 'T3#1/drop'
     assert step(w, state('T3#1', '', {pick: 'WAITING', drop: 'WAITING'}), 1) == [('RUNNING', '')]
-    assert step(w, state('T3#1', 'n_cell_bolt_a', {pick: 'FINISHED', drop: 'WAITING'},
-                         loads=['pallet_bolt_a']), 2) == [('ATTACHED', '')]
+    assert step(w, state('T3#1', 'CELL_1', {pick: 'FINISHED', drop: 'WAITING'},
+                         loads=['pallet_p1']), 2) == [('ATTACHED', '')]
     assert w.pallets['P1'].on_robot == 'amr_1' and w.pallets['P1'].state == P.IN_TRANSIT
-    assert step(w, state('T3#1', 'n_drain', {pick: 'FINISHED', drop: 'FINISHED'}), 3) == \
+    assert step(w, state('T3#1', 'SHIP_1', {pick: 'FINISHED', drop: 'FINISHED'}), 3) == \
         [('SUCCEEDED', '')]
-    assert t.state == T.SUCCEEDED and w.pallets['P1'].slot_id == 'DRAIN'
+    assert t.state == T.SUCCEEDED and w.pallets['P1'].slot_id == 'SHIP_1'
 
 
 def test_rejected_order_fails_with_robot_error(robot_world):
     w = robot_world
     t = sent(w, move())
     err = amr_vm.make_error('INVALID_ORDER_ACTION', 'WARNING', 'loadId', [('orderId', 'T3#1')])
-    assert step(w, state('OLD#1', 'n_park', errors=[err]), 1) == \
+    assert step(w, state('OLD#1', 'PARK', errors=[err]), 1) == \
         [('FAILED', 'INVALID_ORDER_ACTION')]
     assert t.state == T.FAILED and not t.attached
 
@@ -259,7 +271,7 @@ def test_warning_about_other_order_is_ignored(robot_world):
     sent(robot_world, move())
     t = robot_world.tasks['T3']
     err = amr_vm.make_error('OTHER_ORDER_ACTIVE', 'WARNING', 'x', [('orderId', 'T99#1')])
-    assert step(robot_world, state('OLD#1', 'n_park', errors=[err]), 1) == []
+    assert step(robot_world, state('OLD#1', 'PARK', errors=[err]), 1) == []
     assert t.state == T.DISPATCHED
 
 
@@ -267,21 +279,21 @@ def test_pick_failed_before_attach_can_be_retried(robot_world):
     w = robot_world
     t = sent(w, move())
     err = amr_vm.make_error('ACTION_FAILED', 'CRITICAL', 'pick 실패', [('actionId', 'T3#1/pick')])
-    events = step(w, state('T3#1', 'n_cell_bolt_a',
+    events = step(w, state('T3#1', 'CELL_1',
                            {'T3#1/pick': 'FAILED', 'T3#1/drop': 'FAILED'}, errors=[err]), 1)
     assert events == [('RUNNING', ''), ('FAILED', 'ACTION_FAILED')]
-    assert not t.attached and w.pallets['P1'].slot_id == 'CELL_BOLT_A'   # 들지 않음 확인
+    assert not t.attached and w.pallets['P1'].slot_id == 'CELL_1'   # 들지 않음 확인
     tasks.retry(w, t, 2)                                                 # 자동 재시도 대상(§8.2)
 
 
 def test_failure_after_attach_keeps_pallet_on_robot(robot_world):
     w = robot_world
     t = sent(w, move())
-    err = amr_vm.make_error('NODE_UNREACHABLE', 'CRITICAL', 'nav', [('nodeId', 'n_drain')])
-    step(w, state('T3#1', 'n_cell_bolt_a', {'T3#1/pick': 'FINISHED', 'T3#1/drop': 'WAITING'},
-                  loads=['pallet_bolt_a']), 1)
+    err = amr_vm.make_error('NODE_UNREACHABLE', 'CRITICAL', 'nav', [('nodeId', 'SHIP_1')])
+    step(w, state('T3#1', 'CELL_1', {'T3#1/pick': 'FINISHED', 'T3#1/drop': 'WAITING'},
+                  loads=['pallet_p1']), 1)
     acts = {'T3#1/pick': 'FINISHED', 'T3#1/drop': 'FAILED'}
-    msg = state('T3#1', 'n_cell_bolt_a', acts, errors=[err], loads=['pallet_bolt_a'])
+    msg = state('T3#1', 'CELL_1', acts, errors=[err], loads=['pallet_p1'])
     events = step(w, msg, 2)
     assert events == [('FAILED', 'NODE_UNREACHABLE')]
     assert t.attached and w.pallets['P1'].on_robot == 'amr_1'
@@ -290,21 +302,21 @@ def test_failure_after_attach_keeps_pallet_on_robot(robot_world):
 def test_go_to_drive_failure_without_actions(robot_world):
     w = robot_world
     sent(w, Task('T5', TaskKind.GO_TO, 6, 0, to_slot='PARK'))
-    err = amr_vm.make_error('NODE_UNREACHABLE', 'CRITICAL', 'nav', [('nodeId', 'n_park')])
-    assert step(w, state('T5#1', 'n_drain', errors=[err]), 1) == \
+    err = amr_vm.make_error('NODE_UNREACHABLE', 'CRITICAL', 'nav', [('nodeId', 'PARK')])
+    assert step(w, state('T5#1', 'SHIP_1', errors=[err]), 1) == \
         [('RUNNING', ''), ('FAILED', 'NODE_UNREACHABLE')]
 
 
 def test_go_to_success_without_actions(robot_world):
     t = sent(robot_world, Task('T5', TaskKind.GO_TO, 6, 0, to_slot='PARK'))
-    assert step(robot_world, state('T5#1', 'n_park'), 1) == [('RUNNING', ''), ('SUCCEEDED', '')]
+    assert step(robot_world, state('T5#1', 'PARK'), 1) == [('RUNNING', ''), ('SUCCEEDED', '')]
     assert robot_world.slots['PARK'].reserved_by is None and t.state == T.SUCCEEDED
 
 
 def test_accept_timeout(robot_world):
     t = sent(robot_world, move(), now=0)
-    assert step(robot_world, state('OLD#1', 'n_park'), ACCEPT_NS) == []
-    assert step(robot_world, state('OLD#1', 'n_park'), ACCEPT_NS + 1) == \
+    assert step(robot_world, state('OLD#1', 'PARK'), ACCEPT_NS) == []
+    assert step(robot_world, state('OLD#1', 'PARK'), ACCEPT_NS + 1) == \
         [('FAILED', 'ACCEPT_TIMEOUT')]
     assert t.state == T.FAILED
 
@@ -326,7 +338,7 @@ def _break_refs(m):
 
 
 @pytest.mark.parametrize('name,breaks', [
-    ('loads 원소가 문자열', lambda m: m.__setitem__('loads', ['pallet_bolt_a'])),
+    ('loads 원소가 문자열', lambda m: m.__setitem__('loads', ['pallet_p1'])),
     ('orderUpdateId null', lambda m: m.__setitem__('orderUpdateId', None)),
     ('mobileRobotPosition에 x 없음', lambda m: m['mobileRobotPosition'].pop('x')),
     ('errorReferences가 문자열 목록', _break_refs),
@@ -337,9 +349,9 @@ def test_issue_262_bad_state_is_dropped_and_view_unchanged(robot_world, name, br
     import dataclasses
     from central_agent.core import AgentCore
     core = AgentCore(load_config(CONFIG_DIR), robot_world)
-    apply_state(robot_world, state('T0#1', 'n_park'), 1)          # 정상 사본 하나
+    apply_state(robot_world, state('T0#1', 'PARK'), 1)          # 정상 사본 하나
     before = dataclasses.asdict(robot_world.amrs['amr_1'])
-    msg = state('T1#1', 'n_drain', {'T1#1/pick': 'FINISHED'}, loads=['pallet_bolt_a'])
+    msg = state('T1#1', 'SHIP_1', {'T1#1/pick': 'FINISHED'}, loads=['pallet_p1'])
     breaks(msg)
     problem = core.on_vda('vda5050/v3/eyetoarm/amr_1/state', msg, 2)  # 예외가 밖으로 안 나감
     assert problem.startswith('VDA 메시지 버림: state: 형식이 틀림'), name

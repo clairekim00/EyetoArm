@@ -27,6 +27,8 @@ setup(
             'fake_amr = central_agent.tools.fake_amr:main',
             'fake_bin_counts = central_agent.tools.fake_bin_counts:main',
             'run_scenarios = central_agent.tools.run_scenarios:main',
+            'agent_cmd = central_agent.tools.agent_cmd:main',
+            'eval_report = central_agent.tools.eval_report:main',
         ],
     },
 )
