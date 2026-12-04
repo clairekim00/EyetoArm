@@ -29,6 +29,11 @@
 | [status_running.json](status_running.json) | 정상 운전. P1의 볼트 B 상자가 꽉 차서 분류는 셀 2의 대기 파레트 P2로 넘어갔고(HOLD 없음), 로봇이 P1을 출하장 `SHIP_2`로 옮기는 중(T1). 빈 셀 1을 채우는 작업(T2, `STORE_1`의 P3)이 대기 중. 너트 상자는 꽉 참에 가까움 |
 | [status_paused.json](status_paused.json) | 위 장면에서 일시정지. 진행 중 작업(T1)은 끝까지 가고, 대기 작업(T2)은 내보내지 않음 |
 | [status_needs_user.json](status_needs_user.json) | 사용자 확인 대기 3가지가 한꺼번에: 너트 상자 꽉 참(`PN` `FULL_WAITING`, `EMPTY_BIN` 대기), 파레트를 든 채 주행 실패(T1 `NODE_UNREACHABLE`), 분류 팔 잠금(그리퍼 걸림) |
+| [status_stale_estop.json](status_stale_estop.json) | 오래된 로봇 상태. 이동·위치는 현재값으로 표시하지 않고 마지막 보고 기준 비상정지·오류로 표시 |
+| [status_unlocalized.json](status_unlocalized.json) | 온라인 주행 중이지만 위치 미확정. 마지막 좌표를 현재 위치로 표시하지 않음 |
+| [status_estop_error.json](status_estop_error.json) | 최신 보고에서 비상정지와 CRITICAL 로봇 오류를 표시 |
+
+위 세 예외 장면은 GUI 모의 표시 확인용입니다. 실제 로봇 상태를 나타내지 않습니다.
 
 ## 질문별로 볼 필드
 
