@@ -1,5 +1,6 @@
 """Nav2 도킹 액션 클라이언트 시험: 가짜 dock_robot·undock_robot 서버(성공·실패·시간 초과·서버 없음). rclpy 필요."""
 import itertools
+import math
 import threading
 import time
 
@@ -13,6 +14,7 @@ from rclpy.action import ActionServer, CancelResponse  # noqa: E402
 from rclpy.callback_groups import ReentrantCallbackGroup  # noqa: E402
 from rclpy.executors import MultiThreadedExecutor  # noqa: E402
 
+from eyetoarm_amr.docking import PlacePose  # noqa: E402
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient, describe_result  # noqa: E402
 
 _ns = itertools.count()
@@ -124,6 +126,38 @@ def test_undock_success_and_failure(ros):
     server.mode = 'fail'
     out = client.undock()
     assert not out.ok and 'error_code=905' in out.detail
+
+
+def test_dock_at_sends_place_pose_without_dock_id(ros):
+    """내려놓기 도킹(BA-08): use_dock_id false, dock_pose(frame map·자리 x·y·θ), dock_type place_dock, 준비 자세로 안 감."""
+    client, server = make_client(ros, 'ok')
+    out = client.dock_at(PlacePose(0.19, -0.50, 1.5708), 'place_dock')
+
+    assert out.ok, out.detail
+    goal = server.goals[0]
+    assert not goal.use_dock_id and goal.dock_id == ''
+    assert goal.dock_type == 'place_dock' and not goal.navigate_to_staging_pose
+    pose = goal.dock_pose
+    assert pose.header.frame_id == 'map'
+    assert (pose.pose.position.x, pose.pose.position.y) == (0.19, -0.50)
+    q = pose.pose.orientation
+    assert math.isclose(2.0 * math.atan2(q.z, q.w), 1.5708, abs_tol=1e-9) and q.x == 0.0 and q.y == 0.0
+
+
+def test_dock_at_failure_reports_error_code(ros):
+    """내려놓기 도킹 실패: 설명에 error_code(904)와 도킹 종류."""
+    client, _ = make_client(ros, 'fail')
+    out = client.dock_at(PlacePose(0.19, 0.50, -1.5708), 'place_dock')
+    assert not out.ok and 'error_code=904' in out.detail and 'place_dock' in out.detail
+
+
+def test_undock_as_fills_dock_type_and_plain_undock_leaves_it_empty(ros):
+    """undock_as는 dock_type을 채우고(BA-08), 기존 undock은 빈 값 그대로."""
+    client, server = make_client(ros, 'ok')
+    assert client.undock_as('place_dock').ok
+    assert client.undock().ok
+
+    assert [g.dock_type for g in server.goals] == ['place_dock', '']
 
 
 def test_no_server_fails(ros):
