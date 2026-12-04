@@ -91,8 +91,20 @@ python3 -m pytest tests/integration/test_amr_lowdeck_model.py -q
 
 `gz sdf -k` 검사는 gz 명령이 있는 WSL에서만 돕니다. Gazebo는 띄우지 않습니다.
 
+**운반 상태 감지(A 결정 2026-12-04).** 이동 로봇이 파레트를 들고 있을 때 자기 파레트 다리를 라이다 스캔에서 지우는 데 ROS 2 Jazzy 기존 패키지 `laser_filters`를 씁니다. 설치는 사용자가 합니다(2026-12-04 설치함).
+
+```bash
+sudo apt install -y ros-jazzy-laser-filters
+source /opt/ros/jazzy/setup.bash && ros2 pkg prefix laser_filters   # /opt/ros/jazzy
+ls /opt/ros/jazzy/lib/laser_filters/                                 # scan_to_scan_filter_chain 이 있으면 됨
+```
+
+- 확인한 판: 2.0.10(apt 후보 `2.0.10-5noble.20261105.111804`, 2026-12-04 이 PC).
+- 쓰는 필터는 다각형 필터 `LaserScanPolygonFilter`입니다(발자국 토픽을 받아 그 안의 점을 지움). 왜 이 필터인지와 켜고 끄는 방식은 [A 로봇 실행 상세설계](../design/A담당_로봇실행_상세설계.md) §4.1 「운반 상태에 따른 감지」를 봅니다.
+
 ## 이력
 
 | 날짜 | 내용 |
 |---|---|
 | 2026-11-30 | A 결정 2026-11-30: §6 「4~5주차 로봇 실행 기능(담당자 A) 설치·확인」 추가(MQTT 설치, Nav2·`slam_toolbox`·`nav2_bringup`·gz sim 확인, 이동 로봇 모델 확인) |
+| 2026-12-04 | A 결정 2026-12-04(「기존 패키지 설치」, 「설치내용 문서에 반영」): §6에 「운반 상태 감지」 소항목 추가(`ros-jazzy-laser-filters` 설치 명령, 확인한 판 2.0.10, 확인 명령, 쓰는 필터 `LaserScanPolygonFilter`) |
