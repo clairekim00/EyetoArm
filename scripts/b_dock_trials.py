@@ -20,8 +20,8 @@ Nav2(`scripts/amr_nav2.launch.py`)와 Gazebo가 떠 있어야 한다. 로봇은 
     못 읽으면 pallet_unread — 오차·허용 칸을 비우고 경고(다른 기준이 같은 요약에 섞이지 않게, #306-2)
 
     source /opt/ros/jazzy/setup.bash
-    # 강의실 월드 셀 자리(D layout.yaml v0, 준비 자세 PRE_CELL_1 = (0.19, −1.15)). 파레트 모델 이름은 월드에 맞게
-    python3 scripts/b_dock_trials.py --dock CELL_1 --pallet-model <셀 1 파레트 모델> -n 10 --away 0.19,-2.0,1.5708
+    # 강의실 월드 셀 자리(D layout.yaml sort_classroom_v1, 준비 자세 PRE_CELL_1 = (0.16, −1.15)). 파레트 모델 이름은 월드에 맞게
+    python3 scripts/b_dock_trials.py --dock CELL_1 --pallet-model <셀 1 파레트 모델> -n 10 --away 0.16,-2.0,1.5708
     python3 scripts/b_dock_trials.py --dock CHARGER_1 -n 5 --away -6.865,4.0,1.5708
     # 도킹 목록에 없는 자리(예: A amr_pallet_test.sdf): 자세를 직접 줌
     # launch에서 docks:=<파일>을 줬다면 같은 파일을 --docks로
