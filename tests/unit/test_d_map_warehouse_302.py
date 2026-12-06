@@ -356,12 +356,16 @@ class FacesMatchWorldSlice(unittest.TestCase):
         import b_layout_clearance as B
         res = 0.0025
         w = ET.parse(WORLDS / "sort_classroom.sdf").getroot().find("world")
-        s = B.Slicer(D.LIDAR_Z, "visual")
+        for z, table in D.FACES_BY_Z.items():
+            self._check_height(B, w, z, table, res, cv2, np)
+
+    def _check_height(self, B, w, z, table, res, cv2, np):
+        s = B.Slicer(z, "visual")
         for m in w.findall("model"):
             s.model(m, np.eye(4), m.get("name"))
         for i in w.findall("include"):
             s.include(i, np.eye(4))
-        for name, (axis, val, free, span) in D.FACES.items():
+        for name, (axis, val, free, span) in table.items():
             got = []
             for a0, a1 in (span if isinstance(span, list) else [span]):
                 if axis == "x":
@@ -382,7 +386,7 @@ class FacesMatchWorldSlice(unittest.TestCase):
                     idx = np.where(row)[0]
                     if idx.size:
                         got.append(lo + (idx.min() if free < 0 else idx.max() + 1) * res)
-            with self.subTest(face=name):
+            with self.subTest(z=z, face=name):
                 self.assertTrue(got, "단면에 면이 없음")
                 self.assertAlmostEqual(float(np.median(got)), val, delta=0.004)
 
@@ -426,15 +430,111 @@ class CheckLidarHeight(unittest.TestCase):
         self.assertIn("라이다 높이 미상", out)
         self.assertIn("RESULT FAIL (라이다 높이 미상)", out)
 
-    def test_faces_z_differs_from_lidar_not_judged(self):
+    def test_unknown_height_robot_unmeasured_not_judged(self):
+        """머리에 높이가 없고 저장소 로봇 라이다가 잰 높이가 아니면 판정하지 않음."""
         old = D.LIDAR_Z
-        D.LIDAR_Z = D.FACES_Z + 0.01
+        D.LIDAR_Z = 0.05
         try:
-            rc, out = self.run_check(f"lidar_z={D.FACES_Z:g}")
+            rc, out = self.run_check(None)
         finally:
             D.LIDAR_Z = old
         self.assertEqual(rc, 2)
         self.assertIn("RESULT NOT_JUDGED", out)
+
+    def test_map_header_height_wins_over_robot(self):
+        """12/4: 지도 머리 lidar_z(0.06 가안 판)가 저장소 로봇(0.04)과 달라도 그 높이 표로 판정."""
+        rc, out = self.run_check("pose=odom robot=amr_lowdeck lidar_z=0.06")
+        self.assertEqual(rc, 1)                     # 빈 지도라 판정은 미달
+        self.assertIn("월드 면 값: 라이다 높이 0.06 m 단면", out)
+        self.assertIn("RESULT FAIL\n", out)
+
+
+class FacesByHeight(unittest.TestCase):
+    def test_tables(self):
+        self.assertIs(D.faces_for(0.04), D.FACES)
+        t6 = D.faces_for(0.06)
+        self.assertEqual(t6["belt_up_end"][1], -4.8025)
+        self.assertEqual({k: v for k, v in t6.items() if k != "belt_up_end"},
+                         {k: v for k, v in D.FACES.items() if k != "belt_up_end"})
+        self.assertIsNone(D.faces_for(0.08))
+        self.assertIsNone(D.faces_for(None))
+
+
+# ---------- 12/4 라이다 높이를 바꾼 로봇 사본으로 기록 (scripts/d_map_odom_grid.py) ----------
+def _load_grid():
+    import sys
+    sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location("d_map_odom_grid_302_under_test", SCRIPT.parent / "d_map_odom_grid.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class LidarHeightCopy(unittest.TestCase):
+    MODEL = ROOT / "simulation" / "models" / "amr_lowdeck" / "model.sdf"
+
+    def copy06(self, d):
+        text = self.MODEL.read_text(encoding="utf-8")
+        old = '<sensor name="lidar" type="gpu_lidar">\n        <pose>0.19 0 0.04 0 0 0</pose>'
+        self.assertIn(old, text)
+        p = Path(d) / "amr_lowdeck" / "model.sdf"
+        p.parent.mkdir()
+        p.write_text(text.replace(old, old.replace("0.19 0 0.04", "0.19 0 0.06")), encoding="utf-8")
+        return p
+
+    def test_sdf_lidar_z(self):
+        G = _load_grid()
+        self.assertAlmostEqual(G.sdf_lidar_z(self.MODEL), G.LIDAR[2])
+        with tempfile.TemporaryDirectory() as d:
+            self.assertAlmostEqual(G.sdf_lidar_z(self.copy06(d)), 0.06)
+
+    def test_spawn_wrapper_swaps_model_and_tf(self):
+        """감싼 launch 가 생성 SDF 를 사본으로, lidar_link TF z 를 사본 값으로 바꿈(A 모듈 파일은 그대로)."""
+        import sys
+        G = _load_grid()
+        sys.path.insert(0, str(SCRIPT.parent))
+        import amr_sdf
+        saved = (amr_sdf.make_robot_sdf, amr_sdf.SENSOR_FRAMES)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                copy = self.copy06(d)
+                text = G.spawn_wrapper_text(copy, 0.06)
+                compile(text, "spawn_wrapper.launch.py", "exec")
+                head = text.split("_spec = ")[0]      # amr_spawn.launch.py 불러오기(ROS launch 필요) 앞까지만 실행
+                exec(head, {"__name__": "wrapper_under_test"})
+                self.assertEqual({f: z for f, x, y, z in amr_sdf.SENSOR_FRAMES}["lidar_link"], 0.06)
+                self.assertEqual({f: z for f, x, y, z in amr_sdf.SENSOR_FRAMES}["imu_link"],
+                                 {f: z for f, x, y, z in saved[1]}["imu_link"])
+                out = Path(amr_sdf.make_robot_sdf("amr1"))
+                try:
+                    self.assertAlmostEqual(G.sdf_lidar_z(out), 0.06)
+                    self.assertIn("<topic>amr1/scan</topic>", out.read_text(encoding="utf-8"))
+                finally:
+                    out.unlink()
+        finally:
+            amr_sdf.make_robot_sdf, amr_sdf.SENSOR_FRAMES = saved
+        self.assertAlmostEqual(G.sdf_lidar_z(self.MODEL), 0.04)   # 저장소 모델은 그대로
+
+    def test_parse_scan_world_z(self):
+        G = _load_grid()
+        txt = ('header {\n  stamp {\n    sec: 12\n  }\n}\nframe: "amr1::base_link::lidar"\nworld_pose {\n'
+               '  position {\n    x: -2.7849\n    y: 1.65\n    z: 0.06\n  }\n  orientation {\n    w: 1\n  }\n}\n'
+               'angle_min: -1.5708\nranges: 1.0\n')
+        self.assertAlmostEqual(G.parse_scan_world_z(txt), 0.06)
+        self.assertEqual(G.parse_scan_world_z(txt.replace("    z: 0.06\n", "")), 0.0)
+        self.assertIsNone(G.parse_scan_world_z("angle_min: 0\n"))
+
+    def test_build_note_and_yaml_comment(self):
+        import numpy as np
+        G = _load_grid()
+        g = np.array([[100, 0], [0, -1]], dtype=np.int16)
+        with tempfile.TemporaryDirectory() as d:
+            pgm, yml = G.write_map(Path(d) / "m", g, 0.025, (0.0, 0.0), "lidar_z=0.06 lidar_z_status=A_draft",
+                                   ["lidar_z 0.06 (A 가안)"])
+            self.assertTrue(yml.read_text(encoding="utf-8").startswith("# lidar_z 0.06 (A 가안)\nimage: m.pgm\n"))
+            self.assertEqual(D.map_lidar_z(yml), 0.06)
+            meta, img, occ = D.read_map(str(yml))
+            self.assertEqual(D.pgm_to_grid(meta, img).tolist(), g.reshape(-1).tolist())
 
 
 if __name__ == "__main__":

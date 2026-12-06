@@ -1,0 +1,168 @@
+{
+  "headerId": 0,
+  "timestamp": "1970-01-01T00:00:00.000Z",
+  "version": "3.0.0",
+  "manufacturer": "",
+  "serialNumber": "",
+  "orderId": "EXAMPLE_CELL_1_to_SHIP_1",
+  "orderUpdateId": 0,
+  "nodes": [
+    {
+      "nodeId": "CELL_1",
+      "sequenceId": 0,
+      "released": true,
+      "nodePosition": {
+        "x": 0.16,
+        "y": -0.5,
+        "theta": 1.5708,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "PRE_CELL_1",
+      "sequenceId": 2,
+      "released": true,
+      "nodePosition": {
+        "x": 0.16,
+        "y": -1.15,
+        "theta": 1.5708,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "TP_CELL_1",
+      "sequenceId": 4,
+      "released": true,
+      "nodePosition": {
+        "x": 0.16,
+        "y": -5.3,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "AISLE_R_B",
+      "sequenceId": 6,
+      "released": true,
+      "nodePosition": {
+        "x": -6.865,
+        "y": -5.3,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "AISLE_M_B",
+      "sequenceId": 8,
+      "released": true,
+      "nodePosition": {
+        "x": -6.865,
+        "y": 1.65,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "TP_SHIP",
+      "sequenceId": 10,
+      "released": true,
+      "nodePosition": {
+        "x": -7.425,
+        "y": 1.65,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "PRE_SHIP_1",
+      "sequenceId": 12,
+      "released": true,
+      "nodePosition": {
+        "x": -7.425,
+        "y": 1.45,
+        "theta": -1.5708,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    },
+    {
+      "nodeId": "SHIP_1",
+      "sequenceId": 14,
+      "released": true,
+      "nodePosition": {
+        "x": -7.425,
+        "y": 0.8,
+        "theta": -1.5708,
+        "mapId": "sort_classroom_v1"
+      },
+      "actions": []
+    }
+  ],
+  "edges": [
+    {
+      "edgeId": "CELL_1__PRE_CELL_1",
+      "sequenceId": 1,
+      "released": true,
+      "startNodeId": "CELL_1",
+      "endNodeId": "PRE_CELL_1",
+      "length": 0.65,
+      "actions": []
+    },
+    {
+      "edgeId": "PRE_CELL_1__TP_CELL_1",
+      "sequenceId": 3,
+      "released": true,
+      "startNodeId": "PRE_CELL_1",
+      "endNodeId": "TP_CELL_1",
+      "length": 4.15,
+      "actions": []
+    },
+    {
+      "edgeId": "TP_CELL_1__AISLE_R_B",
+      "sequenceId": 5,
+      "released": true,
+      "startNodeId": "TP_CELL_1",
+      "endNodeId": "AISLE_R_B",
+      "length": 7.025,
+      "actions": []
+    },
+    {
+      "edgeId": "AISLE_R_B__AISLE_M_B",
+      "sequenceId": 7,
+      "released": true,
+      "startNodeId": "AISLE_R_B",
+      "endNodeId": "AISLE_M_B",
+      "length": 6.95,
+      "actions": []
+    },
+    {
+      "edgeId": "AISLE_M_B__TP_SHIP",
+      "sequenceId": 9,
+      "released": true,
+      "startNodeId": "AISLE_M_B",
+      "endNodeId": "TP_SHIP",
+      "length": 0.56,
+      "actions": []
+    },
+    {
+      "edgeId": "TP_SHIP__PRE_SHIP_1",
+      "sequenceId": 11,
+      "released": true,
+      "startNodeId": "TP_SHIP",
+      "endNodeId": "PRE_SHIP_1",
+      "length": 0.2,
+      "actions": []
+    },
+    {
+      "edgeId": "PRE_SHIP_1__SHIP_1",
+      "sequenceId": 13,
+      "released": true,
+      "startNodeId": "PRE_SHIP_1",
+      "endNodeId": "SHIP_1",
+      "length": 0.65,
+      "actions": []
+    }
+  ]
+}
