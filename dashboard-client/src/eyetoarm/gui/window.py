@@ -61,7 +61,7 @@ if not __package__:
 from PySide6.QtCore import QIODevice, QPoint, QPointF, QRect, QSaveFile, QSettings, Qt, QTimer
 from PySide6.QtGui import QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QScrollArea, QStackedWidget,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
@@ -102,6 +102,13 @@ class MainWindow(QMainWindow):
         self.agent_status = agent_status
         self._agent_subscribed = False
         self._agent_status_seq = -1
+        self._agent_run_id = None
+        self._agent_snapshot: dict | None = None
+        self._agent_status_received_at = 0.0
+        self._agent_pending_commands: dict[str, tuple[str, float]] = {}
+        self._agent_max_dirty = False
+        self._agent_auto_dirty = False
+        self._agent_auto_target: bool | None = None
         self.store = None if demo else store   # 적용한 서버 주소 저장소(QSettings). 없으면 저장하지 않는다
         self.display = None
         # 3채널 표시 모델: 모의 영상(--demo) 또는 C 3채널 중계(--view relay, RelayViewReceiver)
@@ -233,6 +240,9 @@ class MainWindow(QMainWindow):
         self._refresh = QTimer(self, interval=250)   # 경과 시간·노후 판정을 다시 그린다. 통신은 하지 않는다
         self._refresh.timeout.connect(self._update_status)
         self._refresh.start()
+        self._agent_command_timer = QTimer(self, interval=250)
+        self._agent_command_timer.timeout.connect(self._expire_agent_commands)
+        self._agent_command_timer.start()
 
         self._show_page(1, animate=False)
         self._update_status()
@@ -243,6 +253,8 @@ class MainWindow(QMainWindow):
                 self._show_agent_transport, Qt.ConnectionType.QueuedConnection)
             self.agent_status.status_received.connect(
                 self._show_agent_status, Qt.ConnectionType.QueuedConnection)
+            self.agent_status.command_reply_received.connect(
+                self._show_agent_command_reply, Qt.ConnectionType.QueuedConnection)
             self.agent_status.start()
 
     # ══ 제목줄: 화면 이름 + 분류 조작 버튼 ══════════════════════════════════
@@ -618,6 +630,72 @@ class MainWindow(QMainWindow):
         alerts_card.setMinimumHeight(110)
         column.addWidget(alerts_card)
 
+        extra_cards = []
+        if mqtt_enabled:
+            controls_card = Card("E 중앙 에이전트 명령", "MQTT")
+            self.logistics_mode_buttons = {}
+            mode_row = QHBoxLayout()
+            for command, title in (("START", "시작"), ("PAUSE", "일시정지"),
+                                   ("RESUME", "재개"), ("STOP", "정지")):
+                button = QPushButton(title)
+                button.clicked.connect(lambda _checked=False, cmd=command: self._send_agent_command(cmd))
+                self.logistics_mode_buttons[command] = button
+                mode_row.addWidget(button)
+            controls_card.body.addLayout(mode_row)
+
+            recovery_row = QHBoxLayout()
+            self.agent_auto_recovery = QCheckBox("자동 복구 허용")
+            self.agent_auto_recovery.clicked.connect(
+                lambda _checked: setattr(self, "_agent_auto_dirty", True))
+            recovery_row.addWidget(self.agent_auto_recovery)
+            self.agent_auto_recovery_button = QPushButton("자동 복구 설정 적용")
+            self.agent_auto_recovery_button.clicked.connect(self._apply_auto_recovery)
+            recovery_row.addWidget(self.agent_auto_recovery_button)
+            controls_card.body.addLayout(recovery_row)
+
+            task_row = QHBoxLayout()
+            self.agent_task_selector = QComboBox()
+            self.agent_task_selector.setMinimumWidth(100)
+            self.agent_retry_button = QPushButton("작업 재시도")
+            self.agent_cancel_button = QPushButton("작업 취소")
+            self.agent_retry_button.clicked.connect(
+                lambda: self._send_selected_task_command("RETRY"))
+            self.agent_cancel_button.clicked.connect(
+                lambda: self._send_selected_task_command("CANCEL"))
+            task_row.addWidget(self.agent_task_selector, 1)
+            task_row.addWidget(self.agent_retry_button)
+            task_row.addWidget(self.agent_cancel_button)
+            controls_card.body.addLayout(task_row)
+
+            count_row = QHBoxLayout()
+            self.agent_part_selector = QComboBox()
+            for part_class, title in (("BOLT_A", "볼트 A"), ("BOLT_B", "볼트 B"), ("NUT", "너트")):
+                self.agent_part_selector.addItem(title, part_class)
+            self.agent_max_count = QDoubleSpinBox()
+            self.agent_max_count.setDecimals(0)
+            self.agent_max_count.setRange(1, (1 << 32) - 1)
+            self.agent_max_count.setValue(10)
+            self.agent_max_count.valueChanged.connect(lambda _value: setattr(self, "_agent_max_dirty", True))
+            self.agent_part_selector.currentIndexChanged.connect(self._select_agent_part)
+            self.agent_set_max_button = QPushButton("최대 개수 설정")
+            self.agent_set_max_button.clicked.connect(self._apply_max_count)
+            self.agent_empty_nut_button = QPushButton("너트 상자 비움 확인")
+            self.agent_empty_nut_button.clicked.connect(
+                lambda: self._send_agent_command("EMPTY_BIN", part_class="NUT"))
+            count_row.addWidget(self.agent_part_selector)
+            count_row.addWidget(self.agent_max_count)
+            count_row.addWidget(self.agent_set_max_button)
+            count_row.addWidget(self.agent_empty_nut_button)
+            controls_card.body.addLayout(count_row)
+
+            self.logistics_command_note = label(
+                "상태를 수신하면 명령 조건을 확인해 사용할 수 있습니다. 명령 접수 응답은 실제 동작 완료를 뜻하지 않습니다.",
+                "Caption", wrap=True)
+            controls_card.body.addWidget(self.logistics_command_note)
+            column.addWidget(controls_card)
+            extra_cards.append(controls_card)
+            self._refresh_agent_controls()
+
         for value in (self.logistics_run_value, self.logistics_status_note, self.logistics_robot_status,
                       self.logistics_tasks,
                       self.logistics_bin_count, self.logistics_alerts):
@@ -632,7 +710,7 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        return scroll, [run_card, connection_card, map_card, tasks_card, bins_card, alerts_card]
+        return scroll, [run_card, connection_card, map_card, tasks_card, bins_card, alerts_card, *extra_cards]
 
     def _show_logistics_example(self) -> None:
         filename = self.logistics_scene.currentData()
@@ -648,6 +726,9 @@ class MainWindow(QMainWindow):
 
     def _show_agent_transport(self, subscribed: bool, message: str) -> None:
         self._agent_subscribed = subscribed
+        self._agent_snapshot = None
+        self._agent_status_seq = -1
+        self._agent_run_id = None
         self.logistics_connection_value.setText(message)
         self.logistics_status_note.setText("새 상태 수신 대기" if subscribed else "물류 상태 미확인")
         self.logistics_status_note.show()
@@ -656,11 +737,24 @@ class MainWindow(QMainWindow):
     def _show_agent_status(self, payload: bytes, retained: bool) -> None:
         if not self._agent_subscribed:
             return
+        if not payload:
+            # MQTT retained-message deletion is a reset marker, not an AgentStatus.
+            self._agent_status_seq = -1
+            self._agent_run_id = None
+            self._agent_snapshot = None
+            self._agent_status_received_at = 0.0
+            self.logistics_status_note.setText("새 상태 수신 대기")
+            self.logistics_status_note.show()
+            self._clear_logistics_data()
+            return
         try:
             status = json.loads(payload.decode("utf-8"))
             sequence = status["status_seq"]
             if type(sequence) is not int or sequence < 0:
                 raise ValueError("잘못된 status_seq")
+            run_id = status.get("run_id")
+            if run_id != self._agent_run_id:
+                self._agent_status_seq = -1
             if sequence <= self._agent_status_seq:
                 return
             display = LogisticsDisplay.from_status(status)
@@ -669,6 +763,12 @@ class MainWindow(QMainWindow):
             self.logistics_status_note.show()
             return
         self._agent_status_seq = sequence
+        self._agent_run_id = run_id
+        self._agent_snapshot = status
+        self._agent_status_received_at = time.monotonic()
+        if (self._agent_auto_dirty and self._agent_auto_target is not None
+                and status.get("auto_recovery") is self._agent_auto_target):
+            self._agent_auto_dirty = False
         self.logistics_connection_value.setText("브로커 연결됨 · 상태 수신 이력 있음")
         source = "브로커 보관 상태 · 새 상태 수신 대기" if retained else "AgentStatus 수신"
         self.logistics_status_note.setText(f"{source} · 순번 {sequence}")
@@ -688,6 +788,197 @@ class MainWindow(QMainWindow):
         self.logistics_alerts.setText("\n".join(display.alerts) or "표시할 알림이 없습니다.")
 
     # ══ 화면 4: 평가·기록 ═══════════════════════════════════════════════════
+
+    def _refresh_agent_controls(self) -> None:
+        if not hasattr(self, "logistics_mode_buttons"):
+            return
+        status = self._agent_snapshot
+        fresh = (self._agent_subscribed and status is not None
+                 and time.monotonic() - self._agent_status_received_at <= 3.0)
+        pending = {command for command, _sent_at in self._agent_pending_commands.values()}
+        mode = status.get("mode") if fresh else None
+        for command, button in self.logistics_mode_buttons.items():
+            enabled = fresh and command not in pending and (
+                (command == "START" and mode == "OFF")
+                or (command == "PAUSE" and mode == "RUNNING")
+                or (command == "RESUME" and mode == "PAUSED")
+                or (command == "STOP" and mode in {"RUNNING", "PAUSED"}))
+            button.setEnabled(bool(enabled))
+        self.agent_auto_recovery.setEnabled(fresh and "SET_AUTO_RECOVERY" not in pending)
+        self.agent_auto_recovery_button.setEnabled(fresh and "SET_AUTO_RECOVERY" not in pending)
+        if fresh and "SET_AUTO_RECOVERY" not in pending and not self._agent_auto_dirty:
+            self.agent_auto_recovery.setChecked(status.get("auto_recovery") is True)
+
+        tasks = status.get("tasks", []) if fresh else []
+        previous = self.agent_task_selector.currentData()
+        self.agent_task_selector.blockSignals(True)
+        self.agent_task_selector.clear()
+        for task in tasks:
+            if task.get("state") in {"PENDING", "BLOCKED", "FAILED"}:
+                task_id = task.get("task_id")
+                if isinstance(task_id, str) and task_id:
+                    self.agent_task_selector.addItem(
+                        f"{task_id} · {task.get('state')}", (task_id, task.get("state")))
+        if previous:
+            for index in range(self.agent_task_selector.count()):
+                item = self.agent_task_selector.itemData(index)
+                if item and item[0] == previous[0]:
+                    self.agent_task_selector.setCurrentIndex(index)
+                    break
+        self.agent_task_selector.blockSignals(False)
+        selected = self.agent_task_selector.currentData()
+        task_id = selected[0] if selected else None
+        state = selected[1] if selected else None
+        self.agent_retry_button.setEnabled(
+            bool(fresh and task_id and state in {"BLOCKED", "FAILED"} and "RETRY" not in pending))
+        self.agent_cancel_button.setEnabled(
+            bool(fresh and task_id and "CANCEL" not in pending))
+        self.agent_task_selector.setEnabled(bool(fresh and self.agent_task_selector.count()))
+        self.agent_part_selector.setEnabled(bool(fresh and "SET_MAX_COUNT" not in pending))
+        self.agent_max_count.setEnabled(bool(fresh and "SET_MAX_COUNT" not in pending))
+        self.agent_set_max_button.setEnabled(bool(fresh and "SET_MAX_COUNT" not in pending))
+        if fresh and not self._agent_max_dirty:
+            selected_part = self.agent_part_selector.currentData()
+            candidates = [
+                bin_info.get("max_count")
+                for pallet in status.get("pallets", [])
+                for bin_info in pallet.get("bins", [])
+                if bin_info.get("part_class") == selected_part and pallet.get("state") == "ACTIVE"
+            ]
+            if not candidates:
+                candidates = [
+                    bin_info.get("max_count")
+                    for pallet in status.get("pallets", [])
+                    for bin_info in pallet.get("bins", [])
+                    if bin_info.get("part_class") == selected_part
+                ]
+            if candidates and type(candidates[0]) is int and 1 <= candidates[0] <= (1 << 32) - 1:
+                self.agent_max_count.setValue(candidates[0])
+        nut_fixed = any(
+            pallet.get("slot_id") == "CELL_NUT"
+            and any(bin_info.get("part_class") == "NUT" for bin_info in pallet.get("bins", []))
+            for pallet in (status.get("pallets", []) if fresh else []))
+        self.agent_empty_nut_button.setEnabled(
+            bool(fresh and nut_fixed and "EMPTY_BIN" not in pending))
+        if not fresh:
+            self.logistics_command_note.setText(
+                "상태가 없거나 3초 넘게 갱신되지 않아 모든 명령을 잠갔습니다.")
+
+    def _send_selected_task_command(self, command: str) -> None:
+        selected = self.agent_task_selector.currentData()
+        if selected:
+            self._send_agent_command(command, task_id=selected[0])
+
+    def _apply_auto_recovery(self) -> None:
+        self._agent_auto_target = self.agent_auto_recovery.isChecked()
+        self._send_agent_command("SET_AUTO_RECOVERY", flag=self._agent_auto_target)
+
+    def _apply_max_count(self) -> None:
+        self._send_agent_command(
+            "SET_MAX_COUNT", part_class=self.agent_part_selector.currentData(),
+            max_count=int(self.agent_max_count.value()))
+
+    def _select_agent_part(self, _index: int) -> None:
+        self._agent_max_dirty = False
+        self._refresh_agent_controls()
+
+    def _send_agent_command(self, command: str, **fields) -> None:
+        if self.agent_status is None or not self._agent_subscribed:
+            return
+        if (self._agent_snapshot is None
+                or time.monotonic() - self._agent_status_received_at > 3.0):
+            self.logistics_command_note.setText("최신 AgentStatus가 없어 명령을 보내지 않았습니다.")
+            self._refresh_agent_controls()
+            return
+        confirmation = None
+        if command == "START":
+            confirmation = ("물류 운전 시작", "중앙 에이전트가 새 물류 작업을 시작합니다. 계속할까요?")
+        elif command == "RETRY":
+            confirmation = ("작업 재시도", "선택한 작업을 다시 대기열에 넣습니다. 새 이동 명령이 생길 수 있습니다. 계속할까요?")
+        elif command == "CANCEL":
+            confirmation = ("작업 취소", "선택한 물류 작업의 취소를 요청합니다. 계속할까요?")
+        elif command == "SET_AUTO_RECOVERY" and fields.get("flag") is True:
+            confirmation = ("자동 복구 허용", "중앙 에이전트가 정해진 조건에서 자동 복구를 요청하도록 허용합니다. 계속할까요?")
+        elif command == "SET_MAX_COUNT":
+            confirmation = ("최대 개수 변경", "운전 중 현재 개수가 새 상한에 도달하면 교체 판단에 즉시 들어갈 수 있습니다. 적용할까요?")
+        if confirmation:
+            answer = QMessageBox.question(
+                self, confirmation[0], confirmation[1],
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        if command == "STOP":
+            answer = QMessageBox.question(
+                self, "물류 운전 정지", "중앙 에이전트에 물류 작업 정지를 요청할까요?\n"
+                "이 명령은 하드웨어 비상 정지 기능이 아닙니다.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        elif command == "EMPTY_BIN":
+            answer = QMessageBox.question(
+                self, "너트 상자 개수 초기화",
+                "고정 너트 상자를 사람이 비운 것을 확인했습니까? 확인 후 개수를 0으로 초기화합니다.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            from eyetoarm.gui.agent_commands import build_request
+            request = build_request(command, **fields)
+        except ValueError as error:
+            self.logistics_command_note.setText(str(error))
+            return
+        if not self.agent_status.publish_command(request):
+            self.logistics_command_note.setText(
+                "명령을 MQTT 발행 큐에 넣지 못했습니다. 명령 결과는 미확인입니다.")
+            if command == "SET_AUTO_RECOVERY":
+                self._agent_auto_dirty = False
+                self._refresh_agent_controls()
+            return
+        self._agent_pending_commands[request["request_id"]] = (command, time.monotonic())
+        self.logistics_command_note.setText(
+            f"{command} 요청 전송 · 응답 대기 중 (ID {request['request_id']})")
+        self._refresh_agent_controls()
+
+    def _show_agent_command_reply(self, payload: bytes) -> None:
+        try:
+            reply = json.loads(payload.decode("utf-8"))
+            request_id = reply["request_id"]
+            if not isinstance(request_id, str):
+                raise ValueError("request_id 형식 오류")
+            if type(reply.get("accepted")) is not bool:
+                raise ValueError("accepted 형식 오류")
+        except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+            self.logistics_command_note.setText("명령 응답 JSON을 읽을 수 없습니다.")
+            return
+        pending = self._agent_pending_commands.pop(request_id, None)
+        if pending is None:
+            return
+        command, _sent_at = pending
+        if reply.get("accepted") is True:
+            self.logistics_command_note.setText(
+                f"{command} 접수됨 · 실제 상태 변경은 다음 AgentStatus에서 확인합니다.")
+        else:
+            reason = reply.get("reason") or "거절 사유 없음"
+            self.logistics_command_note.setText(f"{command} 거절 · {reason}")
+            if command == "SET_AUTO_RECOVERY":
+                self._agent_auto_dirty = False
+        self._refresh_agent_controls()
+
+    def _expire_agent_commands(self) -> None:
+        now = time.monotonic()
+        expired = [request_id for request_id, (_command, sent_at)
+                   in self._agent_pending_commands.items() if now - sent_at > 5.0]
+        for request_id in expired:
+            command, _sent_at = self._agent_pending_commands.pop(request_id)
+            self.logistics_command_note.setText(
+                f"{command} 응답 시간 초과 · 실행 여부 미확인. 자동 재전송하지 않았습니다.")
+            if command == "SET_AUTO_RECOVERY":
+                self._agent_auto_dirty = False
+        if expired:
+            self._refresh_agent_controls()
 
     def _build_record_page(self) -> tuple[QWidget, list[QWidget]]:
         page = QWidget()
@@ -1578,6 +1869,7 @@ class MainWindow(QMainWindow):
 
     def _update_status(self) -> None:
         """250 ms 마다와 값 수신 때 부른다. 오래된 값은 현재값처럼 남기지 않는다."""
+        self._refresh_agent_controls()
         link, view = self.link, self.view
         for caption in (self.bolt_caption, self.nut_caption, *self._fit_labels):   # 창 크기가 바뀌어도 폭에 다시 맞춘다
             self._fit_line(caption)
@@ -1694,7 +1986,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--view-port", type=int, default=None,
                         help=f"중계 포트 (기본: camera {VIEW_PORT}, relay {RELAY_PORT})")
     parser.add_argument("--demo", action="store_true", help="분류 조작·상태·화면을 로컬에서 모의 실행")
-    parser.add_argument("--mqtt-status", action="store_true", help="MQTT에서 E 상태 토픽을 구독")
+    parser.add_argument("--mqtt-status", action="store_true", help="MQTT에서 E 상태 구독 및 9개 명령 제어")
     parser.add_argument("--mqtt-host", default="127.0.0.1", help="MQTT 브로커 주소")
     parser.add_argument("--mqtt-port", type=int, default=1883, help="MQTT 브로커 포트")
     parser.add_argument("--tcp-version", choices=("1.1", "1.2"), default=None,

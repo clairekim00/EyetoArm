@@ -308,7 +308,8 @@ def load_executor_modules():
 
     import robot_server_package.gazebo_sort_executor as new
 
-    digest = hashlib.sha256(BASELINE.read_bytes()).hexdigest()
+    baseline_bytes = BASELINE.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    digest = hashlib.sha256(baseline_bytes).hexdigest()
     if digest != BASELINE_SHA256:
         raise RuntimeError(f"baseline executor fixture changed: sha256 {digest}")
     spec = importlib.util.spec_from_file_location("baseline_gazebo_sort_executor", BASELINE)
