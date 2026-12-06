@@ -1,0 +1,8 @@
+# lidar_z 0.06 m (A 가안, 확정 전). A 확정 값이 다르면 다시 만듦
+image: sort_classroom_v1.pgm
+mode: trinary
+resolution: 0.025
+origin: [-8.425, -6.45, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

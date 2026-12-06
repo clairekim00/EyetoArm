@@ -15,6 +15,12 @@ scripts/d_map_warehouse.py(slam_toolbox 매핑)의 경로·주행·판정은 그
     python3 scripts/d_map_odom_grid.py build --rec <작업 폴더>/odom1/rec.npz --out <작업 폴더>/odom1/map --max-range 3
     python3 scripts/d_map_warehouse.py check --map <작업 폴더>/odom1/map.yaml
 
+라이다 높이를 바꾼 로봇(12/4 A 가안 0.06 m)으로 기록하려면 A 모델은 그대로 두고 저장소 밖 사본 model.sdf 를 줌:
+    python3 scripts/d_map_odom_grid.py record --log-dir <작업 폴더>/odom06_1 --robot-sdf <사본>/amr_lowdeck/model.sdf
+  사본의 lidar 센서 pose z 를 읽어 rec.npz 의 lidar_z 로 남기고, amr_spawn.launch.py 를 감싼 launch(작업 폴더에 씀)로
+  그 사본을 생성하며 base_link → lidar_link 고정 TF 도 그 높이로 냄. 띄운 뒤 Gazebo 스캔 메시지의 world_pose z 를 읽어
+  scan_pose.log 와 rec.npz(scan_world_z)에 남김(사본이 실제로 쓰였는지 확인).
+
 좌표: odom 원점 = 생성 자세 START(layout.yaml mapping_start_pose)라 odom_to_world(START, ·) 로 바꾼 world 숫자로
 바로 쌓고, .yaml origin 도 world 숫자로 씀(§5.3 「origin 에 시작 자세를 더함」과 같은 결과).
 """
@@ -75,7 +81,7 @@ def parse_gz_pose_stream(lines, model="amr1"):
                 in_model, sect, vals = False, None, {}
 
 
-def _recorder(out_path, ns="amr1", world_name="sort_cell", model="amr1"):
+def _recorder(out_path, ns="amr1", world_name="sort_cell", model="amr1", lidar_z=None, scan_world_z=None):
     import rclpy
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
@@ -129,11 +135,85 @@ def _recorder(out_path, ns="amr1", world_name="sort_cell", model="amr1"):
                         odom=np.array(odom), truth=np.array(truth),
                         scan_meta=np.array([meta.get(k, np.nan) for k in
                                             ("angle_min", "angle_increment", "range_min", "range_max")]),
-                        start=np.array(dm.START), lidar_z=np.array(LIDAR[2]))
+                        start=np.array(dm.START), lidar_z=np.array(LIDAR[2] if lidar_z is None else lidar_z),
+                        scan_world_z=np.array(np.nan if scan_world_z is None else scan_world_z))
     print(f"saved {out_path}: scans {len(scans)} odom {len(odom)} truth {len(truth)}", flush=True)
     node.destroy_node()
     rclpy.shutdown()
     return 0
+
+
+def sdf_lidar_z(sdf_path):
+    """모델 SDF 의 <sensor name="lidar"> pose z(m)."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(sdf_path).getroot()
+    for sen in root.iter("sensor"):
+        if sen.get("name") == "lidar":
+            pose = (sen.findtext("pose") or "0 0 0").split()
+            return float(pose[2])
+    raise ValueError(f"{sdf_path}: <sensor name=\"lidar\"> 없음")
+
+
+def spawn_wrapper_text(robot_sdf, lidar_z):
+    """scripts/amr_spawn.launch.py 를 그대로 쓰되 생성 SDF 를 robot_sdf 로, lidar_link 고정 TF z 를 lidar_z 로 바꾼 launch 글.
+
+    A 파일(scripts/amr_sdf.py·amr_spawn.launch.py·simulation/models/amr_lowdeck)은 고치지 않고, launch 를 읽을 때
+    amr_sdf.make_robot_sdf·SENSOR_FRAMES 만 이 launch 안에서 바꿔 끼움(같은 프로세스의 amr_sdf 모듈)."""
+    scripts = Path(__file__).resolve().parent
+    return f'''# d_map_odom_grid.py record --robot-sdf 가 만든 launch (저장소 밖 작업 폴더에만 씀)
+import importlib.util
+import sys
+from pathlib import Path
+
+SCRIPTS = Path({str(scripts)!r})
+sys.path.insert(0, str(SCRIPTS))
+import amr_sdf  # noqa: E402
+
+ROBOT_SDF = Path({str(Path(robot_sdf).resolve())!r})
+LIDAR_Z = {float(lidar_z)!r}
+_orig = amr_sdf.make_robot_sdf
+
+
+def _make(namespace, base_sdf=None, pallets=()):
+    # base_sdf 인자는 무시하고 사본(ROBOT_SDF)을 씀
+    return _orig(namespace, ROBOT_SDF, pallets)
+
+
+amr_sdf.make_robot_sdf = _make
+amr_sdf.SENSOR_FRAMES = tuple((f, x, y, LIDAR_Z if f == "lidar_link" else z) for f, x, y, z in amr_sdf.SENSOR_FRAMES)
+_spec = importlib.util.spec_from_file_location("amr_spawn_launch_wrapped", SCRIPTS / "amr_spawn.launch.py")
+_m = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_m)
+generate_launch_description = _m.generate_launch_description
+'''
+
+
+def parse_scan_world_z(text):
+    """`gz topic -e -n 1` 로 받은 gz.msgs.LaserScan 글에서 world_pose.position.z. 없으면 None."""
+    import re
+    m = re.search(r"world_pose\s*\{.*?position\s*\{(.*?)\}", text, re.S)
+    if not m:
+        return None
+    z = re.search(r"\bz:\s*([-+0-9.eE]+)", m.group(1))
+    return float(z.group(1)) if z else 0.0     # protobuf 글 출력은 0 인 필드를 빼므로 z 가 없으면 0
+
+
+def scan_world_z(env, ns="amr1", timeout_s=20.0):
+    """Gazebo 쪽 스캔 토픽 한 개를 받아 센서 world_pose z 와 그 글을 돌려줌."""
+    try:
+        topics = subprocess.run(["gz", "topic", "-l"], env=env, capture_output=True, text=True, timeout=timeout_s).stdout
+    except subprocess.TimeoutExpired:
+        return None, "gz topic -l 시간 초과"
+    cands = [t for t in topics.split() if t.endswith("/scan") and ns in t]
+    if not cands:
+        return None, f"스캔 토픽 없음: {topics!r}"
+    try:
+        out = subprocess.run(["gz", "topic", "-e", "-n", "1", "-t", cands[0]], env=env, capture_output=True, text=True,
+                             timeout=timeout_s).stdout
+    except subprocess.TimeoutExpired:
+        return None, f"{cands[0]}: 메시지 없음(시간 초과)"
+    head = out.split("ranges:")[0]
+    return parse_scan_world_z(out), f"topic {cands[0]}\n{head}"
 
 
 def record(args):
@@ -150,6 +230,24 @@ def record(args):
     env.setdefault("GZ_PARTITION", f"d_odom_{os.getpid()}")
     env.setdefault("ROS_DOMAIN_ID", str(args.domain_id))
     print(f"GZ_PARTITION={env['GZ_PARTITION']} ROS_DOMAIN_ID={env['ROS_DOMAIN_ID']}", flush=True)
+    spawn_launch = ROOT / "scripts" / "amr_spawn.launch.py"
+    lidar_z = LIDAR[2] if args.lidar_z is None else args.lidar_z
+    if args.robot_sdf:
+        robot_sdf = Path(args.robot_sdf).resolve()
+        sdf_z = sdf_lidar_z(robot_sdf)
+        if args.lidar_z is not None and abs(args.lidar_z - sdf_z) > 1e-9:
+            print(f"멈춤: --lidar-z {args.lidar_z} 와 사본 SDF 라이다 z {sdf_z} 가 다름", flush=True)
+            return 5
+        lidar_z = sdf_z
+        spawn_launch = log_dir / "spawn_wrapper.launch.py"
+        spawn_launch.write_text(spawn_wrapper_text(robot_sdf, lidar_z), encoding="utf-8")
+        # 사본 모델 폴더(…/models)를 먼저 찾게(사본 SDF 는 -file 로 넘기므로 이름 찾기용 보조)
+        env["GZ_SIM_RESOURCE_PATH"] = os.pathsep.join(
+            [str(robot_sdf.parent.parent)] + [p for p in env.get("GZ_SIM_RESOURCE_PATH", "").split(os.pathsep) if p])
+        print(f"로봇 SDF 사본 {robot_sdf} (라이다 z {lidar_z:g}), launch {spawn_launch}", flush=True)
+    elif args.lidar_z is not None and abs(args.lidar_z - LIDAR[2]) > 1e-9:
+        print(f"멈춤: --lidar-z {args.lidar_z} 는 --robot-sdf 와 함께만(저장소 모델은 {LIDAR[2]})", flush=True)
+        return 5
     procs = []
 
     def start(name, cmd):
@@ -161,10 +259,16 @@ def record(args):
 
     rc = 1
     try:
-        start("spawn", ["ros2", "launch", str(ROOT / "scripts" / "amr_spawn.launch.py"), f"world:={world}",
+        start("spawn", ["ros2", "launch", str(spawn_launch), f"world:={world}",
                         f"world_name:={world_name}", f"x:={dm.START[0]}", f"y:={dm.START[1]}", f"yaw:={dm.START[2]}"])
         time.sleep(args.wait_s)
-        recp = start("recorder", [sys.executable, __file__, "_recorder", str(rec), "--world-name", world_name])
+        swz, txt = scan_world_z(env)
+        (log_dir / "scan_pose.log").write_text(f"lidar_z(설정) {lidar_z}\nscan world_pose z {swz}\n{txt}\n", encoding="utf-8")
+        print(f"스캔 world_pose z = {swz} (라이다 z {lidar_z:g})", flush=True)
+        rcmd = [sys.executable, __file__, "_recorder", str(rec), "--world-name", world_name, "--lidar-z", repr(lidar_z)]
+        if swz is not None:
+            rcmd += ["--scan-world-z", repr(swz)]
+        recp = start("recorder", rcmd)
         time.sleep(3.0)
         with open(log_dir / "drive.log", "w") as f:
             d = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "d_map_warehouse.py"), "drive"],
@@ -322,7 +426,7 @@ def classify(hits, passes, min_pass=MIN_PASS, occ_ratio=OCC_RATIO):
     return g
 
 
-def write_map(out, grid, res, origin_xy, note=""):
+def write_map(out, grid, res, origin_xy, note="", yaml_comments=()):
     """map_saver(trinary) 와 같은 .pgm·.yaml. origin 은 world 숫자. note 는 .pgm 머리 주석 한 줄(만든 방법)."""
     pgm, yml = dm.map_paths(out)
     img = np.full(grid.shape, 205, np.uint8)
@@ -336,7 +440,8 @@ def write_map(out, grid, res, origin_xy, note=""):
             head += f"# {note}\n"
         f.write(f"{head}{img.shape[1]} {img.shape[0]}\n255\n".encode())
         f.write(img.tobytes())
-    yml.write_text(f"image: {pgm.name}\nmode: trinary\nresolution: {res}\n"
+    comment = "".join(f"# {' '.join(str(c).split())}\n" for c in (yaml_comments or ()))
+    yml.write_text(f"{comment}image: {pgm.name}\nmode: trinary\nresolution: {res}\n"
                    f"origin: [{round(origin_xy[0], 6)}, {round(origin_xy[1], 6)}, 0.0]\nnegate: 0\n"
                    f"occupied_thresh: 0.65\nfree_thresh: 0.196\n")
     return pgm, yml
@@ -384,8 +489,9 @@ def build(args):
     grid = classify(hits, passes)
     note = (f"pose={args.pose} rc=({args.rc_x:g},{args.rc_y:g}) rec={rec_label(args.rec, args.rec_label)}"
             + (f" t=[{args.t_from},{args.t_to}]" if args.t_from is not None or args.t_to is not None else "")
-            + f" max_range={args.max_range:g} robot={ROBOT_MODEL} lidar_z={rec_lidar_z(rec):g}")
-    pgm, yml = write_map(args.out, grid, args.res, bounds[:2], note)
+            + f" max_range={args.max_range:g} robot={ROBOT_MODEL} lidar_z={rec_lidar_z(rec):g}"
+            + (f" {args.note}" if args.note else ""))
+    pgm, yml = write_map(args.out, grid, args.res, bounds[:2], note, args.yaml_comment or ())
     print(f"지도 {yml}: 자세 {args.pose} rc=({args.rc_x:+.4f}, {args.rc_y:+.4f}), 스캔 {len(scans)}, 최대 거리 {args.max_range} m, 칸 {args.res} m, "
           f"점유 {(grid == 100).sum()} 빈 {(grid == 0).sum()}", flush=True)
     return 0
@@ -448,6 +554,8 @@ def main():
     r.add_argument("--drive-timeout-s", type=float, default=1800.0)
     r.add_argument("--domain-id", type=int, default=65)
     r.add_argument("--force", action="store_true")
+    r.add_argument("--robot-sdf", default=None, help="로봇 model.sdf 사본(라이다 높이를 바꾼 것). 주면 그 사본으로 생성")
+    r.add_argument("--lidar-z", type=float, default=None, help="라이다 높이(m). --robot-sdf 의 값과 같아야 함")
     b = sub.add_parser("build")
     b.add_argument("--rec", required=True)
     b.add_argument("--out", required=True)
@@ -460,6 +568,8 @@ def main():
     b.add_argument("--rc-x", type=float, default=0.0, help="제자리 회전 중심(몸체 x, m). calib 로 구함")
     b.add_argument("--rc-y", type=float, default=0.0, help="제자리 회전 중심(몸체 y, m)")
     b.add_argument("--force", action="store_true")
+    b.add_argument("--note", default="", help=".pgm 머리 주석 줄 끝에 덧붙일 말(ASCII 권장)")
+    b.add_argument("--yaml-comment", action="append", help=".yaml 맨 위 주석 줄(여러 번)")
     c = sub.add_parser("calib")
     c.add_argument("--rec", required=True)
     c.add_argument("--t-to", type=float, default=30.0, help="이 시각(시뮬 s)까지의 자료로만 맞춤(기본: 첫 제자리 회전)")
@@ -470,9 +580,11 @@ def main():
     rr = sub.add_parser("_recorder")
     rr.add_argument("out")
     rr.add_argument("--world-name", default="sort_cell")
+    rr.add_argument("--lidar-z", type=float, default=None)
+    rr.add_argument("--scan-world-z", type=float, default=None)
     a = ap.parse_args()
     if a.cmd == "_recorder":
-        sys.exit(_recorder(a.out, world_name=a.world_name))
+        sys.exit(_recorder(a.out, world_name=a.world_name, lidar_z=a.lidar_z, scan_world_z=a.scan_world_z))
     sys.exit({"record": record, "build": build, "revisit": revisit, "calib": calib}[a.cmd](a))
 
 
