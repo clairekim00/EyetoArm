@@ -27,7 +27,7 @@ config/nav2/bt/b_nav_to_pose_precise.xml 절대 경로를 넣는다(도착 허�
 
 시험 예:
     ros2 action send_goal /amr1/navigate_to_pose nav2_msgs/action/NavigateToPose \
-      "{pose: {header: {frame_id: map}, pose: {position: {x: 0.19, y: -1.15}, orientation: {z: 0.7071, w: 0.7071}}}}"
+      "{pose: {header: {frame_id: map}, pose: {position: {x: 0.16, y: -1.15}, orientation: {z: 0.7071, w: 0.7071}}}}"
     ros2 action send_goal /amr1/dock_robot nav2_msgs/action/DockRobot "{dock_id: CELL_1, navigate_to_staging_pose: true}"
 """
 import tempfile

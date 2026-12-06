@@ -21,7 +21,7 @@
 자리별 찾기 (D 요청 DB-05, --layout):
   D config/logistics/layout.yaml의 slots[].bins[] = (slot_id, 종류)별 상자 기준 가운데. 셀에 같은 색 상자가 둘이라
   (slot_id, 종류)마다 그 색 영역 중 기준에서 R_MATCH_M(0.10 m, D §7.2) 안의 가장 가까운 것을 고름.
-  평면 높이 = 기준 가운데 z − 상자 높이 반(BIN_HALF_H_M) = 상자 바닥(파레트 위면 0.22 m).
+  평면 높이 = 기준 가운데 z − 상자 높이 반(BIN_HALF_H_M) = 상자 바닥(파레트 윗면 0.100 m, A #542).
   - 표(E PlaceTable)가 있으면 그 항목의 slot_id로, 없으면 layout의 모든 (자리, 종류)를 냄
   - 기준이 카메라 화면 밖이면 found=false, in_view=false (강의실 월드 너트 상자 (0.55, 4.87)는 overview_cam 밖)
   - layout에 없는 slot_id(옛 이름 등)는 예전처럼 그 색의 가장 큰 영역
@@ -30,7 +30,7 @@
   - 상자 윗면 높이·yaw 측정
 
     source /opt/ros/jazzy/setup.bash && source robot_ws/install/setup.bash   # PlaceTable을 쓰려면
-    python3 scripts/b_color_bin_observer.py [--plane-z 0.22]      # 상자 바닥 높이(기본 0, 파레트 위면 약 0.22)
+    python3 scripts/b_color_bin_observer.py [--plane-z 0.100]     # 상자 바닥 높이(기본 0, 파레트 윗면 0.100, A #542)
     python3 scripts/b_color_bin_observer.py --layout config/logistics/layout.yaml   # 자리별 찾기(DB-05)
     python3 scripts/b_color_bin_observer.py --image <저장 영상.png>  # ROS 없이 영상 한 장
     python3 scripts/b_color_bin_observer.py --selftest   # ROS 없이 투영 영상으로 색 찾기·좌표 확인
@@ -54,7 +54,7 @@ PROFILE = from_fov(960, 720, 1.0034063702, "overview_cam_optical_frame")
 T_W_C = (make_T(rot_rpy(0.0, 0.6025, 3.1237), [1.489, 0.131, 1.04])
          @ make_T(rot_rpy(-np.pi / 2, 0.0, -np.pi / 2), [0.0, 0.0, 0.0]))
 # 색 영역 중심을 내릴 평면 = 상자 바닥 높이(m). sort_cell 실제 영상 측정(2026-12-02): 평면 0.00 → 볼트 A 1.1 cm·
-# 볼트 B 0.4 cm·너트 6.3 cm, 0.04 → 2.5·2.6·2.9 cm. 놓는 목표는 볼트만(D §7)이라 0.00. 파레트 위 상자면 약 0.22(D §4.2)
+# 볼트 B 0.4 cm·너트 6.3 cm, 0.04 → 2.5·2.6·2.9 cm. 놓는 목표는 볼트만(D §7)이라 0.00. 파레트 위 상자면 0.100(A #542 파레트 윗면)
 PLANE_Z_M = 0.0
 
 # 상자 색 → OpenCV HSV(H 0~179) 구간. sort_cell 관전 카메라 실제 영상에서 잰 값(2026-12-02):
