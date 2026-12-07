@@ -59,6 +59,17 @@ def test_all_logistics_scenes_load_with_pallet_bin_lists():
         assert load_example(filename).mode
 
 
+def test_full_waiting_nut_bin_requests_manual_empty_confirmation():
+    status = json.loads((EXAMPLES / "status_running.json").read_text(encoding="utf-8"))
+    nut_pallet = next(p for p in status["pallets"] if p["slot_id"] == "CELL_NUT")
+    nut_pallet["state"] = "FULL_WAITING"
+
+    display = LogisticsDisplay.from_status(status)
+
+    assert any("\ub108\ud2b8 \uc0c1\uc790 \ube44\uc6b0\uae30" in alert for alert in display.alerts)
+    assert any("PN/sort_bin_nut" in line for line in display.bins)
+
+
 def test_stale_estop_scene_marks_motion_pose_and_errors_as_last_seen():
     line = load_example("status_stale_estop.json").robots[0]
     assert "오래된 상태" in line
