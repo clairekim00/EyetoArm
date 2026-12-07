@@ -30,6 +30,7 @@
 | 0.2 (담당자 A 회신 EA-07) | 2026-12-04 | 담당자 A가 EA-07에 회신(A 결정 2026-12-04 「가」): ① 동의(분류 팔이 표의 `slot_id` 구역을 쥐고 갱신, 한 번에 구역 하나), ②·③ 확인 |
 | 0.2 (12/7 요청) | 2026-12-07 | EA-08(`STOP`에 `cancelOrder` 쓰기, A 요청 8건), EC-07(12/7 화면 연동 확인, C 요청 7건) 추가, 전체 22건. ED-04에 보관 자리 후속 확인(`layout.yaml` v1 날짜). 12/5에 알린 A 연결부 `instantActions`·`manufacturer`·`serialNumber` 2건은 코드로 해결을 확인 |
 | 0.2 (담당자 A 회신 EA-08) | 2026-12-07 | 담당자 A가 EA-08에 회신: 동의. ① 멈춤·`orderId` 유지는 같으나 남은 action은 `FAILED`(`actionResult` `취소됨: cancelOrder`), 돌던 동작은 끝까지 하고 `cancelOrder` `FINISHED`로 끝남을 알림 ② 같음(`loads`는 붙음 상태로만) ③ `cancelOrder` `FINISHED` 뒤 새 `orderId`는 받음(그 전은 `OTHER_ORDER_ACTIVE`). 취소·주행 실패 뒤 교대 구역 잠금은 직후 쥔 채, 다른 node 도착 때 가려던 구역까지 반납(고침, 단위 시험만). Gazebo·실제 Nav2·실제 E 잠금 서비스는 확인 안 함 |
+| 0.2 (담당자 A 회신 EA-04 보탬) | 2026-12-07 | 담당자 A가 EA-04 회신의 「맞출 오류 이름」에 `ZONE_LOCK_RELEASE_FAILED`(`WARNING`, 교대 구역 잠금 반납 호출의 예상 밖 오류, order는 계속, E 할 일 없음)를 보탬. 단위 시험만 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -246,6 +247,7 @@
     - 거부(`WARNING`): `VALIDATION_FAILURE`·`INVALID_ORDER_ACTION`·`OUTDATED_ORDER_UPDATE`·`SAME_ORDER_UPDATE_ID`·`OTHER_ORDER_ACTIVE`·`NO_ROUTE_TO_TARGET`(VDA 미리 정한 이름)
     - 주행 실패: `NODE_UNREACHABLE`(`CRITICAL`, VDA 이름)
     - 동작 실패: `ACTION_FAILED`(`CRITICAL`). VDA에 맞는 이름이 없어 이 프로젝트가 정한 이름입니다.
+    - 교대 구역 잠금 반납 실패(보탬 2026-12-07): `ZONE_LOCK_RELEASE_FAILED`(`WARNING`, 참조 `nodeId`). VDA에 맞는 이름이 없어 이 프로젝트가 정한 이름입니다. 연결부가 잠금 반납을 부를 때 예상 밖 오류가 나면 이 경고를 남깁니다(A 결정 2026-12-07). **E가 따로 할 일은 없습니다:** 경고라서 order는 실패하지 않고 계속되며, 연결부는 그 구역 잠금을 쥔 채 갱신하다가 다음에 다른 node에 주행해 도착할 때 다시 반납합니다. 그래서 그 구역은 다음 도착 때까지 이동 로봇이 쥔 것으로 보일 수 있습니다. 잠금 얻기에서 같은 오류가 나면 그 node로 가지 않고 지금처럼 `NODE_UNREACHABLE`로 order가 실패합니다. 확인 범위는 단위 시험(가짜 잠금 서비스가 내는 예외)뿐이고 Gazebo·실제 E `ZoneLock` 서비스·실제 ROS 예외로는 확인 안 함입니다. 잠금 옵션(`zone_lock_enabled`)은 기본 꺼짐입니다. 남는 것: 갱신이 계속 오류로 끝나면 E 쪽 임대는 끝나는데 연결부는 쥔 것으로 보고(이때는 `state` `errors`에 오르지 않음), 얻기 호출이 E에서 받아들여진 뒤 응답 처리 중 오류가 나면 E만 쥔 것으로 보며 임대 끝에 풀립니다.
     - 주행 실패 때도 실행하지 못한 `action`을 모두 `FAILED`로 바꾸므로, E 판정 「action `FAILED` 또는 `FATAL`」로 실패를 알 수 있습니다.
 - **근거:** `simulation/models/amr_lowdeck/model.sdf`(붙이기 설정 예), 계획 §2.8.1 「로봇 쪽 연결부가 할 일」, [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §9.4.
 - **영향 담당:** A(로봇 쪽 연결부, 패키지 `eyetoarm_amr`), E, C(메시지 형식).
