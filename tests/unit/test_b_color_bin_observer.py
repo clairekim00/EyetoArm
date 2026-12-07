@@ -14,9 +14,9 @@ _SPEC.loader.exec_module(ob)
 # D 지도·좌표 상세설계 §7.3 BinObservation 안의 필드 + B가 덧붙인 확인용 필드(파일 머리 설명)
 FIELDS = {"stamp_ns", "frame_id", "camera", "color", "part_class", "slot_id", "generation", "center_m", "top_z_m",
           "yaw_rad", "confidence", "found", "bin_id", "u", "v", "area_px", "plane_z_m", "in_view"}
-# D layout.yaml v0 (2026-12-02) 셀 상자 기준 가운데 — 셀 둘에 같은 색 상자가 둘씩
-REFS = {("CELL_1", "BOLT_A"): (0.265, -0.35, 0.26), ("CELL_1", "BOLT_B"): (0.115, -0.35, 0.26),
-        ("CELL_2", "BOLT_A"): (0.115, 0.35, 0.26), ("CELL_2", "BOLT_B"): (0.265, 0.35, 0.26),
+# D layout.yaml (sort_classroom_v1, 셀 x 0.16·윗판 0.100, 2026-12-04) 셀 상자 기준 가운데 — 셀 둘에 같은 색 상자가 둘씩
+REFS = {("CELL_1", "BOLT_A"): (0.235, -0.35, 0.14), ("CELL_1", "BOLT_B"): (0.085, -0.35, 0.14),
+        ("CELL_2", "BOLT_A"): (0.085, 0.35, 0.14), ("CELL_2", "BOLT_B"): (0.235, 0.35, 0.14),
         ("CELL_NUT", "NUT"): (0.55, 4.87, 0.04)}
 HSV = {"BOLT_A": (105, 131, 170), "BOLT_B": (74, 101, 190), "NUT": (18, 140, 140)}
 
@@ -91,10 +91,10 @@ class LayoutRefsTest(unittest.TestCase):
                 o = out[key]
                 self.assertTrue(o["found"])
                 self.assertLess(np.hypot(o["center_m"][0] - REFS[key][0], o["center_m"][1] - REFS[key][1]), 0.01)
-                self.assertAlmostEqual(o["plane_z_m"], 0.22)
+                self.assertAlmostEqual(o["plane_z_m"], 0.100)
 
     def test_bin_far_from_reference_is_not_found(self):
-        moved = (REFS[("CELL_1", "BOLT_A")][0] + 0.15, REFS[("CELL_1", "BOLT_A")][1], 0.26)   # 0.15 m > r_match
+        moved = (REFS[("CELL_1", "BOLT_A")][0] + 0.15, REFS[("CELL_1", "BOLT_A")][1], REFS[("CELL_1", "BOLT_A")][2])   # 0.15 m > r_match
         img = draw_bins([(moved, HSV["BOLT_A"])])
         o = ob.observe(img, [("BOLT_A", "blue", "", 0, "CELL_1")], refs=REFS)[0]
         self.assertFalse(o["found"])

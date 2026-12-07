@@ -466,6 +466,25 @@ FACES = {
     # 강의실 월드의 다른 고정 물체(문판 0.04 m, 책상 다리 0.04 m, 너트 상자 0.12 m)도 두 면이 다 넓은 것이 없어,
     # 여섯째 점은 충전소 기둥 앞면 y 하나만 판정함(아래 CORNERS 의 x 면 None).
 }
+# 높이별 월드 면 값. 지도 머리 lidar_z 에 맞는 표로 판정(12/4: A 라이다 가안 0.06 m 판). 0.06 m 단면은 0.04 m 와
+# belt_up_end 만 다름(끝 가로대 면, Slicer 0.0025 m 격자: 0.04 −4.7925, 0.05·0.08 −4.800, 0.06·0.07 −4.8025).
+FACES_BY_Z = {
+    0.04: FACES,
+    0.06: {**FACES, "belt_up_end": ("y", -4.8025, -1, (0.44, 0.66))},
+}
+assert abs(FACES_Z - 0.04) < 1e-9 and FACES_BY_Z[FACES_Z] is FACES
+
+
+def faces_for(z):
+    """라이다 높이 z(m) 단면의 월드 면 값 표. 잰 높이가 아니면 None."""
+    if z is None:
+        return None
+    for k, v in FACES_BY_Z.items():
+        if abs(k - z) < 1e-6:
+            return v
+    return None
+
+
 MIN_LINES, MIN_RATIO = 5, 0.5   # 면을 읽은 칸줄이 이보다 적으면 못 읽은 것으로 봄(잡음 몇 칸으로 통과하지 않게)
 CORNERS = [  # 이름, x 면, y 면 (None 이면 그 축은 판정하지 않음)
     ("벽 앞·왼쪽 (강의실 −5.95, 4.95)", "wall_front", "wall_left"),
@@ -544,8 +563,9 @@ def face_estimate(meta, occ, axis, value, free, span, band=0.15):
     return float(np.median(vals)), len(vals), n_lines
 
 
-def judge_map(meta, occ, tol=0.03):
-    """§5.4 「지도 = 월드」 판정. (면 읽기 dict, 모서리 줄 목록, 전체 통과) 를 돌려줌."""
+def judge_map(meta, occ, tol=0.03, table=None):
+    """§5.4 「지도 = 월드」 판정. (면 읽기 dict, 모서리 줄 목록, 전체 통과) 를 돌려줌. table: 월드 면 값(기본 FACES)."""
+    FACES = table or globals()["FACES"]
     faces = {}
     for k, (axis, value, free, span) in FACES.items():
         faces[k] = face_estimate(meta, occ, axis, value, free, span)
@@ -586,26 +606,29 @@ def check(args):
     meta, img, occ = read_map(args.map)
     res = float(meta["resolution"])
     print(f"지도 {args.map}: {img.shape[1]} × {img.shape[0]} 칸, 해상도 {res}, origin {meta['origin']}")
-    print(f"월드 면 값: 라이다 높이 {FACES_Z} m 단면 (지금 로봇 라이다 {LIDAR_Z} m)")
-    if abs(LIDAR_Z - FACES_Z) > 1e-6:
-        print(f"판정 안 함: 라이다 높이가 바뀜({FACES_Z} → {LIDAR_Z} m). 월드 면 값(FACES·FACES_Z)을 새 높이 단면으로 "
-              f"다시 재야 함(tests/unit/test_d_map_warehouse_302.py FacesMatchWorldSlice)", flush=True)
-        print("RESULT NOT_JUDGED")
-        return 2
+    heights = ", ".join(f"{z:g}" for z in sorted(FACES_BY_Z))
     mz = map_lidar_z(args.map)
     note = ""
     if mz is None:
-        note = " (라이다 높이 미상)"
-        print(f"경고: 지도 머리에 lidar_z 가 없어 라이다 높이 미상. 월드 면 값 {FACES_Z} m 단면으로 판정함", flush=True)
-    elif abs(mz - FACES_Z) > 1e-6:
-        print(f"판정 안 함: 이 지도는 라이다 z={mz:g} m 판(월드 면 값은 {FACES_Z} m 단면)", flush=True)
+        # 머리에 높이가 없으면 저장소 로봇 라이다(SENSOR_FRAMES) 높이로 봄
+        z, note = LIDAR_Z, " (라이다 높이 미상)"
+        print(f"경고: 지도 머리에 lidar_z 가 없어 라이다 높이 미상. 저장소 로봇 라이다 {LIDAR_Z:g} m 단면으로 판정함", flush=True)
+    else:
+        z = mz
+        print(f"지도 라이다 높이 {mz:g} m (머리 주석, 저장소 로봇 라이다 {LIDAR_Z:g} m)")
+    table = faces_for(z)
+    if table is None:
+        if mz is None:
+            print(f"판정 안 함: 라이다 높이가 바뀜({LIDAR_Z:g} m). 월드 면 값을 그 높이 단면으로 재서 FACES_BY_Z 에 넣어야 함"
+                  f"(잰 높이 {heights}, tests/unit/test_d_map_warehouse_302.py FacesMatchWorldSlice)", flush=True)
+        else:
+            print(f"판정 안 함: 이 지도는 라이다 z={mz:g} m 판(월드 면 값을 잰 높이 {heights} m)", flush=True)
         print("RESULT NOT_JUDGED")
         return 2
-    else:
-        print(f"지도 라이다 높이 {mz:g} m (머리 주석) = 월드 면 값 높이")
-    faces, rows, ok_all = judge_map(meta, occ, args.tol)
+    print(f"월드 면 값: 라이다 높이 {z:g} m 단면")
+    faces, rows, ok_all = judge_map(meta, occ, args.tol, table)
     for k, (v, n, n_all) in faces.items():
-        axis, value = FACES[k][0], FACES[k][1]
+        axis, value = table[k][0], table[k][1]
         d = "못 읽음" if v is None else f"{v:+.3f} (차이 {v - value:+.3f})"
         print(f"  면 {k:14} {axis} 월드 {value:+.3f} 지도 {d}  읽은 줄 {n}/{n_all} (최소 {MIN_LINES}줄·{MIN_RATIO:.0%})")
     fmt = lambda t: "(" + ", ".join("-" if v is None else f"{v:+.3f}" for v in t) + ")"  # noqa: E731

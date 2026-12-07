@@ -1,0 +1,98 @@
+# 강의실 지점 그래프 v0 (지도·좌표 기능, 담당자 D). D 변경안, A·B·E 검토 전
+# 설계: docs/design/D담당_지도_좌표_상세설계.md §4.5(배치 표·규칙), §6.1(그래프 규칙), §9.3(이 파일 모양)
+# 자리 좌표·구역: config/logistics/layout.yaml (map_id 같음). 자리 node(slot: true)는 좌표를 layout 에서만 읽음.
+# 검사·경로·VDA 변환: python -m eyetoarm.logistics.graph_tools check|path A B|vda A B  (PYTHONPATH=src)
+#   시험: tests/logistics/test_graph_tools.py
+#
+# 출처·결정:
+#   - 접근점(PRE_*)·회전 지점(TP_*)·통로(AISLE_*) 좌표 = layout.yaml approach_points·aisle_nodes [D 제안, 측정 전].
+#     그 두 묶음은 읽는 코드(B b_layout_clearance.py·D d_map_warehouse.py)가 옮길 때까지 layout 에 남김. 값은 도구가 서로 같은지 검사.
+#   - 2026-12-04 사용자 결정: 충전소·대기소 앞으로 진입(BA-07·BD-06), CHARGER_1·PARK·PRE_* θ +π/2.
+#     셀 자리 x 0.19 → 0.16(BD-05·BA-06): CELL_*·PRE_CELL_*·TP_CELL_* x 0.16.
+#   - A 요청 D-17: 셀 TP_CELL_* ↔ PRE_CELL_* 4.15 m 직선 edge 양방향, 들어갈 땐 앞으로·나갈 땐 뒤로(reverse).
+#     node 이름 = layout.yaml slot_id·VDA nodeId.
+#
+# 규칙(§6.1): 방향 그래프(방향마다 edge 하나). edge_id = <출발>__<도착>.
+#   접근점 → 자리 docking: true reverse: false, 자리 → 접근점 docking: false reverse: true.
+#   제자리 회전은 TP_*·AISLE_* node 에서만. 자리 θ 와 반대 방향 진입 edge 없음. CELL_NUT 은 운반 안 함(node 없음).
+#   length_m = 두 node 사이 직선(소수 3자리), length_source STRAIGHT. 저장 지도(map_id) 미확정이라
+#   Nav2 경로 계획(NAV2_PLAN)은 아직 쓰지 않음(지도 재생성은 A 라이다 높이 확정 뒤).
+#   zones = edge 선분이 layout.yaml 구역 다각형과 겹치면 그 구역(도구 계산과 같아야 함).
+#   passes_slots = edge 선분이 출발·도착이 아닌 다른 자리(그 점 또는 파레트 윗판 0.48 × 0.48, 자리 θ 기준)와
+#   겹치면 그 자리(도구 계산과 같아야 함). 그 자리가 차 있으면 그 edge 는 못 씀(경로 찾기 occupied).
+#   CHARGER_1·PARK 처럼 출발·도착과 같은 점의 자리는 빼고 봄.
+#
+# VDA order(graph_tools vda)에는 edge 의 reverse(뒤로)·docking 이 들어가지 않음. A 연결부가 이 파일을
+# 직접 읽어 edge 별 동작(앞으로·뒤로·도킹)을 정함(A 협업 요청 D-17).
+version: 0
+map_id: sort_classroom_v1
+frame_id: map
+
+nodes:
+  # 자리(운반하는 것만). 좌표·θ = layout.yaml slots[].pose
+  - {node_id: CELL_1, slot: true}
+  - {node_id: CELL_2, slot: true}
+  - {node_id: CHARGER_1, slot: true}
+  - {node_id: PARK, slot: true}            # CHARGER_1 과 같은 자리(사용자 결정)
+  - {node_id: SHIP_1, slot: true}
+  - {node_id: SHIP_2, slot: true}
+  # 접근점: 자리에서 진입 반대쪽 0.65 m, θ = 자리 θ
+  - {node_id: PRE_CELL_1,    x: 0.16,   y: -1.15, theta: 1.5708}
+  - {node_id: PRE_CELL_2,    x: 0.16,   y: 1.15,  theta: -1.5708}
+  - {node_id: PRE_CHARGER_1, x: -7.425, y: 4.85,  theta: 1.5708}    # 열린 쪽, 앞으로 진입(BA-07·BD-06)
+  - {node_id: PRE_PARK,      x: -7.425, y: 4.85,  theta: 1.5708}    # PRE_CHARGER_1 과 같은 점
+  - {node_id: PRE_SHIP_1,    x: -7.425, y: 1.45,  theta: -1.5708}
+  - {node_id: PRE_SHIP_2,    x: -7.425, y: 0.30,  theta: -1.5708}   # SHIP_1 자리를 지나서 감
+  # 회전 지점·통로(θ 없음, 여기서만 제자리 회전)
+  - {node_id: TP_CELL_1, x: 0.16,   y: -5.30}  # 벨트 끝 너머
+  - {node_id: TP_CELL_2, x: 0.16,   y: 5.30}   # 너트 상자 너머
+  - {node_id: AISLE_R_B, x: -6.865, y: -5.30}  # 오른쪽 벽 통로 끝
+  - {node_id: AISLE_L_B, x: -6.865, y: 5.30}   # 왼쪽 벽 통로 끝
+  - {node_id: AISLE_M_B, x: -6.865, y: 1.65}   # 가운데 왼쪽 통로 뒤
+  - {node_id: TP_SHIP,   x: -7.425, y: 1.65}   # 출하 줄 회전 지점
+
+edges:
+  # 통로: TP_CELL_1 ─ AISLE_R_B ─ AISLE_M_B ─ AISLE_L_B ─ TP_CELL_2, AISLE_M_B ─ TP_SHIP (앞으로, 양방향)
+  - {edge_id: TP_CELL_1__AISLE_R_B, start: TP_CELL_1, end: AISLE_R_B, length_m: 7.025, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_R_B__TP_CELL_1, start: AISLE_R_B, end: TP_CELL_1, length_m: 7.025, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_R_B__AISLE_M_B, start: AISLE_R_B, end: AISLE_M_B, length_m: 6.950, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_M_B__AISLE_R_B, start: AISLE_M_B, end: AISLE_R_B, length_m: 6.950, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_M_B__AISLE_L_B, start: AISLE_M_B, end: AISLE_L_B, length_m: 3.650, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_B__AISLE_M_B, start: AISLE_L_B, end: AISLE_M_B, length_m: 3.650, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_B__TP_CELL_2, start: AISLE_L_B, end: TP_CELL_2, length_m: 7.025, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_CELL_2__AISLE_L_B, start: TP_CELL_2, end: AISLE_L_B, length_m: 7.025, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_M_B__TP_SHIP,   start: AISLE_M_B, end: TP_SHIP,   length_m: 0.560, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_SHIP__AISLE_M_B,   start: TP_SHIP,   end: AISLE_M_B, length_m: 0.560, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+
+  # 셀 진입 직선(A D-17): TP_CELL → PRE_CELL 앞으로, PRE_CELL → TP_CELL 뒤로
+  - {edge_id: TP_CELL_1__PRE_CELL_1, start: TP_CELL_1, end: PRE_CELL_1, length_m: 4.150, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_CELL_1__TP_CELL_1, start: PRE_CELL_1, end: TP_CELL_1, length_m: 4.150, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: TP_CELL_2__PRE_CELL_2, start: TP_CELL_2, end: PRE_CELL_2, length_m: 4.150, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_CELL_2__TP_CELL_2, start: PRE_CELL_2, end: TP_CELL_2, length_m: 4.150, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+
+  # 출하 줄: TP_SHIP → PRE_SHIP_1 → PRE_SHIP_2 앞으로, 돌아올 땐 뒤로.
+  # PRE_SHIP_1 ─ PRE_SHIP_2 는 SHIP_1 자리를 지나감: SHIP_1 에 파레트가 있으면 쓸 수 없음(§4.5, SHIP_2 먼저 채우고 SHIP_1 먼저 비움)
+  - {edge_id: TP_SHIP__PRE_SHIP_1,    start: TP_SHIP,    end: PRE_SHIP_1, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_SHIP_1__TP_SHIP,    start: PRE_SHIP_1, end: TP_SHIP,    length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_SHIP_1__PRE_SHIP_2, start: PRE_SHIP_1, end: PRE_SHIP_2, length_m: 1.150, length_source: STRAIGHT, zones: [], passes_slots: [SHIP_1], docking: false, reverse: false}
+  - {edge_id: PRE_SHIP_2__PRE_SHIP_1, start: PRE_SHIP_2, end: PRE_SHIP_1, length_m: 1.150, length_source: STRAIGHT, zones: [], passes_slots: [SHIP_1], docking: false, reverse: true}
+
+  # 충전소·대기소: TP_SHIP → 접근점 앞으로(+y), 돌아올 땐 뒤로
+  - {edge_id: TP_SHIP__PRE_CHARGER_1, start: TP_SHIP,       end: PRE_CHARGER_1, length_m: 3.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_CHARGER_1__TP_SHIP, start: PRE_CHARGER_1, end: TP_SHIP,       length_m: 3.200, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: TP_SHIP__PRE_PARK,      start: TP_SHIP,       end: PRE_PARK,      length_m: 3.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_PARK__TP_SHIP,      start: PRE_PARK,      end: TP_SHIP,       length_m: 3.200, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+
+  # 도킹: 접근점 → 자리(앞으로), 자리 → 접근점(뒤로). 셀 자리는 교대 구역을 지남
+  - {edge_id: PRE_CELL_1__CELL_1, start: PRE_CELL_1, end: CELL_1, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_1], docking: true, reverse: false}
+  - {edge_id: CELL_1__PRE_CELL_1, start: CELL_1, end: PRE_CELL_1, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_1], docking: false, reverse: true}
+  - {edge_id: PRE_CELL_2__CELL_2, start: PRE_CELL_2, end: CELL_2, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_2], docking: true, reverse: false}
+  - {edge_id: CELL_2__PRE_CELL_2, start: CELL_2, end: PRE_CELL_2, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_2], docking: false, reverse: true}
+  - {edge_id: PRE_CHARGER_1__CHARGER_1, start: PRE_CHARGER_1, end: CHARGER_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: CHARGER_1__PRE_CHARGER_1, start: CHARGER_1, end: PRE_CHARGER_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_PARK__PARK, start: PRE_PARK, end: PARK, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: PARK__PRE_PARK, start: PARK, end: PRE_PARK, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_SHIP_1__SHIP_1, start: PRE_SHIP_1, end: SHIP_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: SHIP_1__PRE_SHIP_1, start: SHIP_1, end: PRE_SHIP_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_SHIP_2__SHIP_2, start: PRE_SHIP_2, end: SHIP_2, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: SHIP_2__PRE_SHIP_2, start: SHIP_2, end: PRE_SHIP_2, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}

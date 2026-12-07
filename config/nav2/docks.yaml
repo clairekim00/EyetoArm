@@ -1,5 +1,5 @@
 # 도킹 목표 목록 (opennav_docking dock_database) — B파트 담당자(인식·주행).
-# 값은 D파트 담당자 config/logistics/layout.yaml v0 (map_id sort_classroom_v0)의 자리를 옮긴 것 (D 요청 DB-04).
+# 값은 D파트 담당자 config/logistics/layout.yaml (map_id sort_classroom_v1, 셀 x 0.16·충전소 앞으로 진입 θ +π/2 — D 2026-12-04)의 자리를 옮긴 것 (D 요청 DB-04).
 # dock_id = 자리 이름 = VDA node 이름(vda_node_id). A 연결부가 이 이름으로 dock_robot을 부름(BA-04, D 동의).
 # pose = 도킹이 끝났을 때 로봇 base_link의 위치·방향 [x, y, yaw] = 자리 (x, y, theta)
 #   (map 프레임, 숫자는 world와 같음, D §5.1·§6.3: 파레트 가운데에 base_link, 향은 자리 theta).
@@ -10,11 +10,11 @@ docks:
   CELL_1:             # 분류 셀 자리 1 (벨트 옆, 틈 0.02 m — D DA-05·DB-03)
     type: pallet_dock
     frame: map
-    pose: [0.19, -0.50, 1.5708]
+    pose: [0.16, -0.50, 1.5708]
   CELL_2:             # 분류 셀 자리 2
     type: pallet_dock
     frame: map
-    pose: [0.19, 0.50, -1.5708]
+    pose: [0.16, 0.50, -1.5708]
   SHIP_1:             # 출하장 1 (layout kind DRAIN)
     type: pallet_dock
     frame: map
@@ -26,4 +26,4 @@ docks:
   CHARGER_1:          # 충전소 (= PARK 자리, D BD-03). 충전소 모델은 A파트 담당자
     type: charger_dock
     frame: map
-    pose: [-7.425, 5.50, -1.5708]
+    pose: [-7.425, 5.50, 1.5708]

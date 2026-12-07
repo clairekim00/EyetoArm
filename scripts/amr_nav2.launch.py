@@ -13,7 +13,7 @@ x·y·yaw는 로봇 생성 위치와 AMCL 초기 위치에 함께 쓰인다. 기
     ros2 launch scripts/amr_nav2.launch.py world:=simulation/worlds/sort_classroom.sdf world_name:=sort_cell \
       map:=config/logistics/map/sort_classroom_v0.yaml x:=-2.975 y:=1.65 yaw:=0.0
     # 파레트 다리 인식기(b_pallet_dock_detector.py)·외곽 전환(b_footprint_switcher.py)은 기본으로 함께 뜸.
-    # 끄려면 dock_detector:=false / footprint_switcher:=false
+    # 끄려면 dock_detector:=false / footprint_switcher:=false. 인식기 스캔 토픽: pallet_scan:= / rail_scan:= (기본 scan)
     # 로봇은 따로 띄워 두고 Nav2만
     ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=<지도.yaml>
     # 화면으로 보기 (다른 터미널, 실행 중인 시뮬레이션에 붙음)
@@ -21,11 +21,13 @@ x·y·yaw는 로봇 생성 위치와 AMCL 초기 위치에 함께 쓰인다. 기
 
 로봇 생성은 scripts/amr_spawn.launch.py(A파트 담당자)를 그대로 쓴다. Nav2는 nav2_bringup의 bringup_launch.py를
 이름공간(기본 amr1)으로 켜며, 설정은 config/nav2/amr_nav2_params.yaml, 도킹 목록은 config/nav2/docks.yaml.
-AMCL 초기 위치와 dock_database 경로는 이 launch가 설정 사본에 채운다.
+AMCL 초기 위치, dock_database 경로, 기본 BT 경로(config/nav2/bt/)는 이 launch가 설정 사본에 채운다.
+도킹 준비 자세처럼 정밀하게 서야 하면 navigate_to_pose 요청의 behavior_tree에
+config/nav2/bt/b_nav_to_pose_precise.xml 절대 경로를 넣는다(도착 허용 precise_goal_checker, A 협업 요청 B-16).
 
 시험 예:
     ros2 action send_goal /amr1/navigate_to_pose nav2_msgs/action/NavigateToPose \
-      "{pose: {header: {frame_id: map}, pose: {position: {x: 0.19, y: -1.15}, orientation: {z: 0.7071, w: 0.7071}}}}"
+      "{pose: {header: {frame_id: map}, pose: {position: {x: 0.16, y: -1.15}, orientation: {z: 0.7071, w: 0.7071}}}}"
     ros2 action send_goal /amr1/dock_robot nav2_msgs/action/DockRobot "{dock_id: CELL_1, navigate_to_staging_pose: true}"
 """
 import tempfile
@@ -41,6 +43,7 @@ from launch.substitutions import LaunchConfiguration
 
 ROOT = Path(__file__).resolve().parent.parent
 NAV2_CFG = ROOT / "config" / "nav2"
+BT_DIR = NAV2_CFG / "bt"
 
 
 def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: float) -> str:
@@ -48,6 +51,10 @@ def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: f
     data = yaml.safe_load(params_file.read_text())
     data["amcl"]["ros__parameters"]["initial_pose"] = {"x": x, "y": y, "z": 0.0, "yaw": yaw}
     data["docking_server"]["ros__parameters"]["dock_database"] = str(docks_file)
+    # 도착 판정이 둘이라 기본 BT도 판정 이름을 넣은 B 사본을 씀(B-16). 정밀 BT는 BT_DIR/b_nav_to_pose_precise.xml
+    bt = data["bt_navigator"]["ros__parameters"]
+    bt["default_nav_to_pose_bt_xml"] = str(BT_DIR / "b_nav_to_pose.xml")
+    bt["default_nav_through_poses_bt_xml"] = str(BT_DIR / "b_nav_through_poses.xml")
     fd, path = tempfile.mkstemp(prefix="amr_nav2_params_", suffix=".yaml")
     with open(fd, "w") as f:
         yaml.safe_dump(data, f, sort_keys=False)
@@ -103,16 +110,20 @@ def generate_launch_description():
                               description="true면 파레트 다리 인식기(detected_dock_pose)를 함께 띄움"),
         DeclareLaunchArgument("rail_detector", default_value="true",
                               description="true면 셀 내려놓기용 벨트 레일 인식기(파레트를 들었을 때만 detected_dock_pose)를 띄움"),
+        DeclareLaunchArgument("pallet_scan", default_value="scan",
+                              description="파레트 인식기 스캔 토픽(들기 전에만 돌아 원래 scan, B-19 ②)"),
+        DeclareLaunchArgument("rail_scan", default_value="scan",
+                              description="레일 인식기 스캔 토픽. A 다리 지우기 필터가 생기면 scan_filtered (B-19 ②)"),
         DeclareLaunchArgument("footprint_switcher", default_value="true",
                               description="true면 들기 상태(lift/load_state lifted)에 따라 Nav2 외곽을 바꾸는 노드를 띄움"),
         DeclareLaunchArgument("nav2_delay_s", default_value="5.0", description="로봇·브리지가 뜬 뒤 Nav2를 켜기까지 기다림"),
         spawn,
         ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_pallet_dock_detector.py"),
-                            "--ns", LaunchConfiguration("namespace")],
+                            "--ns", LaunchConfiguration("namespace"), "--scan", LaunchConfiguration("pallet_scan")],
                        output="screen", condition=IfCondition(LaunchConfiguration("dock_detector"))),
         # 두 인식기는 같은 토픽(detected_dock_pose)을 내지만 load_state attached로 번갈아 냄(파레트: 안 들었을 때, 레일: 들었을 때)
         ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_rail_dock_detector.py"),
-                            "--ns", LaunchConfiguration("namespace")],
+                            "--ns", LaunchConfiguration("namespace"), "--scan", LaunchConfiguration("rail_scan")],
                        output="screen", condition=IfCondition(LaunchConfiguration("rail_detector"))),
         ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_footprint_switcher.py"),
                             "--ns", LaunchConfiguration("namespace")],

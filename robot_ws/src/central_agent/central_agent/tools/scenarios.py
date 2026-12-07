@@ -1,7 +1,8 @@
 """E 단독 동작 시나리오의 판정 (작업계획 12/6 「단독 동작 확인」 표, 12/9 복구 시나리오).
 
 S1~S5는 작업계획 표 그대로. S2A는 S2의 「자동 복구 켬」 쪽, S8·S9는 분류 팔 잠금 복구(§8.1).
-S6은 E 재시작(상태 파일 복원, §9), S7은 사용자 PAUSE·RESUME·STOP.
+S6은 E 재시작(상태 파일 복원, §9), S7은 사용자 PAUSE·RESUME·STOP,
+S7A는 일시정지 중 상자가 꽉 찬 경우(표는 내리고 로봇 일은 없음).
 
 판정은 `eyetoarm/agent/status` 스냅샷(사전)만 보고 한다. 그래서 실제 실행기(run_scenarios)와
 메모리 시험(test_harness)이 같은 판정 코드를 쓴다.
@@ -382,5 +383,54 @@ class S7(Scenario):
         return None
 
 
+class S7A(Scenario):
+    """일시정지 중에도 찬 상자는 표에서 내리고, 로봇 일은 만들지 않는다. 재개하면 교체가 이어진다."""
+    HOLD_S = 3.0                # 표를 내린 뒤에도 이만큼 새 작업이 없는지 봄
+
+    def __init__(self) -> None:
+        super().__init__('S7A', '일시정지 중 상자가 꽉 참',
+                         'PAUSE 중 꽉 참 → 표에서 내리고 대기 파레트로 넘김, 새 작업·order 없음 → '
+                         'RESUME: 찬 파레트 빼기가 이어져 교체 끝까지')
+        self.phase, self.mark_ns, self.down_ns = 'run', 0, 0
+
+    def check(self, snap, ctx):
+        now = snap['stamp_ns']
+        if self.phase == 'run':
+            if table(snap, self.part_class).get('pallet_id') != self.start_pallet:
+                return _fail('PAUSE 전에 이미 교체됨')
+            self.phase, self.mark_ns = 'paused', now
+            ctx.note('시작 직후 PAUSE')
+            reply = ctx.send('PAUSE')
+            return None if reply.get('accepted') else _fail(f'PAUSE 거절 {reply}')
+        if self.phase == 'paused':
+            if snap['mode'] != 'PAUSED':
+                return None                               # PAUSE 응답 전 스냅샷
+            if tasks(snap):
+                return _fail(f'일시정지 중 작업이 생김 {[t["task_id"] for t in tasks(snap)]}')
+            e = table(snap, self.part_class)
+            if e.get('pallet_id') in ('', self.start_pallet):
+                return None                               # 아직 안 찼음
+            old = pallet(snap, self.start_pallet).get('state')
+            if old != 'FULL_WAITING':
+                return _fail(f'꽉 찬 {self.start_pallet}가 {old}(FULL_WAITING 기대)')
+            if not self.down_ns:
+                self.down_ns = now
+                ctx.note(f'일시정지 중 {self.start_pallet}를 표에서 내림 → {e["pallet_id"]} '
+                         f'(세대 {e["generation"]})')
+            if now - self.down_ns >= self.HOLD_S * 1e9:
+                self.phase = 'resumed'
+                ctx.note(f'{self.HOLD_S:.0f} s 동안 새 작업 없음 → RESUME')
+                reply = ctx.send('RESUME')
+                return None if reply.get('accepted') else _fail(f'RESUME 거절 {reply}')
+            return None
+        if blocked(snap):
+            b = blocked(snap)[0]
+            return _fail(f'{b["task_id"]} 사용자 결정 대기({b["fail_reason"]})')
+        if self.swap_done(snap):
+            ctx.note('재개 뒤 찬 파레트를 빼고 교체 끝남')
+            return PASS
+        return None
+
+
 ALL = {'S1': S1, 'S2': S2, 'S2A': S2A, 'S3': S3, 'S4': S4, 'S5': S5, 'S6': S6, 'S7': S7,
-       'S8': S8, 'S9': S9}
+       'S7A': S7A, 'S8': S8, 'S9': S9}

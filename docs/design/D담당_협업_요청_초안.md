@@ -1,6 +1,6 @@
 # D 담당 협업 요청 초안 (A·B·C·E)
 
-문서 버전 0.9 · D 검토 초안 · 갱신 2026-12-03 · 0.9: 4~5주차 절에 「⑥ 12/3 지도 판 상태」 추가(지도 전달 보류, DA-17 라이다 높이 조정 요청·DA-18 회전 중심 참고, 다시 만든 뒤 넘길 지도 경로·`mapId`·좌표 규칙, 문서 반영·외부 발송 아님) · 0.8: 4~5주차 절에 「⑤ 강의실 맵으로 바뀜」 추가(DA-09~16·DB-07·DC-07·DE-05, DA-07·DB-06·DC-05를 바꿈, 문서 반영·외부 발송 아님) · 0.7: 끝에 「4~5주차 물류 연동 — 지도·좌표 협업 요청 (2026-12-02)」 절 추가(받은 요청 답, DA-04~08·DB-03~06·DC-05~06·DE-01~04 요청, 회신 기록, 미회신 목록, 문서 반영·외부 발송 아님. 같은 날 검토 반영: 진입 경로 전체의 벨트 틈, 창고 월드·파레트 크기 요청, B 초기 자세, 회의 출처 엇갈림) · 0.6(2026-11-20): DB-01·DB-02·6일차 표에 B 코드(`cb66e74`)·B 답신 보충(11/18) 상태 반영(미게시) · 0.5: C 회신 초안 DC-01~04 기록(미발송) · 0.4: DC-01 아래 분류 진행 표시 보충 제안 추가(미게시) · 기존 요청(DA·DB·DC 본문)은 **사용자 보고상 게시됨**(D가 네트워크·수신을 확인하지 않음) · 6일차 추가 절과 A·B 회신 확인 메모는 **미게시** · 기존 게시 원문 검토 기준 HEAD `c66cece422441a9a9ad1f54b1a98765066ac0ac3`(이전 0.3 기준 `dbd2c0ca292295f2b76fab1a27771e8b1627db5d`, 0.2 기준 `fa56c704d8b6d17c214598596f452283527a61d0`, 0.1 기준 `c8b992f506097666de807e4150f0924113ccabc5`)
+문서 버전 0.11 · D 검토 초안 · 갱신 2026-12-04 · 0.11: ⑦에 「지도 v1(라이다 0.06 m 가안)」 추가(사용자 결정으로 A 가안 0.06 m 로봇 사본으로 지도를 다시 만들어 통과, `sort_classroom_v1`·`mapId`, B·C에 넘길 내용, A에 모델 라이다 0.06 m 알림, D-18 ② 답 고침, 문서 반영·외부 발송 아님) · 0.10: 4~5주차 절에 「⑦ 12/4 지점 그래프와 결정」 추가(BD-05·BA-06 셀 x 0.16, BA-07·BD-06 충전소 앞으로 진입 θ +π/2, DA-08 반영 완료, A D-17·D-18 답, 다른 담당이 고칠 옛 값, B 12/7 일정 재조정 가능성, 문서 반영·외부 발송 아님) · 0.9: 4~5주차 절에 「⑥ 12/3 지도 판 상태」 추가(지도 전달 보류, DA-17 라이다 높이 조정 요청·DA-18 회전 중심 참고, 다시 만든 뒤 넘길 지도 경로·`mapId`·좌표 규칙, 문서 반영·외부 발송 아님) · 0.8: 4~5주차 절에 「⑤ 강의실 맵으로 바뀜」 추가(DA-09~16·DB-07·DC-07·DE-05, DA-07·DB-06·DC-05를 바꿈, 문서 반영·외부 발송 아님) · 0.7: 끝에 「4~5주차 물류 연동 — 지도·좌표 협업 요청 (2026-12-02)」 절 추가(받은 요청 답, DA-04~08·DB-03~06·DC-05~06·DE-01~04 요청, 회신 기록, 미회신 목록, 문서 반영·외부 발송 아님. 같은 날 검토 반영: 진입 경로 전체의 벨트 틈, 창고 월드·파레트 크기 요청, B 초기 자세, 회의 출처 엇갈림) · 0.6(2026-11-20): DB-01·DB-02·6일차 표에 B 코드(`cb66e74`)·B 답신 보충(11/18) 상태 반영(미게시) · 0.5: C 회신 초안 DC-01~04 기록(미발송) · 0.4: DC-01 아래 분류 진행 표시 보충 제안 추가(미게시) · 기존 요청(DA·DB·DC 본문)은 **사용자 보고상 게시됨**(D가 네트워크·수신을 확인하지 않음) · 6일차 추가 절과 A·B 회신 확인 메모는 **미게시** · 기존 게시 원문 검토 기준 HEAD `c66cece422441a9a9ad1f54b1a98765066ac0ac3`(이전 0.3 기준 `dbd2c0ca292295f2b76fab1a27771e8b1627db5d`, 0.2 기준 `fa56c704d8b6d17c214598596f452283527a61d0`, 0.1 기준 `c8b992f506097666de807e4150f0924113ccabc5`)
 
 이 문서는 D가 팀에 전달할 요청 초안입니다. 기한은 합의 전 제안이며 문서 작성은 상대 승인·실제 발송·시험 완료가 아닙니다. 관련 근거: [A 요청](A담당_협업_요청_초안.md), [B 요청](B담당_협업_요청_초안.md), [C 요청](C담당_협업_요청_초안.md), [D 상세설계](D담당_GUI_TCP_상세설계.md), [TCP 명세](../protocol/TCP_프로토콜_명세서.md).
 
@@ -314,6 +314,67 @@ DC-02의 정상 표시를 확인한 환경에서 영상 연결만 단절, 명령
 - 판 이름을 바꿔 달라는 요청: `scripts/amr_nav2.launch.py` 14행 사용 예(B), `config/nav2/docks.yaml` 2행 주석(B), `simulation/worlds/sort_classroom.sdf` 6행 주석(월드 담당)은 지금 `sort_classroom_v0`를 가리킵니다. 지도를 다시 만든 뒤 그 판 이름으로 바꿔 달라고 요청합니다(지금은 바꾸지 말아 주세요).
 
 **B 확인 부탁(선택).** PR #300·#301의 BD-05/BA-06(라이다 틈)·BA-07/BD-06(충전소 정방향 진입)은 12/4 지점 그래프 때 답합니다. DA-17 회신에 따라 BD-05의 라이다 여유 계산 높이(`b_layout_clearance.py` `LIDAR_Z`)도 같이 바뀝니다.
+
+### ⑦ 12/4 지점 그래프와 결정 (2026-12-04 추가)
+
+> **상태: 문서 반영, 외부 발송 아님.** 실제 전달은 사용자가 합니다. 근거는 [D 지도·좌표 상세설계](D담당_지도_좌표_상세설계.md) 0.5 §4.5·§4.6·§5.2·§6.2·§14 「2026-12-04 (4일차) 실행 결과」(지도는 그 안 「라이다 0.06 m(가안) 지도」), 파일은 `config/logistics/layout.yaml`·`config/logistics/graph.yaml`·`src/eyetoarm/logistics/graph_tools.py`·`tests/logistics/test_graph_tools.py`(작업 트리, 커밋 전)입니다.
+
+**B 요청에 대한 D 답 (PR #300·#301).**
+
+| 요청 | D 답 | 바뀐 값 |
+|---|---|---|
+| BD-05·BA-06 (라이다 틈 → 라이다 여유 기준) | **셀 자리를 −x 쪽으로 0.03 m 옮깁니다(사용자 결정 2026-12-04).** | `CELL_1`·`CELL_2`·`PRE_CELL_*`·`TP_CELL_*` world x 0.19 → **0.16**(강의실 y 3.135). 셀 상자 `ref_center_m` x도 −0.03(`CELL_1` BOLT_A 0.235·BOLT_B 0.085, `CELL_2` BOLT_A 0.085·BOLT_B 0.235), 구역 `HZ_CELL_1`·`HZ_CELL_2` x −0.14~0.46. 파레트 ↔ 벨트 판 틈 0.02 → 0.05 m, ↔ 받침 겉모양 −0.02 → +0.01 m(산수만). 라이다 여유 계산 높이는 A 라이다 높이 확정 뒤 다시 봄 |
+| BA-07·BD-06 (충전소 정방향 진입) | **앞으로 들어갑니다(사용자 결정 2026-12-04).** DA-14의 D 기본값(후진)을 바꿉니다 | `CHARGER_1`·`PARK` θ −π/2 → **+π/2**(강의실 0° → 180°, 로봇 앞이 충전소 기둥 쪽), `PRE_CHARGER_1`·`PRE_PARK` (−7.425, 4.85) 그대로, θ +π/2. 나올 때는 뒤로 0.65 m |
+
+**DA-08 반영 완료.** A 결정 #542대로 `layout.yaml` `pallet.deck_top_z_m` 0.22 → **0.100**, 셀 상자 가운데 z 0.26 → **0.14**(`CELL_NUT` 0.04 그대로). 상자 xy = 자리 xy + R(θ)·`bin_on_pallet` 오프셋(0.15, ±0.075)임을 시험으로 확인했습니다(`tests/logistics/test_graph_tools.py` `LayoutValues`).
+
+**A D-17에 대한 D 답 (길 그래프).**
+
+| A 확인 항목 | D 답 |
+|---|---|
+| ① 언제 받는지 | **2026-12-04에 만들었습니다.** `config/logistics/graph.yaml` v0(`map_id` `sort_classroom_v1`(0.06 m 가안 지도 뒤, 처음엔 `sort_classroom_v0`), node 18·edge 34). 작업 트리에 있고 커밋 전입니다. 검사·경로·VDA 변환은 `PYTHONPATH=src python -m eyetoarm.logistics.graph_tools check`·`path A B`·`vda A B` |
+| ② 회전 지점·통로 node, 「자리 → 접근점 뒤로 직진」, edge별 `zones`가 §6.1대로인지 | **예.** 회전 지점·통로 node `TP_CELL_1`·`TP_CELL_2`·`AISLE_R_B`·`AISLE_M_B`·`AISLE_L_B`·`TP_SHIP`(θ 없음, 여기서만 회전). 자리 → 접근점 6개 모두 `docking: false`·`reverse: true`, 접근점 → 자리 `docking: true`·`reverse: false`. `zones`는 선분–구역 겹침으로 계산해 셀 도킹 edge 4개(`PRE_CELL_1` ↔ `CELL_1` `[HZ_CELL_1]`, `PRE_CELL_2` ↔ `CELL_2` `[HZ_CELL_2]`)에만 붙습니다. 접근점에서는 앞 방향이 바뀌지 않음(회전은 `TP_*`·`AISLE_*`에서만)을 도구가 검사합니다 |
+| ③ 셀 회전 지점 ↔ 접근점 4.15 m 직선 edge | **들어 있습니다.** `TP_CELL_1__PRE_CELL_1`·`TP_CELL_2__PRE_CELL_2` 4.150 m `reverse: false`(앞으로, `drive_on_heading`), `PRE_CELL_1__TP_CELL_1`·`PRE_CELL_2__TP_CELL_2` 4.150 m `reverse: true`(뒤로, `backup`). 구역 밖(`PRE_CELL_*` y ∓1.15에서 끝남)이라 `zones` 없음 |
+| ④ node 이름 = `layout.yaml`·VDA `nodeId` | **예.** 자리 node 이름 = `slot_id` = `vda_node_id`(`CELL_1`·`CELL_2`·`CHARGER_1`·`PARK`·`SHIP_1`·`SHIP_2`), 자리 좌표는 `layout.yaml`에서만 읽음. 지점 이름 `PRE_*`·`TP_*`·`AISLE_*`는 `layout.yaml` `approach_points`·`aisle_nodes`와 같고 값도 같음(도구 검사). edge 이름은 `<출발>__<도착>`(밑줄 둘). E `vda.py`의 지금 edge 이름(`<출발>-<도착>`)과는 다릅니다. 예시 order: `evaluation/logistics/map_coords/vda_order_example_CELL_1_to_SHIP_1.json`. **order에는 뒤로(`reverse`)·도킹(`docking`) 정보가 들어가지 않습니다**(VDA `orientation`도 쓰지 않음). 연결부가 `graph.yaml`을 직접 읽어 edge별 동작(앞으로·뒤로·도킹)을 정해 주세요 |
+
+덧붙임: edge 길이는 모두 직선(`length_source: STRAIGHT`)이고 Nav2 경로 계획 길이는 저장 지도 확정 뒤 넣습니다. `PRE_SHIP_1` ↔ `PRE_SHIP_2` edge는 `SHIP_1` 자리를 지나가므로 `SHIP_1`에 파레트가 있으면 쓸 수 없습니다. 이 두 edge에 `passes_slots: [SHIP_1]`을 적었고(도구가 선분과 다른 자리 파레트 윗판의 겹침으로 검사), 경로 찾기에 점유된 자리(`occupied`, CLI `--occupied SHIP_1`)를 주면 그 edge를 피하고 다른 길이 없으면 「경로 없음」입니다. 무엇이 점유인지는 E가 알려 주는 값입니다(E 순서 규칙 DE-05). `PRE_PARK`는 `PRE_CHARGER_1`과 같은 점의 다른 node입니다.
+
+**A D-18에 대한 D 답 (출입 금지 구역 지도·지도 다시 만들기).**
+
+| A 확인 항목 | D 답 |
+|---|---|
+| ① 벨트·팔 받침을 월드 형상으로 keepout 지도에 | **받습니다.** 벨트(레일 포함)와 팔 받침을 월드 형상으로 칠한 keepout 지도를 D가 만듭니다. 파일 위치 가안: `config/logistics/map/` 아래, 위치 찾기 지도와 같은 판 이름·같은 origin·같은 해상도의 keepout 판(예 `sort_classroom_v<n>_keepout.pgm`·`.yaml`). 팔 받침 크기(A D-16)를 받은 뒤 만듭니다. Nav2에서 받는 설정은 B-19와 함께 B가 맞춥니다. 위치 찾기 지도는 라이다에 실제로 보이는 것 그대로 둡니다 |
+| ② 라이다 0.06 m(가안) 기준 지도 다시 만들기 시점 | **가안 0.06 m로 지금 만들었습니다(사용자 결정 2026-12-04, 처음 「A 확정 뒤」 답을 같은 날 바꿈).** A 모델 파일은 고치지 않고 저장소 밖 모델 사본(라이다 pose 0.19 0 0.06)으로 기록했습니다. 방법은 odom 중심 격자(`scripts/d_map_odom_grid.py`, 0.025 m, record 2회·calib·build·check·reload, 상세설계 §5.2). 통과해서 `map_id`를 `sort_classroom_v1`로 바꿨습니다(아래 「지도 v1」). A 확정 값이 0.06과 다르면 다시 만듭니다 |
+
+**다른 담당이 고칠 옛 값 (D는 고치지 않음, 지금 시험은 모두 통과).**
+
+| 담당 | 파일:행 | 옛 값 → 새 값 |
+|---|---|---|
+| A | `robot_ws/src/eyetoarm_amr/config/vda_connector.yaml:12`·`:13`·`:37`·`:38`, 같은 패키지 `test/test_connector_config_file.py:11`~`:21` | 셀 x 0.19 → 0.16(6행 주석 「D layout v0는 아직 −π/2」도 이제 +π/2) |
+| A | `simulation/worlds/sort_cell_pallets.sdf:59`~`:65` | 파레트 `pallet_p1`·`pallet_p2` x 0.19 → 0.16(주석의 상자 xy·틈 0.02도) |
+| A | `config/robot/bin_layout_pallets.yaml:3` | P1·P2 (0.19, ∓0.50) → (0.16, ∓0.50)(상자 자리 값이 이 x를 쓰면 함께) |
+| B | `config/nav2/docks.yaml:13`·`:17`·`:29` | 셀 도킹 x 0.19 → 0.16, `CHARGER_1` θ −1.5708 → +1.5708 |
+| B | `tests/unit/test_b_color_bin_observer.py:18`·`:19`·`:94`, `scripts/b_color_bin_observer.py:24` 주석 | `REFS` (0.265·0.115, ∓0.35, 0.26) → (0.235·0.085, ∓0.35, 0.14), `plane_z_m` 0.22 → 0.100 |
+| B | `scripts/amr_nav2.launch.py:28`, `scripts/b_dock_trials.py:24` | 사용 예 x 0.19 → 0.16 |
+
+**B 일정 재조정 가능성.** B 12/7 위치 찾기 시험(Nav2·AMCL)은 D 지도에 묶여 있습니다. 0.06 m 가안 지도(`sort_classroom_v1`)가 생겨 그 지도로 시작할 수 있지만, 로봇 모델 라이다도 0.06 m여야 맞습니다(A 모델 변경 전 0.04 m 로봇은 벨트 받침을 거의 못 봄). A 확정 값이 0.06과 달라 지도를 다시 만들게 되면 12/7 시험 날짜를 다시 맞추자고 연락드리겠습니다.
+
+**지도 v1 (라이다 0.06 m 가안) 상태 (2026-12-04 추가).** ⑥ 「보류된 것」을 채웁니다. 상세설계 §14 4일차 「라이다 0.06 m(가안) 지도」가 근거입니다.
+
+| 항목 | 값 |
+|---|---|
+| 판 | `sort_classroom_v1` = **라이다 0.06 m 가안 판**(옛 0.08 m 판을 바꿈). A 확정 값이 0.06과 다르면 다시 만들어 알림. B·C에 넘긴 뒤 바뀌면 **새 판 이름 `sort_classroom_v2`**(상세설계 §5.1 「바뀔 때마다 1씩 올림」), 넘기기 전이면 v1을 바꿀 수 있음 |
+| 판정 | §5.4 「지도 = 월드」 6곳 모두 0.03 m 안(최대 0.018 m, 벨트 끝 0.013 m), `map_server` 다시 불러오기 3회 같음, 기록 2회 같은 결과 |
+| 파일 | `config/logistics/map/sort_classroom_v1.yaml`·`.pgm`(작업 트리, 커밋은 사용자) |
+| `mapId` | `sort_classroom_v1`(`layout.yaml`·`graph.yaml` `map_id`, VDA `nodePosition.mapId`) |
+| 해상도·크기·origin | 0.025 m, 436 × 516 칸, origin [−8.425, −6.450, 0.0](지도 왼쪽 아래 칸 귀퉁이), `mode: trinary` |
+| 좌표 규칙 | `map` 숫자 = `world` 숫자(팔 받침 `base_link` 원점, m·rad, 상세설계 §5.1·§5.3). 강의실 좌표에서는 x_w = y_c − 2.975, y_w = −x_c, θ_w = θ_c − π/2 |
+| 만든 로봇 | `amr_lowdeck` 라이다 pose (0.19, 0, **0.06**)(저장소 모델은 아직 0.04). `.pgm` 머리 주석 `lidar_z=0.06 lidar_z_status=A_draft_unconfirmed`, `.yaml` 맨 위 주석에 가안 표시 |
+
+- B에 넘길 것(실제 전달은 사용자): 위 지도 `.yaml` 경로(`amr_nav2.launch.py map:=config/logistics/map/sort_classroom_v1.yaml`), `map` = `world`, 초기 자세 world (−2.975, 1.65, θ 0) = 매핑 시작 자세(DB-07), 점유 지도만(자세 그래프 없음). 해상도 0.025 m가 `amr_nav2_params.yaml` costmap `resolution` 0.05와 다른 문제(⑥의 ①~③ 중 선택)는 그대로 남아 있습니다. 위치 찾기는 **라이다 0.06 m 로봇**으로 해 주세요. BD-05 라이다 여유 계산 높이(`b_layout_clearance.py` `LIDAR_Z`)도 0.06 기준으로 볼 수 있습니다. 판 이름 바꿔 달라는 요청(⑥ 마지막 줄, `scripts/amr_nav2.launch.py` 14행·`config/nav2/docks.yaml` 2행·`simulation/worlds/sort_classroom.sdf` 6행 주석 → `sort_classroom_v1`)은 이제 보낼 수 있습니다(가안 판이라 A 확정 뒤에 바꿔도 됨).
+- C에 넘길 것(실제 전달은 사용자): `mapId` `sort_classroom_v1`(DC-07), 좌표 m·rad·`map` 프레임(숫자는 world와 같음), 화면 지도 그림 `sort_classroom_v1.pgm`·`.yaml`(origin이 지도 왼쪽 아래 칸 귀퉁이). 가안 판이라 다시 만들면 `mapId`가 바뀔 수 있습니다.
+- A에 알림 한 줄: **모델 라이다를 0.06 m(`lidar` 센서 pose 0.19 0 0.06, `SENSOR_FRAMES` lidar_link z 0.06)로 바꾸면 D 지도 `sort_classroom_v1`의 기준과 같습니다. 다른 값으로 확정되면 알려 주세요, 지도를 다시 만듭니다.**
+
 
 ### 계산 (이 절의 근거)
 
