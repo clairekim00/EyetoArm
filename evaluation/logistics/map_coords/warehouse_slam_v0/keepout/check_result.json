@@ -1,0 +1,726 @@
+{
+ "tests": [
+  {
+   "name": "rack_left 가운데",
+   "xy": [
+    -3.475,
+    2.0
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_left 모서리 안쪽 칸 x0y0",
+   "xy": [
+    -5.463,
+    1.662
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_left 모서리 안쪽 칸 x0y1",
+   "xy": [
+    -5.463,
+    2.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_left 모서리 안쪽 칸 x1y0",
+   "xy": [
+    -1.488,
+    1.662
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_left 모서리 안쪽 칸 x1y1",
+   "xy": [
+    -1.488,
+    2.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_left x0 한 칸 밖",
+   "xy": [
+    -5.488,
+    2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_left x1 한 칸 밖",
+   "xy": [
+    -1.463,
+    2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_left y0 한 칸 밖",
+   "xy": [
+    -3.475,
+    1.637
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_left y1 한 칸 밖",
+   "xy": [
+    -3.475,
+    2.363
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_center 가운데",
+   "xy": [
+    -3.475,
+    -0.0
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_center 모서리 안쪽 칸 x0y0",
+   "xy": [
+    -5.463,
+    -0.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_center 모서리 안쪽 칸 x0y1",
+   "xy": [
+    -5.463,
+    0.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_center 모서리 안쪽 칸 x1y0",
+   "xy": [
+    -1.487,
+    -0.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_center 모서리 안쪽 칸 x1y1",
+   "xy": [
+    -1.487,
+    0.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_center x0 한 칸 밖",
+   "xy": [
+    -5.488,
+    -0.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_center x1 한 칸 밖",
+   "xy": [
+    -1.462,
+    -0.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_center y0 한 칸 밖",
+   "xy": [
+    -3.475,
+    -0.363
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_center y1 한 칸 밖",
+   "xy": [
+    -3.475,
+    0.363
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_right 가운데",
+   "xy": [
+    -3.475,
+    -2.0
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_right 모서리 안쪽 칸 x0y0",
+   "xy": [
+    -5.462,
+    -2.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_right 모서리 안쪽 칸 x0y1",
+   "xy": [
+    -5.462,
+    -1.662
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_right 모서리 안쪽 칸 x1y0",
+   "xy": [
+    -1.487,
+    -2.338
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_right 모서리 안쪽 칸 x1y1",
+   "xy": [
+    -1.487,
+    -1.662
+   ],
+   "want": "keepout",
+   "got": "keepout",
+   "ok": true
+  },
+  {
+   "name": "rack_right x0 한 칸 밖",
+   "xy": [
+    -5.487,
+    -2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_right x1 한 칸 밖",
+   "xy": [
+    -1.462,
+    -2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_right y0 한 칸 밖",
+   "xy": [
+    -3.475,
+    -2.363
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "rack_right y1 한 칸 밖",
+   "xy": [
+    -3.475,
+    -1.637
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y +1.0 x -5.4",
+   "xy": [
+    -5.4,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y +1.0 x -4.5",
+   "xy": [
+    -4.5,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y +1.0 x -3.475",
+   "xy": [
+    -3.475,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y +1.0 x -2.5",
+   "xy": [
+    -2.5,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y +1.0 x -1.55",
+   "xy": [
+    -1.55,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y -1.0 x -5.4",
+   "xy": [
+    -5.4,
+    -1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y -1.0 x -4.5",
+   "xy": [
+    -4.5,
+    -1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y -1.0 x -3.475",
+   "xy": [
+    -3.475,
+    -1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y -1.0 x -2.5",
+   "xy": [
+    -2.5,
+    -1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "안쪽 통로 y -1.0 x -1.55",
+   "xy": [
+    -1.55,
+    -1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "바깥 통로 y +3.30 x -5.4",
+   "xy": [
+    -5.4,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "바깥 통로 y +3.30 x -3.475",
+   "xy": [
+    -3.475,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "바깥 통로 y +3.30 x -1.55",
+   "xy": [
+    -1.55,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "바깥 통로 y -3.30 x -5.4",
+   "xy": [
+    -5.4,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "바깥 통로 y -3.30 x -3.475",
+   "xy": [
+    -3.475,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "바깥 통로 y -3.30 x -1.55",
+   "xy": [
+    -1.55,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "뒤 통로 x −6.15 y -3.3",
+   "xy": [
+    -6.15,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "랙 앞 띠 x −0.8 y -3.3",
+   "xy": [
+    -0.8,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "뒤 통로 x −6.15 y -2.0",
+   "xy": [
+    -6.15,
+    -2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "랙 앞 띠 x −0.8 y -2.0",
+   "xy": [
+    -0.8,
+    -2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "뒤 통로 x −6.15 y 0.0",
+   "xy": [
+    -6.15,
+    0.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "랙 앞 띠 x −0.8 y 0.0",
+   "xy": [
+    -0.8,
+    0.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "뒤 통로 x −6.15 y 2.0",
+   "xy": [
+    -6.15,
+    2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "랙 앞 띠 x −0.8 y 2.0",
+   "xy": [
+    -0.8,
+    2.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "뒤 통로 x −6.15 y 3.3",
+   "xy": [
+    -6.15,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "랙 앞 띠 x −0.8 y 3.3",
+   "xy": [
+    -0.8,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node START",
+   "xy": [
+    -2.975,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node F_L",
+   "xy": [
+    -0.8,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node F_WL",
+   "xy": [
+    -0.8,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node B_WL",
+   "xy": [
+    -6.15,
+    3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node B_L",
+   "xy": [
+    -6.15,
+    1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node B_R",
+   "xy": [
+    -6.15,
+    -1.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node B_WR",
+   "xy": [
+    -6.15,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node F_WR",
+   "xy": [
+    -0.8,
+    -3.3
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node E_R",
+   "xy": [
+    -0.8,
+    -3.75
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node BB_R",
+   "xy": [
+    1.33,
+    -3.75
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node BB_M",
+   "xy": [
+    1.33,
+    0.0
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node BB_L",
+   "xy": [
+    1.33,
+    3.8
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  },
+  {
+   "name": "경로 node X_L",
+   "xy": [
+    -0.8,
+    3.8
+   ],
+   "want": "free",
+   "got": "free",
+   "ok": true
+  }
+ ],
+ "racks": [
+  {
+   "name": "rack_left",
+   "world_x": [
+    -5.475,
+    -1.475
+   ],
+   "world_y": [
+    1.65,
+    2.35
+   ],
+   "edges_on_cell_boundary": true
+  },
+  {
+   "name": "rack_center",
+   "world_x": [
+    -5.475,
+    -1.475
+   ],
+   "world_y": [
+    -0.35,
+    0.35
+   ],
+   "edges_on_cell_boundary": true
+  },
+  {
+   "name": "rack_right",
+   "world_x": [
+    -5.475,
+    -1.475
+   ],
+   "world_y": [
+    -2.35,
+    -1.65
+   ],
+   "edges_on_cell_boundary": true
+  }
+ ],
+ "files_match_rebuild": true,
+ "boundary_rule_same_cells": true,
+ "pixel_values": [
+  0,
+  254
+ ],
+ "no_243": true,
+ "occ_cells": 13440,
+ "occ_cells_expected": 13440,
+ "route_min_dist_to_keepout": {
+  "m": 0.645,
+  "at": [
+   -4.588,
+   1.0,
+   "START"
+  ],
+  "need_spin_radius": 0.265,
+  "ok": true
+ },
+ "odomgrid_occ_cells_in_racks": 272,
+ "odomgrid_rack_occ_not_masked": 0,
+ "mask_over_odomgrid_free_cells": 13168,
+ "mask_over_odomgrid_unknown_cells": 0,
+ "RESULT": "OK"
+}
