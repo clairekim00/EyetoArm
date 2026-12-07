@@ -11,6 +11,9 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
       startCharging 앞에도 충전소 dock_robot, 충전소에 도킹해 있으면 다음 order 주행 앞에 undock_robot(BA-07, #558).
       셀 자리(설정 place_dock.poses) drop 앞에 자리 자세로 dock_robot(place_dock), 실패하면 한 번 물러나 다시, 또 실패면
       파레트를 든 채 멈춤(PLACE_DOCK_FAILED, FATAL) → 같은 서비스 ~/clear_under_pallet로 푼다(BA-08, #568).
+      정밀 도착(B-16, #598): 매개변수 precise_arrival_bt(B BT 절대 경로)를 주면 설정 precise_arrival.nodes의 node로 가는
+      navigate_to_pose에만 behavior_tree를 그 경로로 넣는다. 기본 빈 값 = 모든 목표 behavior_tree 빈 값(지금 동작 그대로).
+      정밀 BT 목표가 실패하면(BT를 못 읽어 Nav2가 중단한 경우 포함) 기본 BT로 다시 가지 않고 그 node 주행 실패로 보고한다.
 
 교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
 zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
@@ -40,7 +43,7 @@ from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
 from eyetoarm_amr.docking import DockConfig, DockPorts, UnderPallet, charger_before_drive, with_docking
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
-from eyetoarm_amr.settings import load_settings
+from eyetoarm_amr.settings import load_settings, make_precise_arrival
 from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -74,6 +77,7 @@ class VdaConnectorNode(Node):
             'nav_frame': 'map',
             'nav_server_wait_s': 5.0,         # 가안
             'nav_timeout_s': 300.0,           # 가안
+            'precise_arrival_bt': '',         # B-16 정밀 도착 BT 절대 경로. 빈 값 = 끔(모든 주행 기본 BT)
             'action_timeout_s': 30.0,         # 가안
             'pose_topic': 'amcl_pose',
             'drive_to_first_node': True,      # 가안: 첫 node(출발 자리)로도 주행
@@ -100,6 +104,7 @@ class VdaConnectorNode(Node):
             raise ValueError('state_period_s는 0 초과 30 이하(VDA: 적어도 30 s마다)')
 
         settings = load_settings(g('config_file'), g('map_id'))
+        self._precise = make_precise_arrival(settings.precise_nodes, g('precise_arrival_bt'))
         dock_cfg = DockConfig(g('dock_mode'), settings.dock_ids, settings.place_docks, settings.place_dock_type)
         self._map_id = g('map_id')
         self._nav_frame = g('nav_frame')
@@ -171,6 +176,11 @@ class VdaConnectorNode(Node):
         self.create_timer(period, self._core.publish_state, callback_group=group)
         self.get_logger().info(f'VDA 연결부 시작: {topics.topic("order")} ← order, state 주기 {period} s, '
                                f'도킹 {dock_cfg.mode}, 내려놓기 도킹 자리 {sorted(dock_cfg.place_docks)}')
+        if self._precise.enabled:
+            self.get_logger().info(f'정밀 도착 켜짐: node {sorted(self._precise.nodes)} → behavior_tree '
+                                   f'{self._precise.behavior_tree}')
+        else:
+            self.get_logger().info('정밀 도착 꺼짐(precise_arrival_bt 빈 값): 모든 주행 기본 BT')
 
     def _make_zone_lock(self, g, zone_of_node: dict, group):
         """zone_lock_enabled면 E ZoneLock 클라이언트(갱신 스레드 시작), 아니면 언제나 허락하는 NoZoneLock."""
@@ -299,9 +309,12 @@ class VdaConnectorNode(Node):
 
     # ── 주행·동작(실행 스레드에서 불림) ──────────────────────────────────
     def _navigate(self, node_id: str, target: NavTarget) -> Outcome:
-        """Nav2 NavigateToPose 하나를 끝까지 기다린다."""
+        """Nav2 NavigateToPose 하나를 끝까지 기다린다. 정밀 도착 node면 behavior_tree에 정밀 BT를 넣는다(B-16)."""
         if not self._nav.wait_for_server(timeout_sec=self._nav_wait):
             return Outcome(False, f'Nav2 서버 없음({self._nav_wait} s)')
+        bt = self._precise.behavior_tree_for(node_id)
+        # 실패 설명 끝에 붙임: 정밀 BT 목표의 실패인지 state errors에서 알 수 있게(기본 BT로 다시 가지 않음)
+        why_bt = f' (정밀 도착 BT {bt})' if bt else ''
 
         # 1) 목표
         goal = NavigateToPose.Goal()
@@ -311,16 +324,19 @@ class VdaConnectorNode(Node):
         goal.pose.pose.position.x, goal.pose.pose.position.y = target.x, target.y
         goal.pose.pose.orientation.z = math.sin(target.theta / 2.0)
         goal.pose.pose.orientation.w = math.cos(target.theta / 2.0)
+        goal.behavior_tree = bt                  # '' = Nav2 기본 BT
+        if bt:
+            self.get_logger().info(f'{node_id}: 정밀 도착 BT로 navigate_to_pose {bt}')
 
         # 2) 보내고 받아들여졌는지(취소가 이미 왔으면 보내지 않음)
         if self._core.runner.cancel_requested:
             return Outcome(False, 'cancelOrder: 주행 시작 안 함')
         send = self._nav.send_goal_async(goal)
         if not wait_future(send, self._nav_wait) or send.result() is None:
-            return Outcome(False, 'Nav2 목표 전송 응답 없음')
+            return Outcome(False, 'Nav2 목표 전송 응답 없음' + why_bt)
         handle = send.result()
         if not handle.accepted:
-            return Outcome(False, 'Nav2가 목표를 거부')
+            return Outcome(False, 'Nav2가 목표를 거부' + why_bt)
 
         # 3) 목표를 기억한 뒤 취소 여부를 다시 본다: 취소가 목표 기억 전에 왔으면 여기서 취소(놓치지 않게)
         with self._nav_lock:
@@ -333,7 +349,7 @@ class VdaConnectorNode(Node):
             result = handle.get_result_async()
             if not wait_future(result, self._nav_timeout):
                 handle.cancel_goal_async()
-                return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청')
+                return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청' + why_bt)
         finally:
             with self._nav_lock:
                 self._nav_handle = None
@@ -341,7 +357,8 @@ class VdaConnectorNode(Node):
         if status == GoalStatus.STATUS_CANCELED:
             return Outcome(False, 'Nav2 목표 취소됨')
         if status != GoalStatus.STATUS_SUCCEEDED:
-            return Outcome(False, f'Nav2 상태 {status}')
+            # Jazzy bt_navigator는 behavior_tree 파일을 못 읽으면 목표를 중단(ABORTED)한다: 정밀 도착 실패와 같이 보고
+            return Outcome(False, f'Nav2 상태 {status}' + why_bt)
         return Outcome(True, f'{node_id} 도착')
 
     def _cancel_navigation(self) -> None:
