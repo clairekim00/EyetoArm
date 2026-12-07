@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- D day5 capacity harness: ground + one static sort bin at origin. Physics = sort_cell.sdf (1 ms), RTF unlimited. -->
+  <world name="cap">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <model name="ground"><static>true</static><link name="l">
+      <collision name="c"><geometry><plane><normal>0 0 1</normal><size>4 4</size></plane></geometry></collision></link></model>
+    <include><uri>model://sort_bin_bolt_a</uri><name>bin</name><pose>0 0 0 0 0 0</pose></include>
+  </world>
+</sdf>
