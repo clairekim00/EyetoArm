@@ -6,10 +6,10 @@ from eyetoarm_amr.settings import load_settings
 
 CONFIG = Path(__file__).resolve().parents[1] / 'config' / 'vda_connector.yaml'
 
-# D config/logistics/layout.yaml v0 approach_points(준비 자세). CHARGER_1 θ는 BA-07(앞으로 들어가기) +π/2
+# D config/logistics/layout.yaml v0 approach_points(준비 자세, 셀 x 0.16 — BD-05·#588). CHARGER_1 θ는 BA-07(앞으로 들어가기) +π/2
 PRE = {
-    'CELL_1': (0.19, -1.15, 1.5708),
-    'CELL_2': (0.19, 1.15, -1.5708),
+    'CELL_1': (0.16, -1.15, 1.5708),
+    'CELL_2': (0.16, 1.15, -1.5708),
     'SHIP_1': (-7.425, 1.45, -1.5708),
     'SHIP_2': (-7.425, 0.30, -1.5708),
     'CHARGER_1': (-7.425, 4.85, 1.5708),
@@ -17,8 +17,8 @@ PRE = {
 }
 # 같은 파일의 자리 pose(도킹 목표 = 파레트·충전소 가운데). node 표에 이 값이 들어가면 일반 주행이 자리 안까지 들어감
 SLOT_POSE = {
-    'CELL_1': (0.19, -0.50),
-    'CELL_2': (0.19, 0.50),
+    'CELL_1': (0.16, -0.50),
+    'CELL_2': (0.16, 0.50),
     'SHIP_1': (-7.425, 0.80),
     'SHIP_2': (-7.425, -0.35),
     'CHARGER_1': (-7.425, 5.50),

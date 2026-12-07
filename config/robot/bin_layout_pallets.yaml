@@ -1,6 +1,8 @@
 # C 실행기 상자 자리 표: 파레트 판(#534, 로봇 실행 설계 §4.2.1 결정 배치 ①[가운데], A 결정 2026-12-02)
 #
-# - P1 (0.19, −0.50)·P2 (0.19, 0.50) 파레트마다 볼트 A·B 상자 둘을 팔 쪽 변을 따라 나란히 얹는다. 상자 바닥 = 파레트 윗면 0.100 m(벨트 윗면과 같음, A 결정 2026-12-02 #542, 예전 0.22).
+# - P1 (0.16, −0.50)·P2 (0.16, 0.50) 파레트마다 볼트 A·B 상자 둘을 팔 쪽 변을 따라 나란히 얹는다. 상자 바닥 = 파레트 윗면 0.100 m(벨트 윗면과 같음, A 결정 2026-12-02 #542, 예전 0.22).
+# - 셀 자리 x 0.16(BD-05·BA-06, D layout.yaml 12/4, #588. 예전 0.19). 상자 가운데 = 파레트 xy + R(θ)·(∓0.075, +0.15)로
+#   D layout.yaml slots[].bins[].ref_center_m(B 색 상자 관측 기준)과 같은 값이다.
 # - 파레트 모델은 하나(pallet_bolt_ab)이고 P2는 180° 돌려 둔다(A 결정 2026-12-02). 그래서 P1은 −x 쪽이 B·+x 쪽이 A,
 #   P2는 −x 쪽이 A·+x 쪽이 B다.
 # - 좌표는 base_link 기준 m. size_xyz_m은 월드 축 기준(상자 모델 0.16 × 0.12를 yaw π/2로 둬 x 0.12 · y 0.16, 높이 0.08).
@@ -14,7 +16,7 @@ version: 1
 name: pallets_p1_p2
 rise_first: auto
 bins:
-  - {bin_id: P1-A, part_class: BOLT_A, center_xy_m: [0.265, -0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
-  - {bin_id: P1-B, part_class: BOLT_B, center_xy_m: [0.115, -0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
-  - {bin_id: P2-A, part_class: BOLT_A, center_xy_m: [0.115, 0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
-  - {bin_id: P2-B, part_class: BOLT_B, center_xy_m: [0.265, 0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
+  - {bin_id: P1-A, part_class: BOLT_A, center_xy_m: [0.235, -0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
+  - {bin_id: P1-B, part_class: BOLT_B, center_xy_m: [0.085, -0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
+  - {bin_id: P2-A, part_class: BOLT_A, center_xy_m: [0.085, 0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}
+  - {bin_id: P2-B, part_class: BOLT_B, center_xy_m: [0.235, 0.35], floor_z_m: 0.10, size_xyz_m: [0.12, 0.16, 0.08]}

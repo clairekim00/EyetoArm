@@ -24,9 +24,9 @@ PALLETS_FILE = ROOT / "config" / "robot" / "bin_layout_pallets.yaml"
 FIXED_FILE = ROOT / "config" / "robot" / "bin_layout_fixed.yaml"
 PALLETS = load_layout(PALLETS_FILE)
 # §4.2.1 결정 배치 ①[가운데] 표(상자 가운데 월드 xy, 바닥 0.10 = 벨트 윗면, #542). 파레트 모델 하나(pallet_bolt_ab)를 P2에서 180° 돌려
-# 두므로 P2는 A·B 자리가 P1과 반대(A 결정 2026-12-02)
-DESIGN_TABLE = {"P1-A": ("BOLT_A", (.265, -.35)), "P1-B": ("BOLT_B", (.115, -.35)),
-                "P2-A": ("BOLT_A", (.115, .35)), "P2-B": ("BOLT_B", (.265, .35))}
+# 두므로 P2는 A·B 자리가 P1과 반대(A 결정 2026-12-02). 셀 자리 x 0.16(BD-05·BA-06, #588. 예전 0.19라 상자 x 0.115·0.265)
+DESIGN_TABLE = {"P1-A": ("BOLT_A", (.235, -.35)), "P1-B": ("BOLT_B", (.085, -.35)),
+                "P2-A": ("BOLT_A", (.085, .35)), "P2-B": ("BOLT_B", (.235, .35))}
 OLD_BINS = {"BOLT_A": (.72, -.05), "BOLT_B": (.72, .17)}    # #534 전 PARTS의 고정 자리
 
 
@@ -69,16 +69,16 @@ def test_fixed_layout_same_decisions_as_old_constants():
 
 
 @pytest.mark.parametrize("part, place, expected", [
-    ("BOLT_A", (.265, -.35, .28), "P1-A"),
-    ("BOLT_A", (.115, .35, .28), "P2-A"),
-    ("BOLT_B", (.115, -.35, .28), "P1-B"),
-    ("BOLT_B", (.265, .35, .28), "P2-B"),
-    ("BOLT_A", (.29, -.30, .28), "P1-A"),      # 허용 안(2.5 · 5 cm 벗어남)
-    ("BOLT_A", (.115, -.35, .28), None),       # B 상자 자리에 A를 놓으라 함
-    ("BOLT_B", (.115, .35, .28), None),        # P2의 A 상자 자리에 B
-    ("BOLT_A", (.305, -.35, .28), None),       # x 4 cm 벗어남(허용 3.5 cm)
-    ("BOLT_A", (.265, -.29, .28), None),       # y 6 cm 벗어남(허용 5.5 cm)
-    ("BOLT_A", (.19, -.35, .28), None),        # 두 상자 사이
+    ("BOLT_A", (.235, -.35, .28), "P1-A"),
+    ("BOLT_A", (.085, .35, .28), "P2-A"),
+    ("BOLT_B", (.085, -.35, .28), "P1-B"),
+    ("BOLT_B", (.235, .35, .28), "P2-B"),
+    ("BOLT_A", (.26, -.30, .28), "P1-A"),       # 허용 안(2.5 · 5 cm 벗어남)
+    ("BOLT_A", (.085, -.35, .28), None),       # B 상자 자리에 A를 놓으라 함
+    ("BOLT_B", (.085, .35, .28), None),        # P2의 A 상자 자리에 B
+    ("BOLT_A", (.275, -.35, .28), None),       # x 4 cm 벗어남(허용 3.5 cm)
+    ("BOLT_A", (.235, -.29, .28), None),       # y 6 cm 벗어남(허용 5.5 cm)
+    ("BOLT_A", (.16, -.35, .28), None),        # 두 상자 사이(파레트 가운데 x)
     ("BOLT_A", (.72, -.05, .18), None),        # 예전 고정 상자 자리는 파레트 표에 없음
 ])
 def test_pallet_layout_picks_the_matching_bin_of_the_class(part, place, expected):
@@ -99,7 +99,7 @@ def test_pallet_layout_picks_the_matching_bin_of_the_class(part, place, expected
 ])
 def test_place_height_range_is_relative_to_the_bin_floor(z, pallet_ok, fixed_ok):
     """놓는 높이 범위는 상자 바닥 + 0.10 ~ + 0.24: 파레트 0.20~0.34(0.28 받음), 고정 0.10~0.24(그대로)."""
-    assert (PALLETS.match_place("BOLT_A", np.array([.265, -.35, z])) is not None) == pallet_ok
+    assert (PALLETS.match_place("BOLT_A", np.array([.235, -.35, z])) is not None) == pallet_ok
     assert (FIXED_LAYOUT.match_place("BOLT_A", np.array([.72, -.05, z])) is not None) == fixed_ok
 
 
@@ -108,8 +108,8 @@ def test_place_height_range_is_relative_to_the_bin_floor(z, pallet_ok, fixed_ok)
 def test_arrival_is_judged_against_the_bin_floor(z, inside):
     """도착 판정: 바닥 0.10 상자는 0.102 < z < 0.17(벽 위 끝 0.18 − 0.01). 예전 고정 범위 z 0.03은 이제 밖."""
     spot = next(s for s in PALLETS.bins if s.bin_id == "P1-B")
-    assert spot.arrived(np.array([.115, -.35, z])) == inside
-    assert not spot.arrived(np.array([.115 + .055, -.35, .13]))           # 벽 밖(반폭 0.06 − 0.01 넘음)
+    assert spot.arrived(np.array([.085, -.35, z])) == inside
+    assert not spot.arrived(np.array([.085 + .055, -.35, .13]))           # 벽 밖(반폭 0.06 − 0.01 넘음)
 
 
 def test_rise_first_modes():
@@ -346,15 +346,15 @@ def test_wait_for_bin_uses_the_bin_floor(monkeypatch):
     ex, world = base.make(base.NEW, moving=True, monkeypatch=monkeypatch)
     monkeypatch.setattr(ex.arm, "wait", lambda s: world.advance(s))
     spot = next(s for s in PALLETS.bins if s.bin_id == "P1-B")
-    ex._wait_for_bin(cyc.StepTracker([(.115, -.35, .13)]), spot)
+    ex._wait_for_bin(cyc.StepTracker([(.085, -.35, .13)]), spot)
     with pytest.raises(base.NEW.SortFailure, match="BIN_ARRIVAL_UNCONFIRMED"):
-        ex._wait_for_bin(cyc.StepTracker([(.115, -.35, .03)]), spot)
+        ex._wait_for_bin(cyc.StepTracker([(.085, -.35, .03)]), spot)
 
 
 def test_recover_surface_on_a_pallet_bin():
     """복구 때 내려놓을 면: 파레트 상자 안쪽이면 바닥 0.10 + 0.004, 상자 밖이면 None."""
-    assert PALLETS.recover_surface_z((.115, -.35)) == pytest.approx(.104)
-    assert PALLETS.recover_surface_z((.19, -.35)) is None
+    assert PALLETS.recover_surface_z((.085, -.35)) == pytest.approx(.104)
+    assert PALLETS.recover_surface_z((.16, -.35)) is None   # 두 상자 사이(파레트 가운데 x)
     assert math.isclose(FIXED_LAYOUT.recover_surface_z((.72, .17)), .004)
 
 

@@ -2,15 +2,15 @@
 # nodes: order의 node에 nodePosition이 없을 때 쓸 좌표(map 좌표, m·rad). E order는 nodePosition을 주지 않으므로
 # (central_agent/vda.py _node) 연결부는 이 표로 먼저 주행하고, 도킹 서버(navigate_to_staging_pose: false)가 마지막 0.65 m를
 # 들어간다(A 결정 2026-12-03 「가」, #562). 그래서 node 좌표 = 그 자리의 도킹 준비 자세(D layout.yaml v0 approach_points).
-# 도킹 목표 자체(자리 pose)는 B config/nav2/docks.yaml. 셀 자리 x는 BD-05·BA-06으로 바뀔 수 있음.
-# CHARGER_1 θ는 BA-07(앞으로 들어가기) 기준 +π/2(D layout v0는 아직 −π/2, BD-06). D·B 값이 바뀌면 같이 고친다.
+# 도킹 목표 자체(자리 pose)는 B config/nav2/docks.yaml. 셀 자리 x는 BD-05·BA-06으로 0.19 → 0.16(D layout.yaml 12/4, #588).
+# CHARGER_1 θ는 BA-07(앞으로 들어가기) 기준 +π/2(D layout.yaml도 BD-06 반영으로 +π/2). D·B 값이 바뀌면 같이 고친다.
 # CELL_NUT은 넣지 않음(운반 대상 아님, layout transport: false).
 # PARK(#564, A 결정 2026-12-03 「가」): D layout v0 PRE_PARK(= PRE_CHARGER_1 xy). PARK는 충전소와 같은 자리(D BD-03,
 # 사용자 결정)라 도킹 없이 충전소 앞 준비 자세에서 대기한다. 충전 반경 0.8 m 안(충전소까지 0.65 m)이라 그 자리에서
 # CHARGE order가 오면 바로 도킹한다. θ는 CHARGER_1과 같게(BA-07). E planner _park_tasks의 GO_TO(action 없음)용.
 nodes:
-  CELL_1: {x: 0.19, y: -1.15, theta: 1.5708}        # PRE_CELL_1
-  CELL_2: {x: 0.19, y: 1.15, theta: -1.5708}        # PRE_CELL_2
+  CELL_1: {x: 0.16, y: -1.15, theta: 1.5708}        # PRE_CELL_1
+  CELL_2: {x: 0.16, y: 1.15, theta: -1.5708}        # PRE_CELL_2
   SHIP_1: {x: -7.425, y: 1.45, theta: -1.5708}      # PRE_SHIP_1
   SHIP_2: {x: -7.425, y: 0.30, theta: -1.5708}      # PRE_SHIP_2
   CHARGER_1: {x: -7.425, y: 4.85, theta: 1.5708}    # PRE_CHARGER_1 xy, θ는 BA-07
@@ -29,13 +29,13 @@ dock_ids: {}
 # place_dock: 셀 내려놓기 전 도킹(B 요청 BA-08 수락, A 결정 2026-12-03 「나」, #568). dock_mode nav2일 때만 쓴다.
 # poses에 있는 자리의 drop만 dock_robot(use_dock_id false, dock_pose = 아래 자리 자세, dock_type = dock_type,
 # navigate_to_staging_pose false) → drop → undock_robot(dock_type 채움). 표에 없는 자리(출하장·충전소)는 지금 그대로.
-# 자리 자세 = D config/logistics/layout.yaml v0 CELL_1·CELL_2(map, m·rad). D가 BD-05로 x를 바꾸면 따라 고친다.
+# 자리 자세 = D config/logistics/layout.yaml v0 CELL_1·CELL_2(map, m·rad). x는 BD-05로 0.19 → 0.16(#588). D 값이 바뀌면 따라 고친다.
 # dock_type은 B config/nav2/amr_nav2_params.yaml의 도킹 종류(레일 인식 scripts/b_rail_dock_detector.py를 씀).
 place_dock:
   dock_type: place_dock
   poses:
-    CELL_1: {x: 0.19, y: -0.50, theta: 1.5708, frame: map}
-    CELL_2: {x: 0.19, y: 0.50, theta: -1.5708, frame: map}
+    CELL_1: {x: 0.16, y: -0.50, theta: 1.5708, frame: map}
+    CELL_2: {x: 0.16, y: 0.50, theta: -1.5708, frame: map}
 # zone_lock: 교대 구역 잠금(§6.3). zone_lock_enabled 매개변수를 켰을 때만 쓴다(기본 꺼짐).
 # zones: zone_id(E agent.yaml zone_lock.zones와 같은 이름) → 그 구역 안 nodeId 목록. D layout.yaml v0 자리별 구역
 # (12/2 안건 23): zone_id·vda_node_id. E agent.yaml은 아직 HANDOVER 하나라 잠금을 켜려면 E와 이름을 맞춰야 한다.
