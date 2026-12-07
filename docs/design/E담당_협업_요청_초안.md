@@ -1,6 +1,6 @@
 # E → A·B·C·D 협업 요청 초안 (4주차)
 
-문서 버전 0.2 · **E 제안 · 발송 2026-12-01 · 담당자 A 회신 받음(EA-01~06·EX-01·02), 담당자 D 답은 D 상세설계로 받음(ED-01~03, E 회신 §6), 담당자 C 회신 받음(EC-01~04·EX-02), 담당자 B 회신 받음(EB-01)** · 최초 2026-12-01 · 갱신 2026-12-02(§8 결론)
+문서 버전 0.2 · **E 제안 · 발송 2026-12-01 · 담당자 A 회신 받음(EA-01~08·EX-01·02), 담당자 D 답은 D 상세설계로 받음(ED-01~03, E 회신 §6), 담당자 C 회신 받음(EC-01~04·EX-02), 담당자 B 회신 받음(EB-01)** · 최초 2026-12-01 · 갱신 2026-12-07(담당자 A 회신 EA-08)
 
 | 항목 | 내용 |
 |---|---|
@@ -29,6 +29,7 @@
 | 0.2 (12/4 배치 반영) | 2026-12-04 | 12/2 팀 회의 결정(A 상세설계 §12.3)과 D `layout.yaml` v0을 E 코드에 반영하면서: EA-07(셀별 구역·임시 보관 자리 알림, A 요청 7건), EC-06(상태 `pallets[]` 모양·`EMPTY_BIN`, C 요청 6건), ED-04(D의 DE-01~05 회신과 보관 자리 요청, D 요청 4건) 추가, 전체 20건. §8 #7·#21·#23 결론 칸을 12/2 팀 회의 확정으로(DE-04). 이 문서 게시로 전달(채팅 발송 없음) |
 | 0.2 (담당자 A 회신 EA-07) | 2026-12-04 | 담당자 A가 EA-07에 회신(A 결정 2026-12-04 「가」): ① 동의(분류 팔이 표의 `slot_id` 구역을 쥐고 갱신, 한 번에 구역 하나), ②·③ 확인 |
 | 0.2 (12/7 요청) | 2026-12-07 | EA-08(`STOP`에 `cancelOrder` 쓰기, A 요청 8건), EC-07(12/7 화면 연동 확인, C 요청 7건) 추가, 전체 22건. ED-04에 보관 자리 후속 확인(`layout.yaml` v1 날짜). 12/5에 알린 A 연결부 `instantActions`·`manufacturer`·`serialNumber` 2건은 코드로 해결을 확인 |
+| 0.2 (담당자 A 회신 EA-08) | 2026-12-07 | 담당자 A가 EA-08에 회신: 동의. ① 멈춤·`orderId` 유지는 같으나 남은 action은 `FAILED`(`actionResult` `취소됨: cancelOrder`), 돌던 동작은 끝까지 하고 `cancelOrder` `FINISHED`로 끝남을 알림 ② 같음(`loads`는 붙음 상태로만) ③ `cancelOrder` `FINISHED` 뒤 새 `orderId`는 받음(그 전은 `OTHER_ORDER_ACTIVE`). 취소·주행 실패 뒤 교대 구역 잠금은 직후 쥔 채, 다른 node 도착 때 가려던 구역까지 반납(고침, 단위 시험만). Gazebo·실제 Nav2·실제 E 잠금 서비스는 확인 안 함 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -336,6 +337,26 @@
 - **제안 기한:** 12/8(A·E 연동 때 같이).
 - **미회신 영향:** E는 `STOP`을 지금처럼 진행 작업을 끝까지 기다리는 방식으로 둡니다.
 - **근거:** E 작업계획 12/6 「설계와 다른 점」, `eyetoarm_amr/instant_actions.py`, E 상세설계 §5.4.
+
+**담당자 A 회신 (2026-12-07)**
+
+- **판정:** 동의 — `STOP`에 `cancelOrder`를 써도 됩니다. 다만 ①의 「`FAILED`가 아닌 취소 표시」는 지금 구현과 다르고(시작 안 한 action은 `FAILED`), ③은 `cancelOrder`가 끝난 뒤부터 맞습니다. ②는 E 가정과 같습니다. 아래 동작은 이미 구현된 것(`instantActions`는 `stopCharging`·`cancelOrder` 둘만, A 결정 2026-12-02 「가」)을 코드로 확인해 적은 것입니다.
+- **구체안:**
+
+  | # | E가 가정한 것 | 지금 연결부 동작 |
+  |---|---|---|
+  | ① | 멈추고 `state`의 `orderId`는 유지, 남은 action은 `FAILED`가 아닌 취소 표시 | **멈춤·`orderId` 유지는 같음.** 달리는 Nav2 목표에 바로 취소를 요청합니다(기다리지 않음). `orderId`·`orderUpdateId`·`lastNodeId`·`lastNodeSequenceId`는 그대로, `nodeStates`·`edgeStates`는 비우고 `driving`은 `false`. **남은 action은 `FAILED`이고 `actionResult`가 `취소됨: cancelOrder`** 입니다(VDA 5050 3.0.0 §6.1.3: 시작 안 한 action은 `FAILED`). 취소로 멈춘 주행은 `NODE_UNREACHABLE` 오류를 내지 않습니다. 이미 돌고 있는 동작(`pick`·`drop`·충전, 도킹 포함)은 중간에 멈추지 못해 끝까지 기다린 뒤 그 결과(`FINISHED`·`FAILED`, 실패면 `ACTION_FAILED` 오류도)를 그대로 보고합니다. 주행 중 다음 node에 도착해 버렸으면 도착은 기록하고 그 node의 action은 하지 않습니다. 움직임과 동작이 모두 멈추기 전까지 `cancelOrder`는 `RUNNING`, 멈춘 뒤 `FINISHED`(`actionResult` = `<취소한 orderId> 취소됨`) |
+  | ② | 남음(E는 파레트를 로봇 위로 두고 사용자 결정 대기) | **같음.** `loads`는 order와 상관없이 들기 노드의 붙음 상태(`lift/load_state`의 `attached`)로만 채우므로 취소해도 그대로 남습니다. 단 취소 때 돌던 `pick`·`drop`은 끝까지 하므로, `cancelOrder` `FINISHED` 뒤의 `loads`가 실제 결과입니다(`pick`이 끝나 붙었으면 들어 있고, `drop`이 끝났으면 비어 있음) |
+  | ③ | 받음(`OTHER_ORDER_ACTIVE`로 거부되지 않음) | **`cancelOrder`가 `FINISHED`가 된 뒤의 새 `orderId`는 받습니다.** 그 전(멈추는 중)에 보내면 `OTHER_ORDER_ACTIVE`로 거부됩니다(연결부는 order를 「끝남」으로 바꾼 다음에 `cancelOrder`를 `FINISHED`로 바꾸므로, `FINISHED`를 본 뒤 보내면 안전). 취소한 것과 같은 `orderId`에 더 큰 `orderUpdateId`는 `ORDER_UPDATE_FOLLOWING_CANCEL`로 거부합니다. 「파레트 밑」·「파레트를 든 채 멈춤」 표시가 켜져 있으면 새 order는 `MOBILE_ROBOT_NOT_AVAILABLE`로 거부합니다(BA-05, 사람이 확인 서비스로 풀 때까지). 주행 중 멈춘 자리는 node가 아니므로, 새 order의 첫 node로 먼저 주행합니다(`drive_to_first_node` 기본 `true`, 가안) |
+
+  - **E가 볼 것:** 취소가 끝났는지는 `orderId`로는 알 수 없습니다(취소 뒤에도 같은 값). E가 보낸 `cancelOrder`의 `actionId`가 `instantActionStates`에서 `FINISHED`인지로 보세요. 취소로 안 한 action과 실패한 action은 `actionStatus`가 둘 다 `FAILED`이므로 `actionResult`(`취소됨: cancelOrder`)와 `cancelOrder` 상태로 가립니다. `cancelOrder`가 `FAILED` + `NO_ORDER_TO_CANCEL`이면(실행 중 order 없음·`orderId` 다름·이미 취소 중) 그 order는 이미 끝난 것이므로 평소처럼 `actionStates`로 성공·실패를 판정하면 됩니다.
+  - **교대 구역 잠금:** 취소 때 쥔 잠금은 그 자리에서는 반납하지 않고 쥔 채 둡니다(취소 시점 위치를 모름, 주행 실패 때와 같음). 반납은 다음에 다른 node에 도착할 때입니다(아래 「미결 영향」). 잠금을 기다리는 중에 취소가 오면 잠금 결과가 나올 때까지(상한 120 s, 가안) 출발하지 않고 기다린 뒤 멈추며, 그 사이 잠금을 못 받으면 `NODE_UNREACHABLE` 오류가 함께 실립니다.
+- **근거:** `robot_ws/src/eyetoarm_amr/eyetoarm_amr/order_runner.py` 머리말 10~13행(취소 규칙), 25행(`취소됨: cancelOrder`), `_check_acceptable` 181~225행(188~190 파레트 밑, 198~199 취소한 order 갱신, 204~205 다른 order 실행 중), `cancel` 284~319행, `run`의 취소 분기 333·359·364·371행, `_finish` 483~510행(501행 끝남 표시 뒤 507~509행 취소 완료 알림); `instant_actions.py` `_cancel_order` 126~144행·`_cancel_finished` 146~149행; `vda_connector_node.py` 79행(`drive_to_first_node`)·`_on_load` 255~271행·`_navigate` 301~345행·`_cancel_navigation` 347~353행; `docking.py` `UnderPallet.order_block` 171~178행; `zone_lock_client.py` `acquire` 135~169행. 시험: `test/test_instant_actions.py`의 `test_cancel_while_driving_cancels_nav_and_fails_waiting_actions`·`test_cancel_reports_running_until_order_stops`·`test_cancel_during_action_that_then_fails_reports_its_failure`·`test_cancel_before_run_starts_runs_nothing`·`test_cancel_without_matching_order_fails_with_no_order_to_cancel`·`test_second_cancel_fails_and_order_after_cancel_rules`·`test_cancel_result_names_cancelled_order_even_if_new_order_arrives_first`, `test/test_cancel_navigation_ros.py` 3건(가짜 Nav2 액션 서버), `test/test_connector_core.py::test_state_carries_loads_power_position`, `test/test_under_pallet_ros.py::test_connector_reads_lift_attached_state_including_unknown`, `test/test_order_runner.py::test_other_order_active_rejected`, `test/test_under_pallet.py::test_new_order_rejected_then_accepted_after_clear`. [A 로봇 실행 상세설계](A담당_로봇실행_상세설계.md) §6.2 「지금 상태」·§9.9.
+- **영향 담당:** E(취소 판정을 `actionStatus`가 아니라 `actionResult`·`cancelOrder` 상태로 봄, 새 order는 `cancelOrder` `FINISHED` 뒤), A(연결부).
+- **결정 시점:** 12/8 A·E 연동 때 같이 확인.
+- **미결 영향:**
+  - **확인한 범위:** 단위 시험(가짜 MQTT·주행·서비스)과 ROS 시험(가짜 Nav2 액션 서버, 2026-12-07 위 시험 모두 통과)뿐입니다. **Gazebo·실제 Nav2·실제 MQTT 브로커에서는 확인 안 함**(12/8 연동 때 확인). 파레트를 든 채 취소한 뒤 `loads`가 남는지를 한 시험으로 본 것은 없고 코드 읽기로 확인했습니다. 잠금을 기다리는 중의 취소도 코드 읽기로만 확인했습니다.
+  - **교대 구역 잠금(고침, 2026-12-07):** 취소·주행 실패 직후에는 잠금을 쥔 채 두고, 그 뒤 로봇이 다른 node에 주행해 도착하면 가려던 구역의 잠금까지 반납합니다. 같은 구역으로 다시 가는 order면 새로 요청하지 않고 쥔 채 들어갑니다. 첫 node를 주행하지 않는 설정(`drive_to_first_node=false`)에서는 다음에 주행해 도착한 node에서 반납합니다. 이 고침은 **단위 시험(가짜 잠금 서비스)만 했으며 Gazebo·실제 E `ZoneLock` 서비스로는 확인 안 함**입니다(12/8 연동에서 잠금 옵션 `zone_lock_enabled`를 켤 때 확인). 잠금 옵션은 기본 꺼짐입니다.
 
 ## 4. 담당자 B(인식·주행)에게 요청 (1건)
 

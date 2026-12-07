@@ -11,6 +11,8 @@
   FAILED, 이미 돌고 있는 동작(들기·충전 서비스 호출)은 중간에 멈출 수 없어 끝까지 기다려 그 결과(FINISHED·FAILED)를
   보고한다. nodeStates·edgeStates는 비우고 orderId·orderUpdateId·lastNodeId·lastNodeSequenceId는 그대로 둔다.
   교대 구역 잠금은 주행 실패 때와 같이 쥔 채 둔다(취소 시점 위치를 모름, #523).
+- 잠금 반납(#590): 취소·실패 직후에는 쥔 채 두고, 그 뒤 로봇이 다른 node에 주행해 도착하면 앞 node의 잠금과 함께
+  얻었지만 도착하지 못한 node의 잠금도 반납을 요청한다(그 node와 같은 구역이면 잠금 클라이언트가 쥔 채 둠).
 """
 from __future__ import annotations
 
@@ -107,6 +109,9 @@ class OrderRunner:
         self._drive_to_first_node = drive_to_first_node
         self._lock = threading.Lock()
         self._held_node: str | None = None         # 마지막으로 도착한 node(order가 바뀌어도 이어짐, 잠금 반납용)
+        # 잠금을 얻었지만 아직 도착하지 못한 node(취소·실패로 멈추면 남음, order가 바뀌어도 이어짐, #590).
+        # _held_node와 함께 실행 스레드(run)에서만 읽고 쓴다.
+        self._unarrived_lock_nodes: list[str] = []
 
         # state에 실리는 값(VDA 필드 이름 그대로)
         self._order_id = ''
@@ -344,7 +349,8 @@ class OrderRunner:
             #    잠금 반납은 다음 node에 도착한 뒤(구역을 실제로 벗어난 뒤). 주행 실패 때는 쥔 채 둔다
             #    (로봇이 구역 안에 있을 수 있음, E가 임대 끝·위치로 판단 — E 상세설계 §4.6).
             node_id = item['nodeId']
-            if first_node and not self._drive_to_first_node:
+            driven = not (first_node and not self._drive_to_first_node)
+            if not driven:
                 self._arrive(item)
             else:
                 # 움직이기 전 준비(충전소에서 빠져나오기, #558). 잠금보다 먼저: 실패하면 구역 잠금을 쥐지 않고 끝냄
@@ -356,6 +362,8 @@ class OrderRunner:
                     failure = vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
                                             f'교대 구역 잠금을 얻지 못함 {node_id}: {why}', [('nodeId', node_id)])
                     break
+                if node_id not in self._unarrived_lock_nodes:
+                    self._unarrived_lock_nodes.append(node_id)
                 if self.cancel_requested:          # 잠금을 기다리는 동안 취소됨: 출발하지 않음(잠금은 쥔 채)
                     break
 
@@ -367,7 +375,7 @@ class OrderRunner:
                                             [('nodeId', node_id)])
                     break
                 self._arrive(item)
-            self._left_previous_node(node_id)
+            self._left_previous_node(node_id, driven)
             if self.cancel_requested:              # 도착은 기록하고 node action은 하지 않음
                 break
 
@@ -386,11 +394,21 @@ class OrderRunner:
             return vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
                                  f'주행 전 준비 예외 {type(exc).__name__}: {exc}', [('nodeId', node_id)])
 
-    def _left_previous_node(self, node_id: str) -> None:
-        """node에 도착함: 앞 node의 잠금을 반납하게 알리고 지금 node를 기억한다."""
+    def _left_previous_node(self, node_id: str, driven: bool = True) -> None:
+        """node에 도착함: 앞 node의 잠금을 반납하게 알리고 지금 node를 기억한다.
+
+        driven이면(이 node로 주행해 도착, 잠금 클라이언트가 이 node 구역을 지금 구역으로 앎) 얻었지만 도착하지 못한
+        node의 잠금도 반납을 요청한다(#590). 주행 없이 도착으로 친 첫 node에서는 그 목록을 다음 주행 도착까지 남긴다
+        (잠금 클라이언트의 지금 구역이 옛 목표 그대로라 반납을 건너뛸 수 있음).
+        """
         previous, self._held_node = self._held_node, node_id
-        if previous is not None and previous != node_id:
-            self._ports.zone_lock.release(previous)
+        to_release = [previous] if previous is not None and previous != node_id else []
+        if driven:
+            to_release += [n for n in self._unarrived_lock_nodes if n != node_id and n not in to_release]
+            self._unarrived_lock_nodes = []
+
+        for n in to_release:
+            self._ports.zone_lock.release(n)
 
     def _target_of(self, node: dict) -> NavTarget:
         """node 좌표: nodePosition이 있으면 그것, 없으면 설정 표."""

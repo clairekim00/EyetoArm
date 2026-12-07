@@ -56,13 +56,14 @@
     </include>
 
     <!-- 앞자리 파레트 P1·P2(같은 모델 pallet_bolt_ab, 파레트마다 볼트 A·B 상자 둘을 팔 쪽 변에 나란히).
-         P1 가운데 (0.19, -0.50) yaw 0 → 상자 B (0.115, -0.35)·A (0.265, -0.35).
-         P2 가운데 (0.19, 0.50) yaw π(상자가 팔 쪽 -y 변에 오도록 돌림) → 상자 A (0.115, 0.35)·B (0.265, 0.35).
+         P1 가운데 (0.16, -0.50) yaw 0 → 상자 B (0.085, -0.35)·A (0.235, -0.35).
+         P2 가운데 (0.16, 0.50) yaw π(상자가 팔 쪽 -y 변에 오도록 돌림) → 상자 A (0.085, 0.35)·B (0.235, 0.35).
+         셀 자리 x 0.16(BD-05·BA-06, D layout.yaml 12/4, #588. 예전 0.19).
          같은 모델을 돌린 것이라 P2는 A·B의 x 자리가 P1과 반대다(놓을 좌표는 놓을 상자 표가 줌).
-         파레트 x 끝 0.43과 벨트 x 0.45 사이 틈 0.02 m, 파레트 안쪽 변 |y| 0.26 m. 윗면 0.100 m(벨트 윗면과 같음, A 결정 2026-12-02 #542, 예전 0.22 m).
+         파레트 x 끝 0.40과 벨트 x 0.45 사이 틈 0.05 m(예전 0.19 때 0.43·0.02 m), 파레트 안쪽 변 |y| 0.26 m. 윗면 0.100 m(벨트 윗면과 같음, A 결정 2026-12-02 #542, 예전 0.22 m).
          파레트는 정적이 아니다(이동 로봇이 붙여 옮김). 너트 상자는 운반하지 않으므로(N3) 그대로 둔다. -->
-    <include><uri>model://pallet_bolt_ab</uri><name>pallet_p1</name><pose>0.19 -0.50 0 0 0 0</pose></include>
-    <include><uri>model://pallet_bolt_ab</uri><name>pallet_p2</name><pose>0.19 0.50 0 0 0 3.141593</pose></include>
+    <include><uri>model://pallet_bolt_ab</uri><name>pallet_p1</name><pose>0.16 -0.50 0 0 0 0</pose></include>
+    <include><uri>model://pallet_bolt_ab</uri><name>pallet_p2</name><pose>0.16 0.50 0 0 0 3.141593</pose></include>
     <!-- 너트 상자(벨트 끝) -->
     <include><uri>model://sort_bin_nut</uri><name>bin_nut</name><pose>0.55 0.70 0 0 0 0</pose></include>
 

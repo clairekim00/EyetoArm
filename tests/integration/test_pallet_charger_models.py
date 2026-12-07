@@ -396,7 +396,7 @@ class SortCellPalletsWorld(unittest.TestCase):
 
     BELT_X = (0.45, 0.65)      # 벨트 x 범위(m): conveyor_belt 폭 0.20, 가운데 x 0.55(sort_cell.sdf)
     BASE_R = 0.0756            # 팔 받침 충돌 반지름(m), UR5e base.stl(#527)
-    GAP = 0.02                 # 벨트·파레트 틈(m), 로봇 실행 상세설계 §4.2.1
+    GAP = 0.05                 # 벨트·파레트 틈(m). 셀 자리 x 0.16에서 0.05(D layout.yaml slots 주석, #588. 예전 x 0.19 때 0.02)
 
     @classmethod
     def setUpClass(cls):
@@ -442,13 +442,13 @@ class SortCellPalletsWorld(unittest.TestCase):
         self.assertEqual(items(self.world), items(ET.parse(SORT_WORLD).getroot().find("world")))
 
     def test_pallet_centers_and_bins_match_decision(self):
-        """파레트 가운데 P1 (0.19, −0.50)·P2 (0.19, 0.50), 상자 바닥 0.100 m, 상자 가운데 x {0.115, 0.265}·y ∓0.35(±1 mm).
+        """파레트 가운데 P1 (0.16, −0.50)·P2 (0.16, 0.50), 상자 바닥 0.100 m, 상자 가운데 x {0.085, 0.235}·y ∓0.35(±1 mm).
 
-        P1은 B (0.115, −0.35)·A (0.265, −0.35). P2는 같은 모델을 yaw π로 돌린 것이라 A·B의 x 자리가 반대다."""
-        self.assertEqual(self.inc["pallet_p1"][1][:2], [0.19, -0.50])
-        self.assertEqual(self.inc["pallet_p2"][1][:2], [0.19, 0.50])
-        expect = {"pallet_p1": {"bin_b": (0.115, -0.35), "bin_a": (0.265, -0.35)},
-                  "pallet_p2": {"bin_a": (0.115, 0.35), "bin_b": (0.265, 0.35)}}
+        셀 자리 x 0.16(BD-05·BA-06, #588. 예전 0.19). P1은 B (0.085, −0.35)·A (0.235, −0.35). P2는 같은 모델을 yaw π로 돌린 것이라 A·B의 x 자리가 반대다."""
+        self.assertEqual(self.inc["pallet_p1"][1][:2], [0.16, -0.50])
+        self.assertEqual(self.inc["pallet_p2"][1][:2], [0.16, 0.50])
+        expect = {"pallet_p1": {"bin_b": (0.085, -0.35), "bin_a": (0.235, -0.35)},
+                  "pallet_p2": {"bin_a": (0.085, 0.35), "bin_b": (0.235, 0.35)}}
         for pallet, want in expect.items():
             got = self.world_bins(pallet)
             for key, (ex, ey) in want.items():
@@ -458,7 +458,7 @@ class SortCellPalletsWorld(unittest.TestCase):
                 self.assertAlmostEqual(z, BELT_TOP_Z, delta=0.001, msg=(pallet, key))
 
     def test_pallets_clear_of_belt_base_nut_bin(self):
-        """파레트(0.48 m 사각)는 벨트와 0.02 m 이상, 팔 받침 원과 겹치지 않고, 너트 상자·서로와도 겹치지 않는다."""
+        """파레트(0.48 m 사각)는 벨트와 0.05 m 이상, 팔 받침 원과 겹치지 않고, 너트 상자·서로와도 겹치지 않는다."""
         half = self.ps.TOP_X / 2
         boxes = {}
         for pallet in ("pallet_p1", "pallet_p2"):

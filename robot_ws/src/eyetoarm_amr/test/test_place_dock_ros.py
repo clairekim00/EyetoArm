@@ -30,7 +30,7 @@ from test_docking import P, move_pallet_order  # noqa: E402
 from test_instant_actions import Bus  # noqa: E402
 
 WAIT_S = 10.0
-CELL_2 = (0.19, 0.50, -1.5708)          # D layout.yaml v0 CELL_2 자리 자세
+CELL_2 = (0.16, 0.50, -1.5708)          # D layout.yaml v0 CELL_2 자리 자세(x 0.16, BD-05·#588)
 
 
 class FakeServers:
