@@ -109,6 +109,8 @@ class LogisticsDisplay:
 
         bins = []
         for pallet in status["pallets"]:
+            if pallet.get("slot_id") == "CELL_NUT" and pallet.get("state") == "FULL_WAITING":
+                alerts.append("너트 상자 비우기 · 사람이 비운 뒤 ‘너트 상자 비움 확인’을 누르세요.")
             for bin_info in pallet["bins"]:
                 part = bin_info["part_class"]
                 bins.append(f"{PART_LABELS.get(part, part)}  ·  {bin_info['bin_id']}"
