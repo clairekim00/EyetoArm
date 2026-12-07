@@ -1,0 +1,234 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- 미리보기 전용(_workspace). 출하장 빨간 바닥 매트 + 출하 대기 자리 2칸(SHIP_1·SHIP_2) 바닥 도색. 시각 전용: collision 없음, static.
+       원점 = 매트 가운데 바닥(z 0), 축 = 강의실 축(+x 오른쪽/동, +y 앞벽). 월드에 world (−5.650, −3.650, 0) yaw −π/2 로 넣으면
+       강의실 매트 x 3.15~4.15, y −3.70~−1.65 (1.00 × 2.05 m). 칸 가운데 로컬 (0, −0.525) = 강의실 SHIP_1 (3.65, −3.20),
+       (0, +0.475) = SHIP_2 (3.65, −2.20). 칸 바깥 0.68 m 흰 U자(선 폭 0.05, 안쪽 0.58 m > 파레트 0.48 m), 열린 쪽 = 로컬 −x(랙 C 통로 쪽, 랙 C 끝 x 2.35 ↔ 매트 0.80 m).
+       칸 사이 흰 점선, 서쪽 여백에 노란 7획 숫자 01·02 와 진입 갈매기표(+x 방향, 바닥 표시). 파레트 자리는 비워 둠.
+       두 줄 출하 대기 칸 개념은 Mecalux Porcelanosa 사례 참고(외부 자산 복사 없음), 빨강은 우리 설계 선택. 도색 두께 1 mm, 윗면 z 0.003 m (숫자만 0.001 m 위, 윗면 0.004 m: 가장자리 띠와 같은 면 겹침 방지). -->
+  <model name="shipping_stage_preview">
+    <static>true</static>
+    <link name="floor_paint">
+      <visual name="mat">
+        <pose>0.0000 0.0000 0.0010 0 0 0.000000</pose>
+        <geometry><box><size>1.0000 2.0500 0.0020</size></box></geometry>
+        <material><ambient>0.42 0.07 0.06 1</ambient><diffuse>0.62 0.12 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="edge_n">
+        <pose>0.0000 1.0100 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>1.0000 0.0300 0.0010</size></box></geometry>
+        <material><ambient>0.24 0.04 0.035 1</ambient><diffuse>0.36 0.06 0.05 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="edge_s">
+        <pose>0.0000 -1.0100 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>1.0000 0.0300 0.0010</size></box></geometry>
+        <material><ambient>0.24 0.04 0.035 1</ambient><diffuse>0.36 0.06 0.05 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="edge_e">
+        <pose>0.4850 0.0000 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0300 1.9900 0.0010</size></box></geometry>
+        <material><ambient>0.24 0.04 0.035 1</ambient><diffuse>0.36 0.06 0.05 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="edge_w">
+        <pose>-0.4850 0.0000 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0300 1.9900 0.0010</size></box></geometry>
+        <material><ambient>0.24 0.04 0.035 1</ambient><diffuse>0.36 0.06 0.05 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_back">
+        <pose>0.3150 -0.5250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0500 0.6800 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_side_a">
+        <pose>0.0000 -0.8400 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_side_b">
+        <pose>0.0000 -0.2100 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_mouth_a">
+        <pose>-0.3150 -0.8050 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_mouth_b">
+        <pose>-0.3150 -0.2450 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d0_a">
+        <pose>-0.3600 -0.3525 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d0_b">
+        <pose>-0.3875 -0.3850 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d0_c">
+        <pose>-0.4425 -0.3850 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d0_d">
+        <pose>-0.4700 -0.3525 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d0_e">
+        <pose>-0.4425 -0.3200 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d0_f">
+        <pose>-0.3875 -0.3200 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d1_b">
+        <pose>-0.3875 -0.4700 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_d1_c">
+        <pose>-0.4425 -0.4700 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_chev_a">
+        <pose>-0.4200 -0.6300 0.0025 0 0 -0.785398</pose>
+        <geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_1_chev_b">
+        <pose>-0.4200 -0.6800 0.0025 0 0 0.785398</pose>
+        <geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_back">
+        <pose>0.3150 0.4750 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0500 0.6800 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_side_a">
+        <pose>0.0000 0.1600 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_side_b">
+        <pose>0.0000 0.7900 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_mouth_a">
+        <pose>-0.3150 0.1950 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_mouth_b">
+        <pose>-0.3150 0.7550 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d0_a">
+        <pose>-0.3600 0.6475 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d0_b">
+        <pose>-0.3875 0.6150 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d0_c">
+        <pose>-0.4425 0.6150 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d0_d">
+        <pose>-0.4700 0.6475 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d0_e">
+        <pose>-0.4425 0.6800 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d0_f">
+        <pose>-0.3875 0.6800 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d1_a">
+        <pose>-0.3600 0.5625 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d1_b">
+        <pose>-0.3875 0.5300 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d1_g">
+        <pose>-0.4150 0.5625 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d1_e">
+        <pose>-0.4425 0.5950 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0710 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_d1_d">
+        <pose>-0.4700 0.5625 0.0035 0 0 0.000000</pose>
+        <geometry><box><size>0.0160 0.0810 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_chev_a">
+        <pose>-0.4200 0.3700 0.0025 0 0 -0.785398</pose>
+        <geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="ship_2_chev_b">
+        <pose>-0.4200 0.3200 0.0025 0 0 0.785398</pose>
+        <geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry>
+        <material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="divider_0">
+        <pose>-0.4000 -0.0250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0800 0.0250 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="divider_1">
+        <pose>-0.2600 -0.0250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0800 0.0250 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="divider_2">
+        <pose>-0.1200 -0.0250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0800 0.0250 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="divider_3">
+        <pose>0.0200 -0.0250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0800 0.0250 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="divider_4">
+        <pose>0.1600 -0.0250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0800 0.0250 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+      <visual name="divider_5">
+        <pose>0.3000 -0.0250 0.0025 0 0 0.000000</pose>
+        <geometry><box><size>0.0800 0.0250 0.0010</size></box></geometry>
+        <material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

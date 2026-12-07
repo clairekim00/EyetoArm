@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!--
+  charging_dock_preview: 미리보기 전용(_workspace) AMR 충전소 겉모양 시안. 실제 충전·전기 기능 없음, 인증 제품 아님.
+  참고한 겉모양(형상은 자체 단순화, 로고·외부 자산 없음): MiR Charge 48V(MiR 브로셔 p.8, IDEC 제품 페이지) —
+  옅은 회색 낮은 함체, 어두운 앞 오목부, 바닥 충전판. MiR 제품 소개의 구리 접점 띠.
+  좌표 규칙은 저장소 charging_station 과 같음: 원점 = 패드 가운데 바닥(z 0), 로봇은 +x 쪽에서 들어와 원점에 선다.
+  - 함체 x −0.505~−0.325(깊이 0.18) × y ±0.24 × z 0~0.28: 충돌 상자 1개. 앞면 x −0.325 = 기존 기둥 앞면과 같음.
+    원점에 선 amr_lowdeck(0.40 × 0.30, 반 길이 0.20)와 앞면 사이 0.125 m.
+  - 바닥판 0.60 × 0.44 × 0.004(x −0.30~0.30), 구리 접점 띠 2개(y ±0.08), 앞 가장자리 녹색 띠(PARK 공유 표시): 겉모양만(충돌 없음).
+  - 오목부·환기 틈·녹색 상태등·아래 띠는 앞면 x −0.327~−0.325 안의 얇은 판(겉모양만).
+-->
+<sdf version="1.9">
+  <model name="charging_dock_preview">
+    <static>true</static>
+    <link name="link">
+      <collision name="housing"><pose>-0.415 0 0.14 0 0 0</pose><geometry><box><size>0.18 0.48 0.28</size></box></geometry></collision>
+      <visual name="housing_body"><pose>-0.4160 0.0000 0.1300 0 0 0</pose><geometry><box><size>0.1780 0.4800 0.2600</size></box></geometry><material><ambient>0.70 0.71 0.72 1</ambient><diffuse>0.86 0.87 0.88 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.1</metalness><roughness>0.5</roughness></metal></pbr></material></visual>
+      <visual name="housing_top_inset"><pose>-0.4180 0.0000 0.2700 0 0 0</pose><geometry><box><size>0.1600 0.4400 0.0200</size></box></geometry><material><ambient>0.62 0.63 0.64 1</ambient><diffuse>0.78 0.79 0.80 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.1</metalness><roughness>0.5</roughness></metal></pbr></material></visual>
+      <visual name="front_plate"><pose>-0.3265 0.0000 0.1300 0 0 0</pose><geometry><box><size>0.0010 0.4800 0.2600</size></box></geometry><material><ambient>0.70 0.71 0.72 1</ambient><diffuse>0.86 0.87 0.88 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.1</metalness><roughness>0.5</roughness></metal></pbr></material></visual>
+      <visual name="front_recess"><pose>-0.3255 0.0000 0.1000 0 0 0</pose><geometry><box><size>0.0010 0.3600 0.1200</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="vent_0"><pose>-0.3255 0.0000 0.1850 0 0 0</pose><geometry><box><size>0.0010 0.3000 0.0050</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="vent_1"><pose>-0.3255 0.0000 0.1970 0 0 0</pose><geometry><box><size>0.0010 0.3000 0.0050</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="vent_2"><pose>-0.3255 0.0000 0.2090 0 0 0</pose><geometry><box><size>0.0010 0.3000 0.0050</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="vent_3"><pose>-0.3255 0.0000 0.2210 0 0 0</pose><geometry><box><size>0.0010 0.3000 0.0050</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="vent_4"><pose>-0.3255 0.0000 0.2330 0 0 0</pose><geometry><box><size>0.0010 0.3000 0.0050</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="status_led"><pose>-0.3255 0.1700 0.2400 0 0 0</pose><geometry><box><size>0.0010 0.0400 0.0120</size></box></geometry><material><ambient>0.05 0.35 0.10 1</ambient><diffuse>0.10 0.70 0.20 1</diffuse><specular>0.2 0.2 0.2 1</specular><emissive>0.10 0.80 0.25 1</emissive><pbr><metal><metalness>0.2</metalness><roughness>0.6</roughness></metal></pbr></material></visual>
+      <visual name="kick_plate"><pose>-0.3255 0.0000 0.0120 0 0 0</pose><geometry><box><size>0.0010 0.4800 0.0240</size></box></geometry><material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.8</roughness></metal></pbr></material></visual>
+      <visual name="floor_plate"><pose>0.0000 0.0000 0.0020 0 0 0</pose><geometry><box><size>0.6000 0.4400 0.0040</size></box></geometry><material><ambient>0.14 0.15 0.16 1</ambient><diffuse>0.22 0.23 0.25 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.3</metalness><roughness>0.7</roughness></metal></pbr></material></visual>
+      <visual name="contact_l"><pose>0.0000 0.0800 0.0045 0 0 0</pose><geometry><box><size>0.3000 0.0300 0.0010</size></box></geometry><material><ambient>0.45 0.24 0.10 1</ambient><diffuse>0.80 0.45 0.20 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.9</metalness><roughness>0.3</roughness></metal></pbr></material></visual>
+      <visual name="contact_r"><pose>0.0000 -0.0800 0.0045 0 0 0</pose><geometry><box><size>0.3000 0.0300 0.0010</size></box></geometry><material><ambient>0.45 0.24 0.10 1</ambient><diffuse>0.80 0.45 0.20 1</diffuse><specular>0.2 0.2 0.2 1</specular><pbr><metal><metalness>0.9</metalness><roughness>0.3</roughness></metal></pbr></material></visual>
+      <visual name="park_edge"><pose>0.2950 0.0000 0.0045 0 0 0</pose><geometry><box><size>0.0100 0.4400 0.0010</size></box></geometry><material><ambient>0.05 0.30 0.10 1</ambient><diffuse>0.10 0.55 0.18 1</diffuse><specular>0.2 0.2 0.2 1</specular><emissive>0.04 0.25 0.08 1</emissive><pbr><metal><metalness>0.2</metalness><roughness>0.6</roughness></metal></pbr></material></visual>
+    </link>
+  </model>
+</sdf>
