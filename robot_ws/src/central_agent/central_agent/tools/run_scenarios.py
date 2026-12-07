@@ -6,7 +6,7 @@
 필요: mosquitto가 떠 있음(localhost:1883), 진짜 C 실행 관리자·진짜 이동 로봇 연결부는 꺼져 있음
 (가짜가 같은 이름을 씀).
 
-실행:  ros2 run central_agent run_scenarios               # 전부(S1~S5, S2A, S8, S9)
+실행:  ros2 run central_agent run_scenarios               # 전부(S1~S7, S2A, S7A, S8, S9)
        ros2 run central_agent run_scenarios S1 S4         # 고른 것만
 결과:  화면에 표, 결과 폴더에 results.json과 프로세스 로그. 기본 폴더는 저장소 최상위의
        outputs/central_agent/scenarios/<시각>(.gitignore의 /outputs/라 git에 안 들어감), --out으로 바꿈.

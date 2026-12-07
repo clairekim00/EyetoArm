@@ -31,7 +31,7 @@ mosquitto_pub -t eyetoarm/agent/command -q 1 -m '{"request_id":"r1","command":"S
 ## 2. 자동 판정: 시나리오 실행기
 
 ```
-ros2 run central_agent run_scenarios           # 전부(S1~S7, S2A, S8, S9, 약 6분)
+ros2 run central_agent run_scenarios           # 전부(S1~S7, S2A, S7A, S8, S9, 약 7분)
 ros2 run central_agent run_scenarios S1 S4     # 고른 것만
 ```
 
@@ -47,6 +47,7 @@ E의 기록·상태 파일은 시나리오 폴더에 따로 둡니다(다른 시
 | S5 | 배터리 25 %에서 시작 | 충전 작업을 먼저 보내고, 충전 뒤 교체 끝까지 |
 | S6 | 빼기 운반 중 E 재시작 | `PAUSED`로 복원(세대 그대로), 로봇과 맞춰 이어 감 → `RESUME` → 교체 끝까지 |
 | S7 | 사용자 `PAUSE` → `RESUME` → `STOP` | 일시정지 중 진행 작업은 끝까지·새 작업 없음, 정지 때 대기 작업 취소·진행 작업 끝난 뒤 `OFF` |
+| S7A | 시작 직후 `PAUSE`, 일시정지 중 상자가 꽉 참 | 표에서 내리고 대기 파레트로 넘김(`FULL_WAITING`), 새 작업 없음 → `RESUME` → 찬 파레트 빼기가 이어져 교체 끝까지 |
 | S2A | S2 + 자동 복구 켬 | 사용자 대기 없이 자동 재시도 1회 → 교체 끝까지 |
 | S8 | 분류 팔 잠김, 자동 복구 켬 | E가 `~/recover_run` 1회 → 풀림 → 교체 끝까지 |
 | S9 | 분류 팔 잠김, 자동 복구 실패 | 다시 안 함, 화면 「사용자 승인 대기」 |
