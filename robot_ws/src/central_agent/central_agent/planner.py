@@ -141,6 +141,9 @@ def estimate_use(world: World, serial: str, task: Task, prm: Params) -> float:
 
 # ---- decide ----
 
+# 로봇 작업 없이 표·파레트 상태만 바꾸는 결정(일시정지 중에도 함)
+TABLE_DECISIONS = (D.DEACTIVATE, D.ACTIVATE, D.SET_SORT_PLAN, D.NOTIFY)
+
 def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
     out: list[Decision] = []
     mode = world.agent.mode
@@ -181,6 +184,9 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
     if mode == AgentMode.PAUSED:
         # 새로 허가·넘김 요청은 안 하지만, 로봇이 구역 일을 마쳤으면 잠금을 풀고 넘김 요청을
         # 내려 분류 팔이 일시정지 동안에도 구역을 쓰게 한다.
+        # 놓을 상자 표 쪽 결정(꽉 찬 상자 내리기·대기 파레트 올리기·HOLD·너트 알림)은 로봇을 움직이지
+        # 않으므로 일시정지 중에도 한다. 안 하면 분류 팔이 찬 상자에 계속 놓는다. 운반 작업은 만들지 않음.
+        out += [d for d in _swap_decisions(world, now_ns) if d.kind in TABLE_DECISIONS]
         return out + _lock_decisions(world, now_ns, prm, active=False)
     if mode != AgentMode.RUNNING or world.arm.is_stale(now_ns, prm.stale_ns):
         return out

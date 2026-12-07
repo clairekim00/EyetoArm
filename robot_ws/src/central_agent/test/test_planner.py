@@ -264,12 +264,43 @@ def test_empty_pallet_at_ship_goes_straight_to_free_cell():
 
 # ---- 막는 조건 (§6.1) ----
 
-@pytest.mark.parametrize('mode', [AgentMode.OFF, AgentMode.PAUSED])
-def test_no_decisions_unless_running(mode):
+def test_no_decisions_when_off():
     sim = Sim()
-    sim.world.agent.mode = mode
+    sim.world.agent.mode = AgentMode.OFF
     sim.count('P1', 10)
     assert decide(sim.world, sim.now + SEC, PRM) == []
+
+
+def test_paused_takes_full_bin_off_table_but_moves_no_robot():
+    """일시정지 중에도 찬 상자는 표에서 내리고 대기 파레트를 올린다(분류 팔이 찬 상자에 계속
+    놓지 않게). 운반 작업·잠금 허가는 만들지 않는다. 다시 시작하면 찬 파레트 빼기가 이어진다."""
+    sim = Sim()
+    w = sim.world
+    w.agent.mode = AgentMode.PAUSED
+    sim.count('P1', 10)                               # 볼트 A 상자가 꽉 참
+    sim.tick(3)
+    assert [d.kind for _, d in sim.log if d.kind in (D.DEACTIVATE, D.ACTIVATE)] == [
+        D.DEACTIVATE, D.ACTIVATE]                     # 한 번만(다음 tick에 되풀이 안 함)
+    for pc in ('BOLT_A', 'BOLT_B'):
+        e = w.place_table[pc]
+        assert (e.active, e.pallet_id) == (True, 'P2')
+    assert w.pallets['P1'].state == P.FULL_WAITING
+    assert not w.tasks                                # 로봇 일은 만들지 않음
+    assert not sim.kinds(D.CREATE_TASK) and not sim.kinds(D.GRANT_LOCK)
+    w.agent.mode = AgentMode.RUNNING                  # 다시 시작 → 찬 파레트를 출하장으로
+    sim.tick(30)
+    assert ('P1', 'CELL_1', 'SHIP_2') in sim.moves()
+
+
+def test_paused_holds_kind_when_no_standby_pallet():
+    sim = Sim()
+    w = sim.world
+    w.pallets['P2'].state = P.EMPTY_READY             # 셀 2의 파레트가 대기가 아님 → 넘길 곳 없음
+    w.agent.mode = AgentMode.PAUSED
+    sim.count('P1', 10)
+    sim.tick()
+    assert {d.part_class for d in sim.kinds(D.SET_SORT_PLAN)} >= {'BOLT_A'}
+    assert not w.tasks
 
 
 def test_stale_arm_blocks_everything():
