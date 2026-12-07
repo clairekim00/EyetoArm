@@ -43,6 +43,8 @@ ORDER_UPDATE_FOLLOWING_CANCEL = 'ORDER_UPDATE_FOLLOWING_CANCEL'   # WARNING, 취
 MOBILE_ROBOT_NOT_AVAILABLE = 'MOBILE_ROBOT_NOT_AVAILABLE'   # WARNING, 참조 orderId, 새 order를 받을 수 없는 동안(6.1.4.9)
 # 동작 실패는 표 9에 해당 항목이 없어 이 프로젝트가 정한 이름이다(VDA 미리 정한 이름 아님).
 ACTION_FAILED = 'ACTION_FAILED'
+# 교대 구역 잠금 반납 호출이 예상 밖 예외로 끝남(WARNING, 참조 nodeId). 표 9에 해당 항목이 없어 이 프로젝트 이름(#595).
+ZONE_LOCK_RELEASE_FAILED = 'ZONE_LOCK_RELEASE_FAILED'
 
 UINT32_MAX = 2**32 - 1
 
