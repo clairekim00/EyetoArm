@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 
 import yaml
@@ -30,6 +31,46 @@ class ConnectorSettings:
     zone_of_node: dict[str, str] = field(default_factory=dict)   # nodeId → 교대 구역 zone_id(§6.3, 가안)
     place_docks: dict[str, PlacePose] = field(default_factory=dict)   # nodeId → 내려놓기 도킹 자리 자세(BA-08)
     place_dock_type: str = DEFAULT_PLACE_DOCK_TYPE
+    precise_nodes: tuple[str, ...] = ()   # 정밀 도착 BT로 갈 node(도킹 준비 자세, B-16). BT 경로는 노드 매개변수
+
+
+@dataclass(frozen=True)
+class PreciseArrival:
+    """준비 자세 정밀 도착(A 협업 요청 B-16 B 회신): 고른 node로 가는 navigate_to_pose에만 behavior_tree를 넣는다.
+
+    behavior_tree가 빈 값이면 꺼짐이다. 이때 모든 목표의 behavior_tree는 빈 값(= Nav2 기본 BT)이라 지금 동작 그대로다.
+    """
+
+    nodes: frozenset[str] = frozenset()
+    behavior_tree: str = ''
+
+    @property
+    def enabled(self) -> bool:
+        """정밀 BT를 실제로 넣는지."""
+        return bool(self.behavior_tree) and bool(self.nodes)
+
+    def behavior_tree_for(self, node_id: str) -> str:
+        """이 node로 가는 navigate_to_pose 목표의 behavior_tree 값(정밀 대상이 아니면 '' = 기본 BT)."""
+        return self.behavior_tree if self.enabled and node_id in self.nodes else ''
+
+
+def make_precise_arrival(nodes: tuple[str, ...], behavior_tree: str) -> PreciseArrival:
+    """설정 파일의 node 목록과 노드 매개변수의 BT 경로 → PreciseArrival. 틀리면 ValueError(조용히 기본 BT로 가지 않음).
+
+    BT 경로가 빈 값이면 꺼짐(node 목록은 무시). 경로를 주면 절대 경로이고 파일이 있어야 하며(Nav2 bt_navigator는
+    상대 경로를 자기 작업 폴더 기준으로 읽음, B 회신은 절대 경로), node 목록이 비면 안 된다(켰는데 아무 node에도 안 씀).
+    """
+    if not isinstance(behavior_tree, str):
+        raise ValueError(f'precise_arrival_bt는 문자열: {behavior_tree!r}')
+    if not behavior_tree:
+        return PreciseArrival(frozenset(nodes), '')
+    if not os.path.isabs(behavior_tree):
+        raise ValueError(f'precise_arrival_bt는 절대 경로여야 함: {behavior_tree!r}')
+    if not os.path.isfile(behavior_tree):
+        raise ValueError(f'precise_arrival_bt 파일이 없음: {behavior_tree}')
+    if not nodes:
+        raise ValueError('precise_arrival_bt를 줬는데 설정 파일 precise_arrival.nodes가 비었음')
+    return PreciseArrival(frozenset(nodes), behavior_tree)
 
 
 def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
@@ -67,8 +108,34 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     # 5) 내려놓기 도킹 자리 표(BA-08)
     place_docks, place_dock_type = parse_place_dock(data.get('place_dock', {}) or {})
 
+    # 6) 정밀 도착 node 목록(B-16). node 좌표 표에 있어야 함(E order는 nodePosition을 주지 않음)
+    precise_nodes = parse_precise_nodes(data.get('precise_arrival', {}) or {}, table)
+
     return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node,
-                             place_docks=place_docks, place_dock_type=place_dock_type)
+                             place_docks=place_docks, place_dock_type=place_dock_type, precise_nodes=precise_nodes)
+
+
+def parse_precise_nodes(section: dict, node_table: dict[str, NavTarget]) -> tuple[str, ...]:
+    """`precise_arrival: {nodes: [nodeId, ...]}` → nodeId 목록. 비었거나 겹치거나 node 표에 없으면 ValueError."""
+    if not isinstance(section, dict):
+        raise ValueError('precise_arrival은 사전')
+    unknown = set(section) - {'nodes'}
+    if unknown:
+        raise ValueError(f'precise_arrival에 모르는 키 {sorted(unknown)} (BT 경로는 노드 매개변수 precise_arrival_bt)')
+    nodes = section.get('nodes', []) or []
+    if not isinstance(nodes, list):
+        raise ValueError('precise_arrival.nodes는 nodeId 목록')
+
+    out: list[str] = []
+    for node_id in nodes:
+        if not isinstance(node_id, str) or not node_id:
+            raise ValueError(f'precise_arrival.nodes nodeId가 비었거나 문자열이 아님: {node_id!r}')
+        if node_id in out:
+            raise ValueError(f'precise_arrival.nodes에 {node_id}가 두 번 있음')
+        if node_id not in node_table:
+            raise ValueError(f'precise_arrival.nodes {node_id}가 nodes 좌표 표에 없음')
+        out.append(node_id)
+    return tuple(out)
 
 
 def parse_place_dock(section: dict) -> tuple[dict[str, PlacePose], str]:
