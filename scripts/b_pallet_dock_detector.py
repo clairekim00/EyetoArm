@@ -11,6 +11,7 @@ opennav_docking의 SimpleNonChargingDock이 `use_external_detection_pose: true`�
   1. 스캔 점을 이웃 거리로 묶고 폭이 좁은 덩어리(다리 0.03 m)만 다리 후보로 둠
      폭이 넓은 덩어리는 그 안의 뒤 면 직선(팔 받침 등)을 빼고 그 앞에 선 좁은 조각을 다리 후보로 둠(B-16: 받침 면이
      뒤 다리 뒤 1 cm면 다리와 한 덩어리로 묶여 빠졌음, tests/unit/test_b_pallet_dock_detector.py)
+     모든 점이 긴 직선(레일·벽, 0.30 m 이상) 위에 있는 덩어리는 다리 후보에서 뺌(B-20: 멀리서 잘린 레일 조각이 다리 줄과 짝을 만들었음)
   2. 두 후보 사이가 다리 중심 간격 0.45 m(A 파레트: 다리 중심 ±0.225 m, BA-03)에 가까운 짝을 찾음
   3. 짝의 가운데에서 로봇 앞쪽 법선 방향으로 ±0.225 m → 앞 다리 짝이면 +, 뒤 다리 짝이면 − 가 파레트 가운데
      (로봇은 파레트에 앞으로만 들어감, D §6.1. 「로봇에서 먼 쪽」으로 정하면 뒤 다리가 라이다 바로 앞일 때 뒤집힘 — #275)
@@ -50,6 +51,14 @@ CLUSTER_GAP_RAYS = 3.0       # 같은 다리 안 이웃 점 간격은 거리 × 
                              # 7 cm 옆이면 빈 광선 없이 0.047 m 떨어져 찍혀 고정 0.05 m로는 한 덩어리가 됨(#274, Gazebo 녹화로 확인)
 BACK_LINE_TOL_M = 0.006      # 넓은 덩어리에서 뒤 면(받침) 직선 위로 보는 거리(가안: 스캔 잡음보다 크고 다리 두께 0.03 m보다 충분히 작게, B-16)
 BACK_LINE_MIN_PTS = 5        # 뒤 면 직선으로 볼 최소 점 수(가안)
+LONG_LINE_MIN_M = 0.30       # 이보다 긴 직선 조각(레일·벽) 위에 가운데가 오는 덩어리는 다리 후보에서 뺌(B-20, 가안).
+                             # 셀 x 0.19에서는 레일이 멀수록 짧은 조각으로 잘려 다리 후보가 되고 다리 줄과 0.45 m 짝을 만들었음
+LONG_LINE_TOL_M = 0.010      # 직선 위로 보는 점 거리(가안: 라이다 σ 5 mm의 2배)
+LONG_LINE_GAP_M = 0.20       # 직선 방향으로 이보다 벌어지면 조각을 끊음(가안: 레일 먼 점 간격 ≤ 0.13 m, 다리 사이 0.42 m)
+LONG_LINE_MIN_PTS = 6        # 조각의 최소 점 수(가안)
+LONG_LINE_MAX = 4            # 찾는 직선 수 상한(가안: 레일·벽 몇 개)
+LONG_LINE_REJECT_M = 0.020   # 덩어리의 모든 점이 직선에서 이 안이면 직선 조각으로 보고 뺌(가안: σ 5 mm의 4배).
+                             # x 0.16 레일 옆 다리 앞면은 레일 선에서 0.02~0.05 m, 받침 앞 다리(B-16) 앞면은 0.03 m 이상이라 남음
 MAX_RANGE_M = 2.0           # 이보다 먼 점은 보지 않음(준비 자세 0.65 m 앞이면 충분, 가안)
 MAX_FIRST_ANGLE_RAD = math.radians(35)   # 첫 추정: 파레트 방향이 로봇 앞에서 이 각도 안(가안, 거르기만)
 FIRST_MIN_X_M = 0.2          # 첫 추정: 파레트 가운데가 라이다 앞 이 거리~FIRST_MAX_X_M 안(가안). 멀리서 미리 잡지 않게(#274)
@@ -80,14 +89,68 @@ def scan_points(ranges, angle_min, angle_inc, range_min, range_max):
     return np.column_stack([r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), k[ok]])
 
 
+def long_lines(pts):
+    """스캔 점 (N, 2+)에서 레일·벽 같은 긴 직선 조각 목록 [(점, 방향, 법선, 시작, 끝)]을 돌려준다(B-20).
+    점 쌍으로 직선을 세워 LONG_LINE_TOL_M 안에 가장 많은 점이 오르는 직선을 고르고(잡음에 강하게), 그 점들로 다시 맞춘 뒤
+    직선 방향으로 늘어놓아 LONG_LINE_GAP_M보다 벌어진 곳에서 끊음. 길이 LONG_LINE_MIN_M·점 LONG_LINE_MIN_PTS 이상인
+    조각만 둠. 파레트 다리 줄은 다리 사이 0.42 m가 비어 끊기므로 긴 조각이 안 됨. 올라간 점을 빼고 LONG_LINE_MAX개까지 되풀이."""
+    g = np.asarray(pts, dtype=float)[:, :2]
+    out = []
+    for _ in range(LONG_LINE_MAX):
+        n = len(g)
+        if n < LONG_LINE_MIN_PTS:
+            break
+        idx = np.arange(0, n, max(1, n // 40))
+        i, j = np.triu_indices(idx.size, 1)
+        i, j = idx[i], idx[j]
+        d = g[j] - g[i]
+        ln = np.hypot(d[:, 0], d[:, 1])
+        ok = ln >= 0.05
+        if not ok.any():
+            break
+        i, d, ln = i[ok], d[ok], ln[ok]
+        nrm = np.column_stack([-d[:, 1], d[:, 0]]) / ln[:, None]
+        dist = np.einsum("pnk,pk->pn", g[None, :, :] - g[i][:, None, :], nrm)
+        cnt = np.count_nonzero(np.abs(dist) <= LONG_LINE_TOL_M, axis=1)
+        b = int(np.argmax(cnt))
+        if cnt[b] < LONG_LINE_MIN_PTS:
+            break
+        inl = np.abs(dist[b]) <= LONG_LINE_TOL_M
+        q = g[inl]
+        c0 = q.mean(axis=0)
+        _, _, vt = np.linalg.svd(q - c0, full_matrices=False)
+        u, nv = vt[0], vt[1]
+        inl = np.abs((g - c0) @ nv) <= LONG_LINE_TOL_M      # 다시 맞춘 직선으로 올라간 점
+        t = np.sort((g[inl] - c0) @ u)
+        cut = np.flatnonzero(np.diff(t) > LONG_LINE_GAP_M)
+        for a_, b_ in zip(np.r_[0, cut + 1], np.r_[cut, t.size - 1]):
+            if b_ - a_ + 1 >= LONG_LINE_MIN_PTS and t[b_] - t[a_] >= LONG_LINE_MIN_M:
+                out.append((c0, u, nv, float(t[a_]), float(t[b_])))
+        g = g[~inl]
+    return out
+
+
+def on_long_line(p, lines):
+    """덩어리 점들 p (N, 2)가 모두 한 긴 직선 조각 위(법선 LONG_LINE_REJECT_M 안, 조각 끝에서 LONG_LINE_REJECT_M 안)인지
+    = 레일·벽에서 잘린 조각. 다리는 앞면이 직선에서 떨어져 있어 모든 점이 오르지 않음(받침 면 앞 다리 B-16, 레일 옆 다리 B-20)."""
+    for c0, u, nv, t0, t1 in lines:
+        v = p - c0
+        t = v @ u
+        if np.all(np.abs(v @ nv) <= LONG_LINE_REJECT_M) and np.all((t >= t0 - LONG_LINE_REJECT_M) & (t <= t1 + LONG_LINE_REJECT_M)):
+            return True
+    return False
+
+
 def leg_candidates(pts, angle_inc=math.radians(1.0)):
     """스캔 순서대로 이웃 점을 묶어 폭이 좁은 덩어리의 중심을 돌려준다.
-    사이에 빈 광선이 있으면 가까워도 나눔(#274: 이웃 파레트 다리가 약 4 cm 옆이라 한 덩어리로 묶여 둘 다 빠졌음)."""
+    사이에 빈 광선이 있으면 가까워도 나눔(#274: 이웃 파레트 다리가 약 4 cm 옆이라 한 덩어리로 묶여 둘 다 빠졌음).
+    긴 직선(레일·벽) 위에 가운데가 오는 덩어리는 다리 후보에서 뺌(B-20, long_lines)."""
     if len(pts) == 0:
         return []
     pts = np.asarray(pts, dtype=float)
     if pts.shape[1] == 2:
         pts = np.column_stack([pts, np.arange(len(pts))])
+    lines = long_lines(pts)
     groups, cur = [], [pts[0]]
     for p in pts[1:]:
         gap = min(CLUSTER_GAP_M, max(CLUSTER_GAP_MIN_M, np.hypot(*p[:2]) * angle_inc * CLUSTER_GAP_RAYS))
@@ -103,6 +166,8 @@ def leg_candidates(pts, angle_inc=math.radians(1.0)):
         pieces = [g] if np.hypot(*(g[-1] - g[0])) <= LEG_MAX_WIDTH_M else occluding_pieces(g)
         for p in pieces:
             c = p.mean(axis=0)
+            if on_long_line(p, lines):
+                continue
             out.append(c + LEG_HALF_WIDTH_M * c / np.hypot(*c))
     return out
 
