@@ -13,6 +13,9 @@
   교대 구역 잠금은 주행 실패 때와 같이 쥔 채 둔다(취소 시점 위치를 모름, #523).
 - 잠금 반납(#590): 취소·실패 직후에는 쥔 채 두고, 그 뒤 로봇이 다른 node에 주행해 도착하면 앞 node의 잠금과 함께
   얻었지만 도착하지 못한 node의 잠금도 반납을 요청한다(그 node와 같은 구역이면 잠금 클라이언트가 쥔 채 둠).
+- 잠금 호출의 예상 밖 예외(#595): 얻기 예외는 그 node로 가지 않고 order 실패(NODE_UNREACHABLE). 반납 예외는 order를
+  멈추지 않고 경고 오류(ZONE_LOCK_RELEASE_FAILED)를 남긴 뒤 그 node를 반납 대기 목록에 다시 넣어 다음 주행 도착 때 또
+  반납한다. 실행 스레드가 예외로 끝나 order가 「실행 중」으로 남지 않게 한다.
 """
 from __future__ import annotations
 
@@ -109,9 +112,10 @@ class OrderRunner:
         self._drive_to_first_node = drive_to_first_node
         self._lock = threading.Lock()
         self._held_node: str | None = None         # 마지막으로 도착한 node(order가 바뀌어도 이어짐, 잠금 반납용)
-        # 잠금을 얻었지만 아직 도착하지 못한 node(취소·실패로 멈추면 남음, order가 바뀌어도 이어짐, #590).
+        # 반납을 아직 마치지 못한 node: 잠금을 얻었지만 도착하지 못한 node(취소·실패로 멈추면 남음, #590)와
+        # 반납 호출이 예상 밖 예외로 끝난 node(#595). order가 바뀌어도 이어지고, 다음 주행 도착 때 반납한다.
         # _held_node와 함께 실행 스레드(run)에서만 읽고 쓴다.
-        self._unarrived_lock_nodes: list[str] = []
+        self._pending_release_nodes: list[str] = []
 
         # state에 실리는 값(VDA 필드 이름 그대로)
         self._order_id = ''
@@ -357,13 +361,13 @@ class OrderRunner:
                 failure = self._before_drive(node_id)
                 if failure:
                     break
-                if not self._ports.zone_lock.acquire(node_id):
-                    why = getattr(self._ports.zone_lock, 'last_failure', '') or '거절'
+                why = self._acquire_lock(node_id)
+                if why:
                     failure = vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
                                             f'교대 구역 잠금을 얻지 못함 {node_id}: {why}', [('nodeId', node_id)])
                     break
-                if node_id not in self._unarrived_lock_nodes:
-                    self._unarrived_lock_nodes.append(node_id)
+                if node_id not in self._pending_release_nodes:
+                    self._pending_release_nodes.append(node_id)
                 if self.cancel_requested:          # 잠금을 기다리는 동안 취소됨: 출발하지 않음(잠금은 쥔 채)
                     break
 
@@ -394,21 +398,42 @@ class OrderRunner:
             return vm.make_error(vm.NODE_UNREACHABLE, 'CRITICAL',
                                  f'주행 전 준비 예외 {type(exc).__name__}: {exc}', [('nodeId', node_id)])
 
+    def _acquire_lock(self, node_id: str) -> str:
+        """node 잠금을 얻는다. 얻으면 '', 못 얻으면 이유. 예상 밖 예외도 못 얻음으로 본다(들어가지 않는 쪽, #595)."""
+        try:
+            if self._ports.zone_lock.acquire(node_id):
+                return ''
+        except Exception as exc:                  # 잠금 호출만 감쌈: 실행 스레드가 끊기면 order가 실행 중으로 남음
+            return f'잠금 호출 예외 {type(exc).__name__}: {exc}'
+        return getattr(self._ports.zone_lock, 'last_failure', '') or '거절'
+
     def _left_previous_node(self, node_id: str, driven: bool = True) -> None:
         """node에 도착함: 앞 node의 잠금을 반납하게 알리고 지금 node를 기억한다.
 
         driven이면(이 node로 주행해 도착, 잠금 클라이언트가 이 node 구역을 지금 구역으로 앎) 얻었지만 도착하지 못한
         node의 잠금도 반납을 요청한다(#590). 주행 없이 도착으로 친 첫 node에서는 그 목록을 다음 주행 도착까지 남긴다
         (잠금 클라이언트의 지금 구역이 옛 목표 그대로라 반납을 건너뛸 수 있음).
+        반납 호출이 예상 밖 예외를 내면 그 node를 목록에 다시 넣고 경고 오류를 남긴다(#595, order는 계속).
         """
         previous, self._held_node = self._held_node, node_id
         to_release = [previous] if previous is not None and previous != node_id else []
         if driven:
-            to_release += [n for n in self._unarrived_lock_nodes if n != node_id and n not in to_release]
-            self._unarrived_lock_nodes = []
+            to_release += [n for n in self._pending_release_nodes if n != node_id and n not in to_release]
+            self._pending_release_nodes = []
 
+        failed = False
         for n in to_release:
-            self._ports.zone_lock.release(n)
+            try:
+                self._ports.zone_lock.release(n)
+            except Exception as exc:              # 잠금 호출만 감쌈: 남은 반납도 이어서 하고 다음 도착 때 다시
+                if n not in self._pending_release_nodes:
+                    self._pending_release_nodes.append(n)
+                self.add_error(vm.make_error(vm.ZONE_LOCK_RELEASE_FAILED, 'WARNING',
+                                             f'교대 구역 잠금 반납 예외 {type(exc).__name__}: {exc} (node {n}), '
+                                             '쥔 채 두고 다음 도착 때 다시 반납', [('nodeId', n)]))
+                failed = True
+        if failed:
+            self._on_change()
 
     def _target_of(self, node: dict) -> NavTarget:
         """node 좌표: nodePosition이 있으면 그것, 없으면 설정 표."""

@@ -6,6 +6,8 @@ E 정의(`eyetoarm_interfaces/srv/ZoneLock.srv`, DRAFT)와 E 상세설계 §4.6�
 - 구역 안에 있는 동안 임대가 끝나기 전에 같은 lease_id로 `ACQUIRE`해 갱신한다(`lease_until_ns`는 SIM_TIME).
 - 구역 node를 떠나 다른 구역(또는 구역 밖) node에 도착하면 `RELEASE`.
 - `UNKNOWN_ZONE`·`LEASE_MISMATCH`·`AGENT_OFF`·서비스 없음·응답 시간 초과는 그 node 이동 실패(조용히 들어가지 않음).
+- 서비스 호출의 예상 밖 예외(`ZoneLockCallError`가 아닌 것, #595)는 구역과 함께 기록한 뒤 부른 쪽으로 다시 올린다.
+  반납 중이면 임대를 쥔 것으로 되돌려 갱신을 이어 가고(부른 쪽이 다음에 다시 반납), 갱신 중이면 그 구역만 건너뛴다.
 
 순수 로직(`ZoneLockClient`)은 ROS에 의존하지 않는다. ROS 서비스 호출은 `RosZoneLockCall`이 맡는다.
 """
@@ -117,11 +119,20 @@ class ZoneLockClient:
 
     # ── 부르기 ───────────────────────────────────────────────────────
     def _request(self, zone_id: str, action: str, lease_id: str) -> LockReply:
-        """서비스 한 번. 부르지 못하면 사유를 reason에 담은 거절 응답으로 바꾼다(예외로 order가 죽지 않게)."""
+        """서비스 한 번. 부르지 못하면 사유를 reason에 담은 거절 응답으로 바꾼다(예외로 order가 죽지 않게).
+
+        예상 밖 예외는 구역·종류를 기록하고 다시 올린다(#595, 처리는 부른 쪽).
+        """
         try:
             return self._call(zone_id, action, lease_id, REQUESTER_AMR, self._serial)
         except ZoneLockCallError as exc:
             return LockReply(False, reason=exc.reason, detail=str(exc))
+        except Exception as exc:
+            text = f'{action} {type(exc).__name__}: {exc} (구역 {zone_id})'
+            with self._lock:
+                self._last_failure = text
+            self._log('error', f'교대 구역 잠금 호출 예외: {text}')
+            raise
 
     def _fail(self, node_id: str, zone_id: str, reason: str) -> bool:
         """실패 사유를 남기고 False."""
@@ -176,7 +187,13 @@ class ZoneLockClient:
                 return
             lease = self._held.pop(zone)
 
-        reply = self._request(zone, RELEASE, lease.lease_id)
+        try:
+            reply = self._request(zone, RELEASE, lease.lease_id)
+        except Exception:
+            # 반납했는지 모름: 쥔 것으로 되돌려 갱신을 잇는다(그새 같은 구역을 새로 얻었으면 그것을 둠). 기록은 _request가 함
+            with self._lock:
+                self._held.setdefault(zone, lease)
+            raise
         if reply.granted:
             self._log('info', f'교대 구역 {zone} 반납 lease={lease.lease_id}')
             return
@@ -195,7 +212,12 @@ class ZoneLockClient:
                    if lease.lease_until_ns - now <= margin_ns]
 
         for zone, lease_id in due:
-            reply = self._request(zone, ACQUIRE, lease_id)
+            try:
+                reply = self._request(zone, ACQUIRE, lease_id)
+            except Exception as exc:              # 잠금 호출만 감쌈: 임대는 쥔 채 다음 주기에 다시, 다른 구역 갱신은 계속
+                with self._lock:
+                    self._last_failure = f'RENEW {type(exc).__name__}: {exc} (구역 {zone})'
+                continue
             with self._lock:
                 current = self._held.get(zone)
                 if current is None or current.lease_id != lease_id:
