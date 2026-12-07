@@ -1,0 +1,9 @@
+# 창고 랙 keepout 마스크 후보 v0 (D, _workspace/warehouse_slam_v0/keepout/rack_keepout.py 로 만듦, 직접 고치지 않음)
+# 랙 3개 외곽 0.70 x 4.00 전체 = 0(keepout), 나머지 254(free). SLAM 지도 아님, 운영 Nav2 미연결
+image: rack_keepout_v0.pgm
+mode: trinary
+resolution: 0.025
+origin: [-7.475, -5.0, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
