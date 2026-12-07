@@ -113,7 +113,7 @@ def in_view(point):
     if pc[2] <= 0:
         return False
     u, v = w_to_image([point], PROFILE.K, PROFILE.dist, T_W_C)[0]
-    return 0 <= u < PROFILE.width and 0 <= v < PROFILE.height
+    return bool(0 <= u < PROFILE.width and 0 <= v < PROFILE.height)   # numpy bool이면 JSON으로 못 냄(DB-10 Gazebo에서 확인)
 
 
 def find_color(bgr: np.ndarray, color: str):

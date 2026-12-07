@@ -104,6 +104,14 @@ class LayoutRefsTest(unittest.TestCase):
         self.assertFalse(o["in_view"])
         self.assertFalse(o["found"])
 
+    def test_layout_output_is_json(self):
+        """--layout 출력이 JSON으로 나가야 함(DB-10 Gazebo: in_view가 numpy bool이라 노드가 관측마다 죽었음)."""
+        import json
+        img = draw_bins([(REFS[k], HSV[k[1]]) for k in REFS if k[0] != "CELL_NUT"])
+        out = ob.observe(img, ob.table_from_refs(REFS), refs=REFS)
+        self.assertTrue(all(type(o["in_view"]) is bool for o in out))
+        json.dumps({"stamp_ns": 0, "observations": out})
+
     def test_unknown_slot_falls_back_to_largest_blob(self):
         img = hsv_image((105, 131, 170), (300, 300, 500, 450))
         o = ob.observe(img, [("BOLT_A", "blue", "", 3, "CELL_BOLT_A")], refs=REFS)[0]
