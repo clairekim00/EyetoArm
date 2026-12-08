@@ -1,0 +1,10 @@
+# map_id sort_warehouse_racks_v1: odom 자세(rc 보정)로 쌓은 창고 점유 지도. 물체를 따로 칠하지 않음
+# 근거: 교차 확인 cross.json OK (rc 는 rec1 에서, rec2 hold-out)
+# 만든 도구: evaluation/logistics/map_coords/warehouse_slam_v1/qa/wh_v1.py build
+image: sort_warehouse_racks_v1.pgm
+mode: trinary
+resolution: 0.025
+origin: [-7.475, -5.0, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

@@ -1,0 +1,43 @@
+{
+ "label": "preflight",
+ "mode": "preflight",
+ "domain": "89",
+ "partition": "wh_slam_v1_rec",
+ "world": "/home/user/EyetoArm/evaluation/logistics/map_coords/warehouse_slam_v1/record/world/sort_warehouse_racks_v1rec.sdf",
+ "robot_sdf": "/home/user/EyetoArm/evaluation/logistics/map_coords/warehouse_slam_v1/record/robot/amr_lowdeck_lidar06/model.sdf",
+ "lidar_z": 0.06,
+ "start": [
+  -2.975,
+  1.0,
+  0.0
+ ],
+ "t_start": "2026-12-08 02:54:12",
+ "arm_active_s": 15,
+ "rtf_before": [
+  1.0000220004840106,
+  0.9993873755387948,
+  0.9983696623413965,
+  0.9991776767720166,
+  1.0000190003610068
+ ],
+ "scan_world_z": 0.06,
+ "drive_rc": 0,
+ "drive_wall_s": 131.5,
+ "rtf_after": [
+  0.9993773878873462,
+  0.5859418487871589,
+  0.9996351331763906,
+  0.9988553118126627,
+  0.9992265986126738
+ ],
+ "drive_sim_s": 128.8,
+ "drive_wall_s_inner": 130.8,
+ "drive_rtf": 0.985,
+ "rec": "/home/user/EyetoArm/outputs/warehouse_slam_v1/record/preflight/rec/rec.npz",
+ "t_end": "2026-12-08 02:57:26",
+ "cleanup_left": [
+  490360,
+  490630
+ ],
+ "after_cleanup": []
+}

@@ -1,0 +1,135 @@
+# 창고 9 × 9 m 후보 배치 v1 (D, builder2, 2026-12-08). CANDIDATE — 운영 config/logistics/layout.yaml 아님, 전환 금지.
+# 월드: simulation/rack_preview/worlds/sort_warehouse_racks.sdf (01daea0, 랙 하부 차단 포함, md5 44de924e…)
+# 형식: config/logistics/layout.yaml v0 와 같음(graph_tools·b_layout_clearance 가 그대로 읽음).
+# 좌표: map = world (팔 base_link 원점). classroom_pose = 창고 좌표 c (x_w = y_c − 2.975, y_w = −x_c, θ_w = θ_c − π/2).
+#
+# 근거 표시
+#   [월드 충돌]  월드 SDF 충돌/모델 자세에서 계산(물리적으로 정해진 값)
+#   [월드 표시]  시각 전용 바닥 표시(builder3 shipping_stage_preview U자 칸) — 충돌 없음, 표시 가운데 = 파레트 가운데로 봄
+#   [기존 계약]  layout.yaml v0 / docks.yaml / docking.yaml 의 규칙: 자리 pose = 도킹 끝난 base_link, θ = 로봇 앞 방향,
+#                PRE = 진입 반대쪽 0.65 m(B staging_x_offset −0.65), 진입은 앞으로, 나오기는 뒤로
+#   [D 후보]     이 판에서 새로 계산(측정 전). check: wh_nav2_v1.py check
+#   시각상의 중심(매트·함체 겉모양 가운데)과 도킹 자세를 구분: 충전소는 함체 가운데가 아니라 바닥판 원점(로봇이 서는 곳),
+#   출하장은 매트 가운데(−5.650, −3.650)가 아니라 각 칸 U자 가운데.
+version: 0
+map_id: sort_warehouse_racks_v1     # 후보 지도 ID (evaluation/logistics/map_coords/warehouse_slam_v1/map/, 아직 없음)
+frame_id: map
+status: CANDIDATE
+
+pallet:                              # [기존 계약] layout.yaml v0 와 같음
+  deck_size_m: [0.48, 0.48]
+  deck_top_z_m: 0.100
+  leg_inner_m: 0.42
+bin_on_pallet:
+  BOLT_A: {offset_m: [0.15, -0.075], yaw_rad: 0.0}
+  BOLT_B: {offset_m: [0.15, 0.075], yaw_rad: 0.0}
+bin_size_m: [0.16, 0.12, 0.08]
+
+slots:
+  # 셀: [월드 충돌] pallet_p1 (0.16, −0.50, yaw 0)·pallet_p2 (0.16, 0.50, yaw π) = 지금 결정과 같은 자리.
+  #     [기존 계약] θ CELL_1 +π/2(−y 에서 +y 로 진입), CELL_2 −π/2. 벨트 6 m(y ±3.00, 받침 ±3.02)라 회전 지점만 바뀜.
+  - slot_id: CELL_1
+    kind: CELL
+    vda_node_id: CELL_1
+    pose: {x: 0.16, y: -0.50, theta: 1.5708}
+    classroom_pose: {x: 0.50, y: 3.135, theta: 3.1416}
+    zone_id: HZ_CELL_1
+    transport: true
+    bins:
+      - {part_class: BOLT_A, ref_center_m: [0.235, -0.35, 0.14], ref_yaw_rad: 1.5708}
+      - {part_class: BOLT_B, ref_center_m: [0.085, -0.35, 0.14], ref_yaw_rad: 1.5708}
+  - slot_id: CELL_2
+    kind: CELL
+    vda_node_id: CELL_2
+    pose: {x: 0.16, y: 0.50, theta: -1.5708}
+    classroom_pose: {x: -0.50, y: 3.135, theta: 0.0}
+    zone_id: HZ_CELL_2
+    transport: true
+    bins:
+      - {part_class: BOLT_A, ref_center_m: [0.085, 0.35, 0.14], ref_yaw_rad: 1.5708}
+      - {part_class: BOLT_B, ref_center_m: [0.235, 0.35, 0.14], ref_yaw_rad: 1.5708}
+  - slot_id: CELL_NUT                # [월드 충돌] bin_nut (0.55, 3.07). 운반 안 함(A D14). 로봇 도킹 자세 아님
+    kind: CELL
+    vda_node_id: CELL_NUT
+    pose: {x: 0.55, y: 3.07, theta: 0.0}
+    classroom_pose: {x: -3.07, y: 3.525, theta: 1.5708}
+    zone_id: ""
+    transport: false
+    bins:
+      - {part_class: NUT, ref_center_m: [0.55, 3.07, 0.04], ref_yaw_rad: 0.0}
+
+  # 충전소 = 대기소 [사용자 결정 같은 자리] [월드 충돌] charger_1 include (−6.225, 3.600, yaw −π/2).
+  # 모델 규칙(charging_dock_preview 주석): 원점 = 바닥판 가운데 = 로봇이 서는 곳, 로봇은 모델 +x 쪽에서 들어옴, 함체는 모델 −x.
+  # 모델 −x → world +y 이므로 로봇 앞 = +y(함체 쪽) = θ +π/2, 앞으로 진입 [기존 계약 BA-07·BD-06]. 창고 c θ 180°(지금 판과 같은 규칙).
+  # 함체 앞면 world y 3.925, 로봇 앞 끝 3.800 → 0.125 m. 함체 가운데(y 4.015)는 시각 중심일 뿐 도킹 자세 아님.
+  - slot_id: CHARGER_1
+    kind: CHARGER
+    vda_node_id: CHARGER_1
+    pose: {x: -6.225, y: 3.60, theta: 1.5708}
+    classroom_pose: {x: -3.60, y: -3.25, theta: 3.1416}
+    zone_id: ""
+    transport: true
+  - slot_id: PARK
+    kind: PARK
+    vda_node_id: PARK
+    pose: {x: -6.225, y: 3.60, theta: 1.5708}
+    classroom_pose: {x: -3.60, y: -3.25, theta: 3.1416}
+    zone_id: ""
+    transport: true
+
+  # 출하장 [월드 표시] ship_mat_red (−5.650, −3.650, yaw −π/2), 칸 U자 가운데 로컬 (0, −0.525)·(0, +0.475)
+  #   → SHIP_1 (−6.175, −3.65), SHIP_2 (−5.175, −3.65). U자 열린 쪽 = 로컬 −x = world +y(랙 오른쪽 바깥 통로 쪽).
+  # [기존 계약] 출하 θ 창고 c 0° = world −π/2(앞으로 진입). 열린 쪽에서 −y 로 들어가므로 같은 규칙.
+  # 지금 판과 달리 두 칸이 나란히(x 로 1.00 m) 서고 각자 접근점이 있어 SHIP_2 가 SHIP_1 을 지나가지 않음(passes_slots 없음).
+  # 매트는 시각 전용(충돌 없음) — 파레트 가운데 = U자 가운데는 표시 기준이고 측정 전.
+  - slot_id: SHIP_1
+    kind: DRAIN
+    vda_node_id: SHIP_1
+    pose: {x: -6.175, y: -3.65, theta: -1.5708}
+    classroom_pose: {x: 3.65, y: -3.20, theta: 0.0}
+    zone_id: ""
+    transport: true
+  - slot_id: SHIP_2
+    kind: DRAIN
+    vda_node_id: SHIP_2
+    pose: {x: -5.175, y: -3.65, theta: -1.5708}
+    classroom_pose: {x: 3.65, y: -2.20, theta: 0.0}
+    zone_id: ""
+    transport: true
+
+  # STORE_1·STORE_2 (랙 보관 자리): 미합의 — 넣지 않음. 랙 칸은 사람/팔 몫인지, 로봇 하부 진입은 차단(01daea0)이라
+  # 로봇 도킹 자리가 랙 안일 수 없음. 정해지면 랙 앞(x −1.475 바깥) 또는 뒤(x −5.475 바깥) 통로 쪽 바닥 자리로 따로 계산.
+
+# 접근점 [기존 계약] 자리에서 진입 반대쪽 0.65 m, θ = 자리 θ [D 후보 좌표]
+approach_points:
+  - {node_id: PRE_CELL_1,    slot_id: CELL_1,    pose: {x: 0.16,   y: -1.15, theta: 1.5708},  classroom_pose: {x: 1.15,  y: 3.135}}
+  - {node_id: PRE_CELL_2,    slot_id: CELL_2,    pose: {x: 0.16,   y: 1.15,  theta: -1.5708}, classroom_pose: {x: -1.15, y: 3.135}}
+  - {node_id: PRE_CHARGER_1, slot_id: CHARGER_1, pose: {x: -6.225, y: 2.95,  theta: 1.5708},  classroom_pose: {x: -2.95, y: -3.25}}
+  - {node_id: PRE_PARK,      slot_id: PARK,      pose: {x: -6.225, y: 2.95,  theta: 1.5708},  classroom_pose: {x: -2.95, y: -3.25}}
+  - {node_id: PRE_SHIP_1,    slot_id: SHIP_1,    pose: {x: -6.175, y: -3.00, theta: -1.5708}, classroom_pose: {x: 3.00,  y: -3.20}}
+  - {node_id: PRE_SHIP_2,    slot_id: SHIP_2,    pose: {x: -5.175, y: -3.00, theta: -1.5708}, classroom_pose: {x: 3.00,  y: -2.20}}
+
+# 회전 지점·통로 [D 후보] (제자리 회전은 여기서만). 여유는 check 표(빈 0.265·든 0.354 m 회전, ±0.03 경계).
+# 길: TP_CELL_1 ─ AISLE_R_E ─ AISLE_R_F ─ TP_SHIP_2 ─ TP_SHIP_1 ─ AISLE_B_L ─ AISLE_L_F ─ AISLE_L_E ─ TP_CELL_2
+#      AISLE_B_L → PRE_CHARGER_1/PRE_PARK (+y), TP_SHIP_k → PRE_SHIP_k (−y)
+# 벨트 앞 좌우 건너기(팔 작업 반경 앞 띠)는 지금 결정대로 없음. 랙 사이 안쪽 통로 2개(y ±1.00)는 STORE 미정이라 넣지 않음.
+aisle_nodes:
+  - {node_id: TP_CELL_1, x: 0.16,   y: -3.75, classroom: {x: 3.75,  y: 3.135}}   # 벨트 받침 끝(−3.02) 너머. 여유 최대 지점
+  - {node_id: TP_CELL_2, x: 0.16,   y: 3.80,  classroom: {x: -3.80, y: 3.135}}   # 너트 상자 너머. 여유 최대 지점
+  - {node_id: AISLE_R_E, x: -0.60,  y: -3.75, classroom: {x: 3.75,  y: 2.375}}   # 오른쪽 바깥 통로 앞 끝
+  - {node_id: AISLE_R_F, x: -0.60,  y: -2.80, classroom: {x: 2.80,  y: 2.375}}   # 랙 앞(−1.475) 바깥, 팔 반경 밖
+  - {node_id: TP_SHIP_2, x: -5.175, y: -2.80, classroom: {x: 2.80,  y: -2.20}}   # 랙 오른쪽 면(−2.35)에서 0.45
+  - {node_id: TP_SHIP_1, x: -6.175, y: -2.80, classroom: {x: 2.80,  y: -3.20}}   # 뒤 통로 남쪽 끝
+  - {node_id: AISLE_B_L, x: -6.225, y: 2.80,  classroom: {x: -2.80, y: -3.25}}   # 뒤 통로 북쪽 끝(충전소 줄)
+  - {node_id: AISLE_L_F, x: -0.60,  y: 2.80,  classroom: {x: -2.80, y: 2.375}}
+  - {node_id: AISLE_L_E, x: -0.60,  y: 3.80,  classroom: {x: -3.80, y: 2.375}}
+
+zones:                               # [기존 계약] 셀 교대 구역(윗판 + 0.06 m), 자리와 같음
+  - zone_id: HZ_CELL_1
+    polygon: [[-0.14, -0.80], [0.46, -0.80], [0.46, -0.20], [-0.14, -0.20]]
+  - zone_id: HZ_CELL_2
+    polygon: [[-0.14, 0.20], [0.46, 0.20], [0.46, 0.80], [-0.14, 0.80]]
+
+walls:                               # [월드 충돌] walls 모델 안쪽 면 (창고 c x ±4.5, y −4.0~5.0)
+  inner_m: {x_min: -6.975, x_max: 2.025, y_min: -4.50, y_max: 4.50}
+mapping_start_pose: {x: -2.975, y: 1.00, theta: 0.0}   # 월드 amr1 include 자리(SLAM 기록과 같음). Nav2 시험 시작은 AISLE_B_L
