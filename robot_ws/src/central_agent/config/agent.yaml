@@ -26,6 +26,7 @@ amr:
   serials: [amr_1]                 # 이동 로봇 1대로 시작 (계획 §2.8)
   order_accept_timeout_s: 10.0     # 임시(한 번 운반 시간을 잰 뒤)
   offline_grace_s: 5.0             # 임시
+  cancel_timeout_s: 30.0           # STOP 때 cancelOrder가 끝나기를 기다리는 시간(EA-08). 임시
 
 mqtt:                              # VDA 5050 3.0.0 (계획 §2.8.1). 토픽 앞부분은 EC-02 C 회신으로 확정
   host: localhost                  # 임시(12/2 안건 #11·#14)

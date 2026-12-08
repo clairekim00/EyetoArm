@@ -323,7 +323,8 @@ class S7(Scenario):
     def __init__(self) -> None:
         super().__init__('S7', '사용자 PAUSE → RESUME → STOP',
                          'PAUSE: 진행 작업은 끝까지, 새 작업 없음 → RESUME: 다시 보냄 → '
-                         'STOP: 대기 작업 취소, 진행 작업 끝난 뒤 OFF, 그 뒤 새 작업 없음')
+                         'STOP: 대기 작업 취소, 진행 작업은 cancelOrder로 멈춘 뒤 정리(든 파레트가 있으면 '
+                         '사용자 결정 대기) → OFF, 그 뒤 새 작업 없음')
         self.phase, self.mark_ns, self.task, self.done_ns = 'run', 0, '', 0
         self.seen: dict[str, str] = {}
         self.pending_at_stop: list[str] = []
@@ -369,16 +370,19 @@ class S7(Scenario):
                 ctx.note(f'재개 뒤 {run["task_id"]} 진행 중, 대기 {pending}일 때 STOP')
                 return self._send(ctx, 'STOP')
         elif self.phase == 'stopping' and snap['mode'] == 'OFF':
+            # 진행 중이던 작업은 STOP의 cancelOrder로 멈춘다(EA-08): 파레트를 들었으면 BLOCKED(사용자 결정 대기)
             still = [t['task_id'] for t in tasks(snap) if t['state'] not in
-                     ('SUCCEEDED', 'CANCELED')]
+                     ('SUCCEEDED', 'CANCELED') and not (t['task_id'] == self.task
+                                                       and t['state'] == 'BLOCKED')]
             if still:
                 return _fail(f'OFF인데 끝나지 않은 작업 {still}')
-            if self.seen.get(self.task) != 'SUCCEEDED':
+            if self.seen.get(self.task) not in ('SUCCEEDED', 'CANCELED', 'BLOCKED'):
                 return _fail(f'진행 중이던 {self.task}가 {self.seen.get(self.task)}로 끝남')
             kept = [t for t in self.pending_at_stop if self.seen.get(t) != 'CANCELED']
             if kept:
                 return _fail(f'STOP 때 대기하던 작업이 취소되지 않음 {kept}')
-            ctx.note(f'{self.task} 끝난 뒤 OFF, 대기 작업 {self.pending_at_stop} 취소됨')
+            ctx.note(f'{self.task}는 {self.seen.get(self.task)}로 정리된 뒤 OFF, '
+                     f'대기 작업 {self.pending_at_stop} 취소됨')
             return PASS
         return None
 

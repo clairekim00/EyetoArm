@@ -269,6 +269,8 @@ class AmrView:
     soc: float = 0.0                   # 배터리 %
     charging: bool = False
     action_states: dict[str, str] = field(default_factory=dict)  # actionId -> actionStatus
+    # instantActionStates: E가 보낸 instantActions(cancelOrder)의 진행. EA-08
+    instant_states: dict[str, str] = field(default_factory=dict)  # actionId -> actionStatus
     errors: list[tuple[str, str]] = field(default_factory=list)  # (errorType, errorLevel)
     # 거부(WARNING) 오류가 참조하는 orderId. 거부해도 state.orderId는 예전 order 그대로라 이것으로 안다.
     rejected_orders: dict[str, str] = field(default_factory=dict)  # orderId -> errorType

@@ -6,6 +6,8 @@
 - node마다 주행(drive_s) → 도착(lastNodeId) → 그 node의 action을 차례로(action_s).
   `pick` 성공 → loads에 loadId, `drop` 성공 → loads에서 뺌, `startCharging` → 충전 시작.
 - `instantActions`의 `stopCharging` → 충전 멈춤.
+- `instantActions`의 `cancelOrder`(EA-08) → A 연결부처럼: 남은 action은 FAILED, 돌던 동작은 끝까지 하고
+  멈춘 뒤 `instantActionStates`가 FINISHED. 실행 중 order가 없거나 orderId가 다르면 FAILED + `NO_ORDER_TO_CANCEL`.
 - 실패 시나리오(--fail): reject(받지 않음) · pick(붙이기 실패, 안 듦) · drive(든 뒤 주행 실패).
   실패하면 남은 action을 모두 FAILED로 하고 CRITICAL 오류(ACTION_FAILED·NODE_UNREACHABLE)를 낸다.
 - 배터리: 주행·정지 중 줄고 충전 중 오른다. state는 1 s마다, connection은 retained + last will.
@@ -62,6 +64,8 @@ class FakeAmr:
         self.loads: list[str] = []
         self.actions: list[dict] = []          # actionStates
         self.errors: list[dict] = []
+        self.instant: list[dict] = []          # instantActionStates
+        self._cancel_id = ''                   # 멈추는 중인 cancelOrder의 actionId
         self.node_states: list[dict] = []
         self._plan: list[tuple[str, dict, float]] = []   # (kind, item, 남은 초)
         self._failing = False
@@ -106,6 +110,35 @@ class FakeAmr:
             if a.get('actionType') == 'stopCharging':
                 self.charging = False
                 self.log.append('충전 멈춤(stopCharging)')
+            elif a.get('actionType') == 'cancelOrder':
+                self._cancel_order(a)
+
+    def _cancel_order(self, a: dict) -> None:
+        aid = a['actionId']
+        oid = next((p['value'] for p in a.get('actionParameters', []) if p['key'] == 'orderId'), '')
+        if not self._plan or (oid and oid != self.order_id) or self._cancel_id:
+            self.instant.append({'actionId': aid, 'actionType': 'cancelOrder',
+                                 'actionStatus': 'FAILED'})
+            self.errors = (self.errors + [{'errorType': 'NO_ORDER_TO_CANCEL',
+                                           'errorLevel': 'WARNING', 'errorDescription': '취소할 order 없음',
+                                           'errorReferences': [{'referenceKey': 'actionId',
+                                                                'referenceValue': aid}]}])[-5:]
+            self.log.append(f'cancelOrder {aid} 거절(NO_ORDER_TO_CANCEL)')
+            return
+        kind, item, _ = self._plan[0]
+        running = kind == 'action' and any(
+            st['actionId'] == item['actionId'] and st['actionStatus'] == 'RUNNING'
+            for st in self.actions)
+        for st in self.actions:                    # 시작 안 한 action은 FAILED(VDA 6.1.3)
+            if st['actionStatus'] in ('WAITING', 'INITIALIZING'):
+                st['actionStatus'] = 'FAILED'
+        self._plan = self._plan[:1] if running else []     # 돌던 동작은 끝까지
+        self.driving = False
+        self.node_states = []
+        self._cancel_id = aid
+        self.instant.append({'actionId': aid, 'actionType': 'cancelOrder',
+                             'actionStatus': 'RUNNING'})
+        self.log.append(f'cancelOrder {aid}: {self.order_id} 멈추는 중')
 
     def _use_failure(self) -> bool:
         if self.s.fail == 'none' or self._fails_left == 0:
@@ -123,6 +156,15 @@ class FakeAmr:
     # ---- 시간 흐름 ----
 
     def step(self, dt_s: float) -> None:
+        self._step(dt_s)
+        if self._cancel_id and not self._plan:     # 움직임·동작이 모두 멈춤 → cancelOrder FINISHED
+            for st in self.instant:
+                if st['actionId'] == self._cancel_id:
+                    st['actionStatus'] = 'FINISHED'
+            self.log.append(f'cancelOrder {self._cancel_id} 끝')
+            self._cancel_id = ''
+
+    def _step(self, dt_s: float) -> None:
         self._battery(dt_s)
         left = dt_s
         while self._plan and left >= 0:
@@ -202,7 +244,7 @@ class FakeAmr:
                 'lastNodeSequenceId': self.last_seq, 'nodeStates': list(self.node_states),
                 'edgeStates': [], 'driving': self.driving,
                 'actionStates': [dict(a) for a in self.actions],
-                'instantActionStates': [],
+                'instantActionStates': [dict(a) for a in self.instant],
                 'powerSupply': {'stateOfCharge': round(self.soc, 2), 'charging': self.charging},
                 'operatingMode': 'AUTOMATIC', 'errors': list(self.errors),
                 'safetyState': {'activeEmergencyStop': 'NONE', 'fieldViolation': False},

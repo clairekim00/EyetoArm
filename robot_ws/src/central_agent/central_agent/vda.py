@@ -137,6 +137,21 @@ def build_stop_charging(header: OrderHeader, header_id: int, timestamp: str,
     }
 
 
+def build_cancel_order(header: OrderHeader, header_id: int, timestamp: str, action_id: str,
+                       order_id: str) -> dict:
+    """`instantActions` 메시지: 실행 중인 order 취소(EA-08). 로봇은 `orderId`가 다르면
+    `NO_ORDER_TO_CANCEL`로 거부한다. 끝났는지는 `instantActionStates`의 이 actionId가 FINISHED인지로 본다."""
+    return {
+        'headerId': header_id,
+        'timestamp': timestamp,
+        'version': VDA_VERSION,
+        'manufacturer': header.manufacturer,
+        'serialNumber': header.serial_number,
+        'actions': [{'actionId': action_id, 'actionType': 'cancelOrder', 'blockingType': 'NONE',
+                     'actionParameters': [{'key': 'orderId', 'value': order_id}]}],
+    }
+
+
 # ---- 받기: state·connection → 사본 ----
 
 class StateError(ValueError):
@@ -198,13 +213,15 @@ def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
             for ref in e.get('errorReferences', []):
                 if ref.get('referenceKey') == 'orderId':
                     rejected[_str(ref['referenceValue'], 'referenceValue')] = e['errorType']
+        instant = {_str(a['actionId'], 'actionId'): _str(a['actionStatus'], 'actionStatus')
+                   for a in msg.get('instantActionStates', [])}
         loads = [_str(ld['loadId'], 'loadId') for ld in msg.get('loads', []) if ld.get('loadId')]
         new = {
             'order_id': _str(msg['orderId'], 'orderId'),
             'order_update_id': int(msg['orderUpdateId']),
             'last_node_id': _str(msg['lastNodeId'], 'lastNodeId'),
             'driving': bool(msg['driving']),
-            'action_states': actions, 'errors': errors, 'rejected_orders': rejected,
+            'action_states': actions, 'instant_states': instant, 'errors': errors, 'rejected_orders': rejected,
             'loads': loads,
             'soc': float(power['stateOfCharge']), 'charging': bool(power['charging']),
             'estop': safety['activeEmergencyStop'] != 'NONE',
@@ -328,4 +345,34 @@ def update_tasks(world: World, now_ns: int, accept_timeout_ns: int,
         if reason:
             tasks.fail(world, task, now_ns, reason)
             out.append(TaskEvent(task.task_id, 'FAILED', reason))
+    return out
+
+
+def finish_cancel(world: World, serial: str, order_id: str, now_ns: int,
+                  reason: str = 'CANCELED_BY_STOP') -> list[TaskEvent]:
+    """`cancelOrder`가 FINISHED가 된 뒤: 그 order의 작업을 최종 `state`로 한 번 판정한다(EA-08).
+
+    취소하는 동안에는 남은 action이 먼저 FAILED로 보이고 돌던 동작은 끝까지 하므로, 그 사이에는
+    판정하지 않고(update_tasks에서 뺌) 여기서 `loads`가 확정된 뒤 한 번에 본다.
+    - 취소 직전에 이미 끝났으면 성공으로 둔다.
+    - 파레트가 붙어 있으면 attached로 표시한다(이어서 STOPPING 규칙이 사용자 결정 대기로 보냄).
+    - 그 밖에는 FAILED(`reason`)로 바꾼다. 이어서 STOPPING 규칙이 CANCELED로 정리한다.
+    """
+    out: list[TaskEvent] = []
+    view = world.amrs.get(serial)
+    if view is None:
+        return out
+    for task in sorted(world.tasks.values(), key=lambda t: int(t.task_id[1:])):
+        if (task.robot != serial or task.order_id != order_id
+                or task.state not in (T.DISPATCHED, T.RUNNING)):
+            continue
+        if _attached(world, view, task):
+            tasks.mark_attached(world, task)
+            out.append(TaskEvent(task.task_id, 'ATTACHED'))
+        if task.state == T.RUNNING and _succeeded(world, view, task):
+            tasks.succeed(world, task, now_ns)
+            out.append(TaskEvent(task.task_id, 'SUCCEEDED'))
+            continue
+        tasks.fail(world, task, now_ns, reason)
+        out.append(TaskEvent(task.task_id, 'FAILED', reason))
     return out
