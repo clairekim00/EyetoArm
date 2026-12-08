@@ -299,6 +299,9 @@ class AgentCore:
         action, lease = req.get('action', ''), req.get('lease_id', '')
         if action == 'RELEASE':
             r = zonelock.release(self.world, zone, lease)
+        elif action != 'ACQUIRE':              # 오타·소문자를 얻기로 읽지 않음(#352)
+            lock = self.world.zone_locks.get(zone)
+            r = zonelock.LockReply(False, holder=lock.holder if lock else '', reason='BAD_ACTION')
         else:
             r = zonelock.acquire(self.world, zone, who, serial, lease, now_ns,
                                  self.params.lease_ns)

@@ -20,7 +20,7 @@ class LockReply:
     lease_until_ns: int = 0
     holder: str = Holder.NONE
     reason: str = ''        # QUEUED | HELD_BY_OTHER | UNKNOWN_ZONE | LEASE_MISMATCH | AGENT_OFF
-    #                         | BAD_REQUESTER(#351)
+    #                         | BAD_REQUESTER(#351) | BAD_ACTION(#352, core)
 
 
 def _who(requester: str, serial: str) -> tuple[str, str]:
