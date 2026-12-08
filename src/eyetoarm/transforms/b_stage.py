@@ -19,6 +19,16 @@ A 실행기(`vision/pipeline_runner.run`)의 B 자리 `b_consumer(frame, obs)`�
     rec = stage.process_frame(list_envelope)   # 앞 8개 계산 → 1개 골라 on_output으로, 결과는 JSON 사전
     rec["selected_instance_index"], rec["goal"], rec["results"]   # 후보별 결과에 instance_index·selected
 
+놓는 자리(D 요청 DB-11): `stage.place_provider = provider`(D `place_target_ros.make_provider`, 붙이는 곳은 A DA-22)를
+주면 볼트 `PICK_PLACE`의 `place`를 D 결정(현재 놓을 상자 표 + B 색 상자 관측)으로 채운다.
+- 결정 있음: 위치 = (관측 가운데 x, y, 윗면 `top_z_m` + `place.height_above_bin`) mm, 자세 = `down_quat_xyzw(yaw_rad)`,
+  `place_table_generation` = 결정 세대, `place.source` = `TABLE`
+- 결정 없음: `SKIP`, `reason` = D 사유(`PLACE_OBS_MISSING` 등). 자리 기준값으로 대신 놓지 않음(D §11.3)
+- 공급자가 부르다 예외: `SKIP PLACE_PROVIDER_ERROR`
+- 공급자 없음(기본): 지금처럼 `frames.yaml` 고정 상자, `place.source` = `FIXED`, `place_table_generation` = 0
+- 공급자 부르는 시간은 계산 시간 상한(`compute_budget_ms`)에 넣는다(`goal["place_ms"]`)
+- 너트(`PASS_THROUGH`)·`SKIP`은 공급자를 부르지 않는다. 목록 입구에서는 고른 1개에만 부른다.
+
 카메라 위치(`T_W_C`)는 `tf_lookup(frame)`이 **촬영 시각**의 TF로 준다.
 - ROS 안에서는 `RosTfLookup(buffer)` (tf2 Buffer를 넘김)
 - 시험·저장 영상에서는 `StaticTfLookup(T_W_C)`
@@ -40,7 +50,7 @@ import numpy as np
 import yaml
 
 from eyetoarm.calibration.profile import CameraProfile
-from eyetoarm.transforms.grasp import build_sort_goal
+from eyetoarm.transforms.grasp import build_sort_goal, down_quat_xyzw
 from eyetoarm.transforms.overlay import draw_guides, draw_results
 from eyetoarm.transforms.planar_transform import make_T, quat_to_rot, w_to_image
 from eyetoarm.transforms.work_result import (
@@ -54,6 +64,9 @@ LIST_ENVELOPE_VERSION = "eyetoarm.b_input/2"   # A `vision/list_envelope`와 같
 FRAME_OUTPUT_VERSION = "eyetoarm.b_frame_output/1"
 MAX_FRAME_CANDIDATES = 8                       # 앞 8개(`instance_index` 순)만 계산, 잘린 수는 기록
 TIE_Y_M = 0.005                                # y 차이 5 mm 이내면 같은 것으로 보고 작은 `instance_index`
+PLACE_SOURCE_TABLE = "TABLE"                   # 놓는 자리 = D 결정(표 + 관측), DB-11
+PLACE_SOURCE_FIXED = "FIXED"                   # 놓는 자리 = frames.yaml 고정 상자(공급자 없음)
+PLACE_PROVIDER_ERROR = "PLACE_PROVIDER_ERROR"  # 공급자를 부르다 예외
 
 
 # ---------- 카메라 위치(TF) 읽기 ----------
@@ -128,6 +141,7 @@ class BStage:
         self.compute_budget_ms = 20.0          # B 계산 시간 상한 (A-7). 넘으면 C로 안 보냄(SKIP B_TIMEOUT). TF 대기는 RosTfLookup 0.05 s
         self._pending: dict[object, str] = {}   # part_track_id → 보낸 goal_id (결과 받을 때까지 다시 안 보냄)
         self._pending_epoch: int | None = None
+        self.place_provider: Callable[[str], object] | None = None   # D 결정 공급자 (DB-11). None = 고정 상자
 
     @classmethod
     def from_config(cls, root: str | Path, camera: CameraProfile, tf_lookup: TfLookup) -> "BStage":
@@ -143,8 +157,9 @@ class BStage:
         """A 관측 + 그 프레임 → B 결과·표시 사전·C 목표."""
         T_W_C = self.tf_lookup(frame) if obs.valid else None
         out = self._build(obs, frame, T_W_C)
+        self._apply_place(out.goal)
 
-        if out.result.compute_ms > self.compute_budget_ms and out.goal.get("kind") != "SKIP":
+        if out.result.compute_ms + out.goal.get("place_ms", 0.0) > self.compute_budget_ms and out.goal.get("kind") != "SKIP":
             out.goal["kind"], out.goal["reason"] = "SKIP", "B_TIMEOUT"
 
         self._dedupe(out.goal)
@@ -172,6 +187,44 @@ class BStage:
         result_dict["center_px"] = self._center_px(result, T_W_C)
 
         return BOutput(result, result_dict, goal, T_W_C)
+
+    def _apply_place(self, goal: dict) -> None:
+        """볼트 `PICK_PLACE`의 놓는 자리를 D 결정으로 채운다(DB-11). 공급자가 없으면 고정 상자 표시만 붙인다."""
+        if goal.get("kind") != "PICK_PLACE":
+            return
+
+        place = goal.setdefault("place", {})
+
+        if self.place_provider is None:
+            place["source"] = PLACE_SOURCE_FIXED
+            goal["place_table_generation"] = 0
+            return
+
+        place["source"] = PLACE_SOURCE_TABLE
+        t0 = time.perf_counter()
+
+        try:
+            decision = self.place_provider(goal.get("spec"))
+        except Exception as exc:  # noqa: BLE001 - 공급자 오류는 그 목표만 버림
+            decision, err = None, f"{type(exc).__name__}: {exc}"
+        else:
+            err = None
+
+        goal["place_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
+        target = getattr(decision, "target", None)
+
+        if target is None:
+            goal["kind"] = "SKIP"
+            goal["reason"] = PLACE_PROVIDER_ERROR if err else str(getattr(decision, "reason", "") or PLACE_PROVIDER_ERROR)
+            if err:
+                goal["place_error"] = err
+            return
+
+        z = float(target.top_z_m) + float(self.frames["place"]["height_above_bin"])
+        x, y = (float(v) for v in target.center_xy_m)
+        place["position_mm"] = [round(x * 1000.0, 3), round(y * 1000.0, 3), round(z * 1000.0, 3)]
+        place["orientation_xyzw"] = down_quat_xyzw(float(target.yaw_rad))
+        goal["place_table_generation"] = int(target.generation)
 
     def _dedupe(self, goal: dict) -> None:
         """같은 부품(`part_track_id`)은 결과를 받을 때까지 한 번만 PICK_PLACE로 보낸다 (B 결정 2026-11-17).
@@ -259,6 +312,9 @@ class BStage:
                 chosen = o
             elif o.goal.get("kind") != "SKIP":
                 o.goal["kind"], o.goal["reason"] = "SKIP", "NOT_SELECTED"
+
+        if chosen is not None:
+            self._apply_place(chosen.goal)              # 공급자는 고른 1개에만 부름(DB-11), 시간은 사진 전체 시간에 들어감
 
         frame_ms = (time.perf_counter() - t0) * 1000.0
 

@@ -71,7 +71,17 @@ def make_client(action_client):
     c.stage = FakeStage()
     c.client = action_client
     c.stats, c.inflight, c._lock = Counter(), {}, threading.Lock()
+    c.has_table_generation = True
     return c
+
+
+class NewMsg:
+    """세대 필드가 있는 지금 인터페이스 흉내."""
+    place_table_generation = 0
+
+
+TABLE_GOAL = dict(GOAL, place=dict(GOAL["place"], source="TABLE", position_mm=[235.0, -350.0, 280.0]),
+                  place_table_generation=5)
 
 
 class GoalToMsgTest(unittest.TestCase):
@@ -92,6 +102,39 @@ class GoalToMsgTest(unittest.TestCase):
         self.assertEqual((m.goal_kind, m.part_class, m.capture_stamp_ns), ("PASS_THROUGH", "NUT", 9))
         self.assertEqual((m.part_track_id, m.image_seq, m.place_bin), ("", -1, ""))
         self.assertEqual(m.grasp_pose_candidates, [])
+
+
+class TableGoalTest(unittest.TestCase):
+    """DB-11: 표(D 결정) 목표의 세대 싣기, 옛 인터페이스면 보내지 않기."""
+
+    def setUp(self):
+        import eyetoarm.transforms.sort_part_client as mod
+        self._orig = mod._uuid_msg
+        mod._uuid_msg = lambda gid: gid
+
+    def tearDown(self):
+        import eyetoarm.transforms.sort_part_client as mod
+        mod._uuid_msg = self._orig
+
+    def test_generation_copied_when_field_exists(self):
+        m = goal_to_msg(TABLE_GOAL, NewMsg, Msg)
+        self.assertEqual((m.place_table_generation, m.place_position_mm), (5, [235.0, -350.0, 280.0]))
+        self.assertEqual(goal_to_msg(GOAL, NewMsg, Msg).place_table_generation, 0)   # 고정 상자 = 0
+
+    def test_old_interface_does_not_send_table_goal(self):
+        ac = FakeActionClient()
+        c = make_client(ac)
+        c.has_table_generation = False
+        self.assertFalse(c.send(dict(TABLE_GOAL)))
+        self.assertEqual((ac.sent, c.stats["table_goal_old_interface"], c.stage.released), ([], 1, ["t7"]))
+        self.assertTrue(c.send(dict(GOAL)))                      # 고정 상자 목표는 옛 인터페이스여도 보냄
+
+    def test_table_goal_sent_with_new_interface(self):
+        ac = FakeActionClient()
+        c = make_client(ac)
+        c._SortPart = SimpleNamespace(Goal=NewMsg)
+        self.assertTrue(c.send(dict(TABLE_GOAL)))
+        self.assertEqual(ac.sent[0][0].place_table_generation, 5)
 
 
 class SendTest(unittest.TestCase):

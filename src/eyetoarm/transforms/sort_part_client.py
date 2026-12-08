@@ -65,7 +65,14 @@ def goal_to_msg(goal: dict, goal_cls, candidate_cls):
     m.place_orientation_xyzw = [float(v) for v in place.get("orientation_xyzw", [0.0, 0.0, 0.0, 1.0])]
     m.calibration_id = str(goal.get("calibration_id") or "")
     m.valid_until_ns = _int(goal.get("valid_until_ns"), 0)   # 0 = 아직 안 정함 (C-9)
+    if hasattr(m, "place_table_generation"):                 # 옛 인터페이스엔 없음 (DB-11 ④는 send가 막음)
+        m.place_table_generation = _int(goal.get("place_table_generation"), 0)
     return m
+
+
+def is_table_goal(goal: dict) -> bool:
+    """놓는 자리를 D 결정(표)으로 채운 목표인지 (DB-11)."""
+    return goal.get("kind") == "PICK_PLACE" and (goal.get("place") or {}).get("source") == "TABLE"
 
 
 class SortPartClient:
@@ -86,6 +93,8 @@ class SortPartClient:
         self.stats: Counter = Counter()          # sent / no_server / rejected / SUCCEEDED / FAILED ...
         self.inflight: dict[str, dict] = {}      # goal_id → {part_track_id, stage, status}
         self._lock = threading.Lock()
+        # 세대 필드가 없는 옛 인터페이스면 표 목표는 보내지 않는다(DB-11 ④: C가 세대를 못 맞춰 봄)
+        self.has_table_generation = hasattr(SortPart.Goal(), "place_table_generation")
 
     # ---------- 보내기 ----------
     def send(self, out) -> bool:
@@ -93,6 +102,10 @@ class SortPartClient:
         kind = goal.get("kind")
         if kind not in SEND_KINDS:
             self.stats["skip"] += 1
+            return False
+        if is_table_goal(goal) and not self.has_table_generation:
+            self.stats["table_goal_old_interface"] += 1
+            self._release(goal)
             return False
         if not self.client.server_is_ready():        # C 서버 없음 → 기다리지 않음
             self.stats["no_server"] += 1
