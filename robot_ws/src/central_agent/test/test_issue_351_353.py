@@ -1,15 +1,16 @@
-"""A 코드 검토 이슈 #351·#352의 재현 절차를 그대로 옮긴 회귀 시험 (12/8)."""
+"""A 코드 검토 이슈 #351·#352·#353의 재현 절차를 그대로 옮긴 회귀 시험 (12/8)."""
 
 import json
 
-from central_agent import persistence
+from central_agent import persistence, tasks
 from central_agent.config import load_config
-from central_agent.core import AgentCore
-from central_agent.model import AgentMode as M
+from central_agent.core import AgentCore, Outbox
+from central_agent.model import AgentMode as M, AmrView, TaskKind, TaskState as T
 from central_agent.registry import DEFAULT_MAX_COUNT_LIMIT, build_world
-from test_core import CONFIG_DIR, SEC, cmd, core, robot_state  # noqa: F401
+from test_core import CONFIG_DIR, SEC, WALL, alive, cmd, core, robot_state  # noqa: F401
 
 STATE_TOPIC = 'vda5050/v3/eyetoarm/amr_1/state'
+IA_TOPIC = 'vda5050/v3/eyetoarm/amr_1/instantActions'
 
 
 def _no_nan(_):
@@ -108,3 +109,90 @@ def test_352_set_max_count_has_default_upper_limit(core):
     assert cmd(core, 'SET_MAX_COUNT', part_class='BOLT_A',
                max_count=DEFAULT_MAX_COUNT_LIMIT)['accepted']
     assert core.world.thresholds['BOLT_A'].max_count == DEFAULT_MAX_COUNT_LIMIT
+
+
+# ---- #353: 다시 켠 뒤 cancelOrder 번호 ----
+
+def _cancel_ids(out):
+    return [m['actions'][0]['actionId'] for topic, m in out.mqtt if topic == IA_TOPIC
+            and m['actions'][0]['actionType'] == 'cancelOrder']
+
+
+def _state(core, now, order_id, instant, driving=False, last_node='ELSEWHERE'):
+    snap = robot_state(order_id=order_id, last_node=last_node)
+    snap['driving'] = driving
+    snap['instantActionStates'] = instant
+    assert core.on_vda(STATE_TOPIC, snap, now) == ''
+
+
+def test_353_cancel_after_restart_is_not_finished_by_old_state(core):
+    # 1. 첫 실행: RUNNING 작업 하나, STOP → cancelOrder → FINISHED → CANCELED
+    t = tasks.new_task(core.world, TaskKind.GO_TO, 6, 0, to_slot='PARK', state=T.RUNNING,
+                       robot='amr_1', order_id='T1#1')
+    core.world.agent.mode = M.RUNNING
+    alive(core, SEC, order_id='T1#1', last_node='ELSEWHERE')
+    cmd(core, 'STOP', SEC)
+    [old_id] = _cancel_ids(core.tick(2 * SEC, WALL + 2))
+    _state(core, 3 * SEC, 'T1#1', [{'actionId': old_id, 'actionStatus': 'FINISHED'}])
+    core.tick(3 * SEC, WALL + 3)
+    core.tick(4 * SEC, WALL + 4)
+    assert t.state == T.CANCELED and core.world.agent.mode == M.OFF
+
+    # 2. 다시 켬(상태 파일 내용으로 새 AgentCore)
+    cfg = load_config(CONFIG_DIR)
+    core2 = AgentCore(cfg, build_world(cfg))
+    core2.world.amrs.setdefault('amr_1', AmrView('amr_1'))
+    core2.restore_from(json.loads(json.dumps(core.state_snapshot())), 10 * SEC)
+
+    # 3. 새 작업 T9#1 RUNNING, 로봇은 달리는 중 + 옛 cancelOrder = FINISHED만 실음
+    t9 = tasks.new_task(core2.world, TaskKind.GO_TO, 6, 0, to_slot='PARK', state=T.RUNNING,
+                        robot='amr_1', order_id='T9#1')
+    core2.world.agent.mode = M.RUNNING
+    core2.on_get_run({'active': True, 'locked': False}, 11 * SEC)
+    _state(core2, 11 * SEC, 'T9#1', [{'actionId': old_id, 'actionStatus': 'FINISHED'}],
+           driving=True)
+
+    # 4. STOP → 새 번호로 보냄, 다음 판단 주기에도 작업·모드는 그대로
+    cmd(core2, 'STOP', 11 * SEC)
+    [new_id] = _cancel_ids(core2.tick(12 * SEC, WALL + 12))
+    assert new_id != old_id
+    _state(core2, 13 * SEC, 'T9#1', [{'actionId': old_id, 'actionStatus': 'FINISHED'}],
+           driving=True)
+    core2.tick(13 * SEC, WALL + 13)
+    assert t9.state == T.RUNNING
+    assert core2.world.agent.mode == M.STOPPING
+
+    # 로봇이 새 취소를 끝내면 그때 정리
+    _state(core2, 14 * SEC, 'T9#1', [{'actionId': old_id, 'actionStatus': 'FINISHED'},
+                                     {'actionId': new_id, 'actionStatus': 'FINISHED'}])
+    core2.tick(14 * SEC, WALL + 14)
+    core2.tick(15 * SEC, WALL + 15)
+    assert t9.state == T.CANCELED and core2.world.agent.mode == M.OFF
+
+
+def test_353_finished_seen_before_sending_does_not_count(core):
+    """보내기 전에 받은 state의 FINISHED는 이번 취소의 결과가 아님."""
+    tasks.new_task(core.world, TaskKind.GO_TO, 6, 0, to_slot='PARK', state=T.RUNNING,
+                   robot='amr_1', order_id='T1#1')
+    core.world.agent.mode = M.RUNNING
+    alive(core, SEC, order_id='T1#1', last_node='ELSEWHERE')
+    cmd(core, 'STOP', SEC)
+    core.tick(2 * SEC, WALL + 2)
+    action_id, order_id, _ = core._cancels['amr_1']
+    core._cancels['amr_1'] = (action_id, order_id, 5 * SEC)          # 보낸 시각을 state 뒤로
+    core.world.amrs['amr_1'].instant_states = {action_id: 'FINISHED'}
+    core.world.amrs['amr_1'].last_seen_ns = 4 * SEC
+    core._progress_cancels(5 * SEC, Outbox())
+    assert 'amr_1' in core._cancels                                   # 아직 기다림
+
+
+def test_353_stop_charging_ids_differ_across_restarts():
+    cfg = load_config(CONFIG_DIR)
+    ids = []
+    for _ in range(2):
+        c = AgentCore(cfg, build_world(cfg))
+        c.world.amrs.setdefault('amr_1', AmrView('amr_1'))
+        out = Outbox()
+        c._send_stop_charging(out, 'amr_1', SEC, 'ts')
+        ids.append(out.mqtt[0][1]['actions'][0]['actionId'])
+    assert ids[0] != ids[1] and all(i.startswith('stopCharging/') for i in ids)
