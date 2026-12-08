@@ -569,3 +569,88 @@ class TestBCTestVectors(unittest.TestCase):
                 goal = build_sort_goal(r, source_id="link_cam", stamp_ns=1000, frames=frames, specs=specs)
                 for key, want in case["expected"].items():
                     self.assertEqual(goal.get(key), want, key)
+
+
+# ---------- 놓는 자리 = D 결정 공급자 (D 요청 DB-11) ----------
+from eyetoarm.logistics.place_target import PlaceTarget, PlaceTargetDecision  # noqa: E402
+
+
+class TestPlaceProvider(unittest.TestCase):
+    def setUp(self):
+        self.stage = BStage.from_config(ROOT, CAM, StaticTfLookup(T_W_C))
+        self.calls = []
+        self.bolt = make_obs(to_px(bolt(0.018, 0.55, -0.05, 60)).astype(np.float32))
+
+    def provider(self, decision):
+        def f(part_class):
+            self.calls.append(part_class)
+            return decision
+        return f
+
+    def test_no_provider_keeps_fixed_bin(self):
+        """공급자 없음: 지금 고정 상자 목표 그대로(위치·자세), 출처 FIXED, 세대 0 (DB-11 ③)."""
+        fixed = build_sort_goal(from_observation(self.bolt, make_frame(), CAM, T_W_C, SPECS),
+                                source_id="link_cam", stamp_ns=1, frames=FRAMES, specs=SPECS)["place"]
+        out = self.stage.process(self.bolt, make_frame())
+        self.assertEqual(out.goal["kind"], "PICK_PLACE")
+        self.assertEqual(out.goal["place"]["position_mm"], fixed["position_mm"])
+        self.assertEqual(out.goal["place"]["orientation_xyzw"], fixed["orientation_xyzw"])
+        self.assertEqual((out.goal["place"]["source"], out.goal["place_table_generation"]), ("FIXED", 0))
+
+    def test_decision_fills_place(self):
+        """가짜 공급자: x·y = 관측 가운데, z = top_z_m + height_above_bin 0.10, mm. 자세 down_quat(yaw), 세대 그대로 (DB-11 ①)."""
+        t = PlaceTarget(center_xy_m=(0.235, -0.35), top_z_m=0.18, yaw_rad=1.5708, generation=5)
+        self.stage.place_provider = self.provider(PlaceTargetDecision(t, "PLACE_OK"))
+        out = self.stage.process(self.bolt, make_frame())
+        self.assertEqual(self.calls, ["BOLT_A"])
+        self.assertEqual(out.goal["kind"], "PICK_PLACE")
+        np.testing.assert_allclose(out.goal["place"]["position_mm"], [235.0, -350.0, 280.0])
+        self.assertEqual(out.goal["place"]["orientation_xyzw"], down_quat_xyzw(1.5708))
+        self.assertEqual((out.goal["place"]["source"], out.goal["place_table_generation"]), ("TABLE", 5))
+        self.assertEqual(out.goal["place"]["bin"], "BOLT_A")
+        self.assertIn("place_ms", out.goal)
+
+    def test_no_decision_skips_with_reason(self):
+        """결정 없음: SKIP + D 사유, 자리 기준값으로 대신 놓지 않고, 같은 부품 기억에도 안 남음 (DB-11 ②)."""
+        for reason in ("PLACE_OBS_MISSING", "PLACE_TABLE_STALE", "PLACE_CLASS_HOLD", "PLACE_TABLE_MISSING"):
+            with self.subTest(reason=reason):
+                stage = BStage.from_config(ROOT, CAM, StaticTfLookup(T_W_C))
+                stage.place_provider = self.provider(PlaceTargetDecision(None, reason))
+                obs = NS(**{f.name: getattr(self.bolt, f.name) for f in dataclasses.fields(self.bolt)}, part_track_id="t1")
+                out = stage.process(obs, make_frame())
+                self.assertEqual((out.goal["kind"], out.goal["reason"]), ("SKIP", reason))
+                self.assertEqual(stage._pending, {})
+
+    def test_provider_error_skips(self):
+        def boom(_):
+            raise RuntimeError("no clock")
+        self.stage.place_provider = boom
+        out = self.stage.process(self.bolt, make_frame())
+        self.assertEqual((out.goal["kind"], out.goal["reason"]), ("SKIP", "PLACE_PROVIDER_ERROR"))
+        self.assertIn("no clock", out.goal["place_error"])
+
+    def test_nut_not_changed(self):
+        """너트(PASS_THROUGH)는 공급자를 부르지 않고 목표도 그대로."""
+        r_hex = 0.010 / math.sqrt(3)
+        xy = np.array([[0.58 + r_hex * math.cos(math.radians(30 + 60 * k)),
+                        0.0 + r_hex * math.sin(math.radians(30 + 60 * k))] for k in range(6)])
+        nut = make_obs(to_px(xy).astype(np.float32), cls="nut")
+        plain = BStage.from_config(ROOT, CAM, StaticTfLookup(T_W_C)).process(nut, make_frame()).goal
+        self.stage.place_provider = self.provider(PlaceTargetDecision(None, "PLACE_OBS_MISSING"))
+        goal = self.stage.process(nut, make_frame()).goal
+        self.assertEqual(self.calls, [])
+        self.assertEqual(goal["kind"], "PASS_THROUGH")
+        drop = ("goal_id",)
+        self.assertEqual({k: v for k, v in goal.items() if k not in drop}, {k: v for k, v in plain.items() if k not in drop})
+
+    def test_provider_time_counts_in_budget(self):
+        """공급자 부르는 시간도 계산 시간 상한에 들어감 (DB-11 ⑤, B 결정)."""
+        import time as _t
+        t = PlaceTarget(center_xy_m=(0.235, -0.35), top_z_m=0.18, yaw_rad=0.0, generation=1)
+
+        def slow(_):
+            _t.sleep((self.stage.compute_budget_ms + 5) / 1000.0)
+            return PlaceTargetDecision(t, "PLACE_OK")
+        self.stage.place_provider = slow
+        out = self.stage.process(self.bolt, make_frame())
+        self.assertEqual((out.goal["kind"], out.goal["reason"]), ("SKIP", "B_TIMEOUT"))
