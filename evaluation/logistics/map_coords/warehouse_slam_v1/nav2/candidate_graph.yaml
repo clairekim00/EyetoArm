@@ -1,0 +1,83 @@
+# 창고 9 × 9 m 후보 지점 그래프 v1 (D, builder2, 2026-12-08). CANDIDATE — 운영 config/logistics/graph.yaml 아님, 전환 금지.
+# 자리·접근점·회전 지점 좌표와 근거: candidate_layout.yaml (같은 폴더, map_id 같음).
+# 규칙은 config/logistics/graph.yaml v0 §6.1 와 같음(방향 그래프, edge_id = <출발>__<도착>, 접근점 → 자리 docking 앞으로,
+#   자리 → 접근점 reverse, 제자리 회전은 TP_*·AISLE_* 에서만, length_m 직선 3자리, zones·passes_slots 는 도구 계산과 같아야 함).
+# 검사: PYTHONPATH=src python3 -m eyetoarm.logistics.graph_tools --graph <이 파일> --layout <candidate_layout.yaml> check
+#       또는 wh_nav2_v1.py check (그래프 검사 + 월드 여유 표 + 자리-월드 대조)
+#
+# 길(양방향 통로, 앞으로):
+#   TP_CELL_1 ─ AISLE_R_E ─ AISLE_R_F ─ TP_SHIP_2 ─ TP_SHIP_1 ─ AISLE_B_L ─ AISLE_L_F ─ AISLE_L_E ─ TP_CELL_2
+# 갈래(들어갈 때 앞으로, 돌아올 때 reverse):
+#   TP_CELL_k → PRE_CELL_k(셀 직선, A D-17 과 같은 방식), AISLE_B_L → PRE_CHARGER_1·PRE_PARK(+y), TP_SHIP_k → PRE_SHIP_k(−y)
+# TP_SHIP_1 ─ AISLE_B_L 는 x −6.175 → −6.225 로 0.05 m 비스듬함(충전소 원점 x 와 출하 칸 x 가 월드에서 다름). 두 끝 모두 회전 node.
+# 지금 판과 달리 SHIP_1·SHIP_2 접근이 따로라 passes_slots 가 없음(SHIP_2 먼저 채우기 규칙 불필요 — E 확인 필요).
+# STORE_* 미합의: node 없음. length_source 는 STRAIGHT 만(NAV2_PLAN 은 지도 v1 이 생긴 뒤 wh_nav2_v1.py plan 으로 잼).
+version: 0
+map_id: sort_warehouse_racks_v1
+frame_id: map
+status: CANDIDATE
+
+nodes:
+  - {node_id: CELL_1, slot: true}
+  - {node_id: CELL_2, slot: true}
+  - {node_id: CHARGER_1, slot: true}
+  - {node_id: PARK, slot: true}
+  - {node_id: SHIP_1, slot: true}
+  - {node_id: SHIP_2, slot: true}
+  - {node_id: PRE_CELL_1, x: 0.16, y: -1.15, theta: 1.5708}
+  - {node_id: PRE_CELL_2, x: 0.16, y: 1.15, theta: -1.5708}
+  - {node_id: PRE_CHARGER_1, x: -6.225, y: 2.95, theta: 1.5708}
+  - {node_id: PRE_PARK, x: -6.225, y: 2.95, theta: 1.5708}
+  - {node_id: PRE_SHIP_1, x: -6.175, y: -3.0, theta: -1.5708}
+  - {node_id: PRE_SHIP_2, x: -5.175, y: -3.0, theta: -1.5708}
+  - {node_id: TP_CELL_1, x: 0.16, y: -3.75}
+  - {node_id: TP_CELL_2, x: 0.16, y: 3.8}
+  - {node_id: AISLE_R_E, x: -0.6, y: -3.75}
+  - {node_id: AISLE_R_F, x: -0.6, y: -2.8}
+  - {node_id: TP_SHIP_2, x: -5.175, y: -2.8}
+  - {node_id: TP_SHIP_1, x: -6.175, y: -2.8}
+  - {node_id: AISLE_B_L, x: -6.225, y: 2.8}
+  - {node_id: AISLE_L_F, x: -0.6, y: 2.8}
+  - {node_id: AISLE_L_E, x: -0.6, y: 3.8}
+
+edges:
+  - {edge_id: TP_CELL_1__AISLE_R_E, start: TP_CELL_1, end: AISLE_R_E, length_m: 0.760, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_R_E__TP_CELL_1, start: AISLE_R_E, end: TP_CELL_1, length_m: 0.760, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_R_E__AISLE_R_F, start: AISLE_R_E, end: AISLE_R_F, length_m: 0.950, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_R_F__AISLE_R_E, start: AISLE_R_F, end: AISLE_R_E, length_m: 0.950, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_R_F__TP_SHIP_2, start: AISLE_R_F, end: TP_SHIP_2, length_m: 4.575, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_SHIP_2__AISLE_R_F, start: TP_SHIP_2, end: AISLE_R_F, length_m: 4.575, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_SHIP_2__TP_SHIP_1, start: TP_SHIP_2, end: TP_SHIP_1, length_m: 1.000, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_SHIP_1__TP_SHIP_2, start: TP_SHIP_1, end: TP_SHIP_2, length_m: 1.000, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_SHIP_1__AISLE_B_L, start: TP_SHIP_1, end: AISLE_B_L, length_m: 5.600, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_B_L__TP_SHIP_1, start: AISLE_B_L, end: TP_SHIP_1, length_m: 5.600, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_B_L__AISLE_L_F, start: AISLE_B_L, end: AISLE_L_F, length_m: 5.625, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_F__AISLE_B_L, start: AISLE_L_F, end: AISLE_B_L, length_m: 5.625, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_F__AISLE_L_E, start: AISLE_L_F, end: AISLE_L_E, length_m: 1.000, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_E__AISLE_L_F, start: AISLE_L_E, end: AISLE_L_F, length_m: 1.000, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_E__TP_CELL_2, start: AISLE_L_E, end: TP_CELL_2, length_m: 0.760, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_CELL_2__AISLE_L_E, start: TP_CELL_2, end: AISLE_L_E, length_m: 0.760, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: TP_CELL_1__PRE_CELL_1, start: TP_CELL_1, end: PRE_CELL_1, length_m: 2.600, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_CELL_1__TP_CELL_1, start: PRE_CELL_1, end: TP_CELL_1, length_m: 2.600, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: TP_CELL_2__PRE_CELL_2, start: TP_CELL_2, end: PRE_CELL_2, length_m: 2.650, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_CELL_2__TP_CELL_2, start: PRE_CELL_2, end: TP_CELL_2, length_m: 2.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: AISLE_B_L__PRE_CHARGER_1, start: AISLE_B_L, end: PRE_CHARGER_1, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_CHARGER_1__AISLE_B_L, start: PRE_CHARGER_1, end: AISLE_B_L, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: AISLE_B_L__PRE_PARK, start: AISLE_B_L, end: PRE_PARK, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_PARK__AISLE_B_L, start: PRE_PARK, end: AISLE_B_L, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: TP_SHIP_1__PRE_SHIP_1, start: TP_SHIP_1, end: PRE_SHIP_1, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_SHIP_1__TP_SHIP_1, start: PRE_SHIP_1, end: TP_SHIP_1, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: TP_SHIP_2__PRE_SHIP_2, start: TP_SHIP_2, end: PRE_SHIP_2, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_SHIP_2__TP_SHIP_2, start: PRE_SHIP_2, end: TP_SHIP_2, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_CELL_1__CELL_1, start: PRE_CELL_1, end: CELL_1, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_1], docking: true, reverse: false}
+  - {edge_id: CELL_1__PRE_CELL_1, start: CELL_1, end: PRE_CELL_1, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_1], docking: false, reverse: true}
+  - {edge_id: PRE_CELL_2__CELL_2, start: PRE_CELL_2, end: CELL_2, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_2], docking: true, reverse: false}
+  - {edge_id: CELL_2__PRE_CELL_2, start: CELL_2, end: PRE_CELL_2, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_2], docking: false, reverse: true}
+  - {edge_id: PRE_CHARGER_1__CHARGER_1, start: PRE_CHARGER_1, end: CHARGER_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: CHARGER_1__PRE_CHARGER_1, start: CHARGER_1, end: PRE_CHARGER_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_PARK__PARK, start: PRE_PARK, end: PARK, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: PARK__PRE_PARK, start: PARK, end: PRE_PARK, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_SHIP_1__SHIP_1, start: PRE_SHIP_1, end: SHIP_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: SHIP_1__PRE_SHIP_1, start: SHIP_1, end: PRE_SHIP_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_SHIP_2__SHIP_2, start: PRE_SHIP_2, end: SHIP_2, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: SHIP_2__PRE_SHIP_2, start: SHIP_2, end: PRE_SHIP_2, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}

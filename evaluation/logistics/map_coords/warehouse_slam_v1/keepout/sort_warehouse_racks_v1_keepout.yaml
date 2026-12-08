@@ -1,0 +1,8 @@
+# sort_warehouse_racks_v1 과 같은 격자의 keepout 후보. 0 = keepout. 운영 Nav2 미연결. 미정(B 좌표 협의): 없음
+image: sort_warehouse_racks_v1_keepout.pgm
+mode: trinary
+resolution: 0.025
+origin: [-7.475, -5.0, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

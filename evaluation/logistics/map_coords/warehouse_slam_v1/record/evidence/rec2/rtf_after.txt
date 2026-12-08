@@ -1,0 +1,70 @@
+sim_time {
+  sec: 476
+  nsec: 476000000
+}
+real_time {
+  sec: 485
+  nsec: 231161419
+}
+iterations: 476476
+real_time_factor: 1.0006073686727843
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 476
+  nsec: 576000000
+}
+real_time {
+  sec: 485
+  nsec: 331161816
+}
+iterations: 476576
+real_time_factor: 0.999542209667972
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 476
+  nsec: 677000000
+}
+real_time {
+  sec: 485
+  nsec: 432161464
+}
+iterations: 476677
+real_time_factor: 0.99997900044099075
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 476
+  nsec: 777000000
+}
+real_time {
+  sec: 485
+  nsec: 532163068
+}
+iterations: 476777
+real_time_factor: 0.99916968998762024
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 476
+  nsec: 877000000
+}
+real_time {
+  sec: 485
+  nsec: 632164788
+}
+iterations: 476877
+real_time_factor: 0.998597968452293
+step_size {
+  nsec: 1000000
+}
+

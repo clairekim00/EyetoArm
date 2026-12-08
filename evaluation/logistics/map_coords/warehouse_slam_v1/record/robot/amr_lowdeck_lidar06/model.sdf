@@ -1,0 +1,212 @@
+<?xml version="1.0"?>
+<!--
+  amr_lowdeck: 저상형 차동 구동 이동 로봇(4~5주차 물류 연동, 계획서 §2.8 범위 2번). 값은 모두 A 제안값(정할 것).
+  구조 참고: ARNav-bot(github.com/girija-connect/ARNav-bot, MIT) — 납작한 상자 몸체·차동 바퀴 2·마찰 없는 보조 바퀴·
+  프리스매틱 들기 판·앞쪽 라이다 구성을 따왔고, 크기를 분류 셀에 맞게 줄이고 플러그인을 gz sim 8(Harmonic) 이름으로 새로 썼다.
+
+  좌표: base_link 원점 = 바닥 위 두 구동 바퀴 사이 가운데(z 0), +x 앞, +z 위. Nav2 base_footprint와 같은 자리.
+  높이(A 결정 2026-12-02 「파레트 높이를 컨베이어 높이에 맞춰」·「그 높이에 맞게 로봇 조절」, #542): 파레트 윗면 0.100 m·밑면 0.085 m에 맞춤.
+  몸체 0.40 x 0.30 m, 바닥에서 0.015~0.060 m. 바퀴 반지름 0.03 m(윗면 0.060 m). 들기 판 0.36 x 0.26 x 0.012 m + 깔개 2 mm,
+  깔개 윗면 0.074 m(내림, 파레트 밑면과 1.1 cm 틈)~0.124 m(올림, 들기 0.05 m). 붙여 든 파레트는 0.05 m 올라 다리 밑 0.05 m·윗면 0.15 m.
+  들기 0.05 m(A 결정 2026-12-02 「가」, #542 r1): 0.03 m면 운반 중 다리 밑(0.03)이 라이다 평면 0.04 m를 가로질러 충돌 감시가 멈춤(B #270 검토 4번).
+  라이다 평면 0.04 m(몸체 앞쪽 홈 안, 파레트 밑면 아래라 다리를 봄), 앞 180도. 센서 프레임 lidar_link·imu_link는 몸체 링크에 붙은 이름뿐이므로
+  base_link → lidar_link(0.19 0 0.04)·imu_link(0 0 0.03) 고정 TF는 띄우는 쪽(scripts/amr_spawn.launch.py)이 발행한다.
+
+  충돌 모양 5개(몸체 상자 1, 구동 바퀴 원기둥 2, 보조 바퀴 구 2). 들기 판에는 충돌을 두지 않는다:
+    - 실제 운반은 파레트를 DetachableJoint로 들기 판에 붙여 한다(계획서 §2.8 범위 3번). 붙은 동안 판-파레트 접촉은 필요 없다.
+    - 판이 파레트 밑면(0.085 m) 위로 오를 때 생기는 판-파레트 접촉 계산(#456: 접촉이 부품 비용을 1.5~5.9배로 키움)과
+      떨림을 피한다.
+  보조 바퀴는 따로 링크를 두지 않고 몸체 링크의 충돌 모양으로 넣어 링크·관절 수를 줄였다(마찰 0).
+
+  토픽은 이름공간 없이 쓴다(cmd_vel, odom, tf, scan, imu, joint_states, lift/cmd_pos). 여러 대를 띄울 때는
+  scripts/amr_sdf.py가 앞에 「amr1/」 같은 접두어를 붙인 사본을 만든다(amr_ws_ref robot_sdf.py와 같은 방식).
+-->
+<sdf version="1.9">
+  <model name="amr_lowdeck">
+    <pose>0 0 0 0 0 0</pose>
+
+    <link name="base_link">
+      <inertial>
+        <pose>0 0 0.0375 0 0 0</pose>
+        <mass>8.0</mass>
+        <!-- 상자 0.40 x 0.30 x 0.045, 8 kg -->
+        <inertia><ixx>0.06135</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.10802</iyy><iyz>0</iyz><izz>0.16667</izz></inertia>
+      </inertial>
+
+      <collision name="body">
+        <pose>0 0 0.0375 0 0 0</pose>
+        <geometry><box><size>0.40 0.30 0.045</size></box></geometry>
+      </collision>
+      <collision name="caster_front">
+        <pose>0.15 0 0.015 0 0 0</pose>
+        <geometry><sphere><radius>0.015</radius></sphere></geometry>
+        <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction></surface>
+      </collision>
+      <collision name="caster_rear">
+        <pose>-0.15 0 0.015 0 0 0</pose>
+        <geometry><sphere><radius>0.015</radius></sphere></geometry>
+        <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction></surface>
+      </collision>
+
+      <!-- 겉모양: 몸체(앞 2 cm 비움) + 앞 범퍼 위·아래 띠. 그 사이 높이 0.03~0.05 m 홈에 라이다가 들어감 -->
+      <visual name="body_visual">
+        <pose>-0.01 0 0.0375 0 0 0</pose>
+        <geometry><box><size>0.38 0.30 0.045</size></box></geometry>
+        <material><ambient>0.85 0.86 0.88 1</ambient><diffuse>0.92 0.93 0.95 1</diffuse></material>
+      </visual>
+      <visual name="bumper_low">
+        <pose>0.19 0 0.0225 0 0 0</pose>
+        <geometry><box><size>0.02 0.30 0.015</size></box></geometry>
+        <material><ambient>0.08 0.25 0.55 1</ambient><diffuse>0.10 0.35 0.75 1</diffuse></material>
+      </visual>
+      <visual name="bumper_high">
+        <pose>0.19 0 0.055 0 0 0</pose>
+        <geometry><box><size>0.02 0.30 0.01</size></box></geometry>
+        <material><ambient>0.08 0.25 0.55 1</ambient><diffuse>0.10 0.35 0.75 1</diffuse></material>
+      </visual>
+      <visual name="lidar_visual">
+        <pose>0.185 0 0.04 0 0 0</pose>
+        <geometry><cylinder><radius>0.018</radius><length>0.016</length></cylinder></geometry>
+        <material><ambient>0.1 0.1 0.12 1</ambient><diffuse>0.12 0.12 0.14 1</diffuse></material>
+      </visual>
+
+      <!-- 라이다: 몸체 앞쪽 홈 안, 바닥 위 0.04 m(파레트 밑면 0.085 m 아래). 앞 180도(뒤쪽은 몸체가 가림), 181점(1도), 10 Hz -->
+      <sensor name="lidar" type="gpu_lidar">
+        <!-- warehouse_slam_v1 record 사본: A 결정 0.06 m(D-18). 저장소 모델은 0.04 그대로 -->
+        <pose>0.19 0 0.06 0 0 0</pose>
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <visualize>false</visualize>
+        <topic>scan</topic>
+        <gz_frame_id>lidar_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal><samples>181</samples><resolution>1</resolution><min_angle>-1.5708</min_angle><max_angle>1.5708</max_angle></horizontal>
+            <vertical><samples>1</samples><min_angle>0</min_angle><max_angle>0</max_angle></vertical>
+          </scan>
+          <range><min>0.05</min><max>8.0</max><resolution>0.01</resolution></range>
+          <noise><type>gaussian</type><mean>0.0</mean><stddev>0.005</stddev></noise>
+        </lidar>
+      </sensor>
+
+      <!-- IMU: 월드에 gz-sim-imu-system이 있어야 발행된다(sort_cell.sdf 원본에는 없음) -->
+      <sensor name="imu" type="imu">
+        <pose>0 0 0.03 0 0 0</pose>
+        <always_on>true</always_on>
+        <update_rate>50</update_rate>
+        <topic>imu</topic>
+        <gz_frame_id>imu_link</gz_frame_id>
+      </sensor>
+    </link>
+
+    <link name="left_wheel">
+      <pose>0 0.12 0.03 -1.5708 0 0</pose>
+      <inertial>
+        <mass>0.3</mass>
+        <inertia><ixx>0.0000831</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.0000831</iyy><iyz>0</iyz><izz>0.000135</izz></inertia>
+      </inertial>
+      <collision name="tire">
+        <geometry><cylinder><radius>0.03</radius><length>0.025</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+      </collision>
+      <visual name="tire_visual">
+        <geometry><cylinder><radius>0.03</radius><length>0.025</length></cylinder></geometry>
+        <material><ambient>0.04 0.04 0.04 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+      </visual>
+    </link>
+    <link name="right_wheel">
+      <pose>0 -0.12 0.03 -1.5708 0 0</pose>
+      <inertial>
+        <mass>0.3</mass>
+        <inertia><ixx>0.0000831</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.0000831</iyy><iyz>0</iyz><izz>0.000135</izz></inertia>
+      </inertial>
+      <collision name="tire">
+        <geometry><cylinder><radius>0.03</radius><length>0.025</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+      </collision>
+      <visual name="tire_visual">
+        <geometry><cylinder><radius>0.03</radius><length>0.025</length></cylinder></geometry>
+        <material><ambient>0.04 0.04 0.04 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+      </visual>
+    </link>
+    <!-- 바퀴 링크는 x축으로 -90도 돌려 놓았으므로 회전축은 링크 +z(= 몸체 +y) -->
+    <joint name="left_wheel_joint" type="revolute">
+      <parent>base_link</parent><child>left_wheel</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+    </joint>
+    <joint name="right_wheel_joint" type="revolute">
+      <parent>base_link</parent><child>right_wheel</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+    </joint>
+
+    <!-- 들기 판: 보이는 동작만(충돌 없음, 위 설명). 판 0.060~0.072 m, 깔개 윗면 0.074 m에서 0~0.05 m 올라감 -->
+    <link name="lift_link">
+      <pose>0 0 0.066 0 0 0</pose>
+      <inertial>
+        <mass>0.5</mass>
+        <inertia><ixx>0.002823</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.005406</iyy><iyz>0</iyz><izz>0.008217</izz></inertia>
+      </inertial>
+      <visual name="plate">
+        <geometry><box><size>0.36 0.26 0.012</size></box></geometry>
+        <material><ambient>0.08 0.25 0.55 1</ambient><diffuse>0.10 0.35 0.75 1</diffuse></material>
+      </visual>
+      <visual name="pad">
+        <pose>0 0 0.007 0 0 0</pose>
+        <geometry><box><size>0.32 0.22 0.002</size></box></geometry>
+        <material><ambient>0.04 0.04 0.04 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+      </visual>
+    </link>
+    <joint name="lift_joint" type="prismatic">
+      <parent>base_link</parent><child>lift_link</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>0</lower><upper>0.05</upper><effort>200</effort><velocity>0.05</velocity></limit>
+        <dynamics><damping>20</damping></dynamics>
+      </axis>
+    </joint>
+
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <wheel_separation>0.24</wheel_separation>
+      <wheel_radius>0.03</wheel_radius>
+      <topic>cmd_vel</topic>
+      <odom_topic>odom</odom_topic>
+      <tf_topic>tf</tf_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_link</child_frame_id>
+      <odom_publish_frequency>30</odom_publish_frequency>
+      <max_linear_velocity>0.5</max_linear_velocity>
+      <min_linear_velocity>-0.5</min_linear_velocity>
+      <max_angular_velocity>1.5</max_angular_velocity>
+      <min_angular_velocity>-1.5</min_angular_velocity>
+      <max_linear_acceleration>0.5</max_linear_acceleration>
+      <min_linear_acceleration>-0.5</min_linear_acceleration>
+      <max_angular_acceleration>2.0</max_angular_acceleration>
+      <min_angular_acceleration>-2.0</min_angular_acceleration>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>joint_states</topic>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>lift_joint</joint_name>
+      <topic>lift/cmd_pos</topic>
+      <!-- 들기 이득(A 결정 2026-12-01 「나」, #509): 짐(파레트+상자 약 2.96 kg)을 붙이고도 0.03 m 가까이 오르게(올림 확인 ±5 mm, A 결정 #512).
+        예전 p 2000은 들기 판 0.5 kg + 짐 2.96 kg의 무게 약 34 N을 받치는 데 오차 약 17 mm가 필요해
+        0.03 m 명령에 0.014~0.016 m에서 멈췄다(#506). p 20000이면 같은 무게에 오차 약 1.7 mm.
+        d는 짐 실었을 때 임계 감쇠(약 2·√(20000·3.46) ≈ 526)에 가깝게 400(관절 감쇠 20 더함), 빈 판(0.5 kg)에서는
+        과감쇠라 넘침 없음. 물리 1 ms에서 빈 판 (420/0.5)·0.001 ≈ 0.84 < 2라 안정. i는 남는 오차를 없애려고 200, i_max 50 그대로.
+        확인: _workspace/509_builder4_report.md(Gazebo 표). 값은 이 확인 근거의 가안.
+        #542(파레트 윗면 0.100 m)로 짐이 가벼워짐(pallet_bolt_ab 2.48 kg, pallet_bolt_a 2.18 kg): 이득은 그대로, 오차는 더 작다.
+        #542 r1 들기 0.05 m: 정적 오차는 무게로만 정해져(높이와 무관) (0.5 + 2.48)·9.81 / 20000 ≈ 1.5 mm, i가 남는 오차를 줄임 → 0.05 m ±5 mm 안. -->
+      <p_gain>20000</p_gain><i_gain>200</i_gain><d_gain>400</d_gain>
+      <i_max>50</i_max><i_min>-50</i_min>
+      <cmd_max>200</cmd_max><cmd_min>-200</cmd_min>
+    </plugin>
+
+    <!-- 파레트 붙이기(로봇 실행 상세설계 §4.3, #506): 파레트 모델 이름은 실행마다 달라 이 파일에는 넣지 않는다.
+      scripts/amr_sdf.py가 파레트마다 붙이기 플러그인 하나(부모 lift_link, 자식 링크 link,
+      토픽 <이름공간>/pallet/<파레트>/attach·detach·state)를 만든다. 생성 SDF에 넣거나(pallet_plugins_xml)
+      실행 중에 붙인다(attach_system_request). 붙인 뒤 들기 판을 올리면 파레트가 같이 올라간다(마찰 들기 아님). -->
+  </model>
+</sdf>

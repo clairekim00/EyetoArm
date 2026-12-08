@@ -1,0 +1,36 @@
+lidar_z(사본) 0.06
+scan world_pose z 0.06
+topic /amr1/scan
+header {
+  stamp {
+    sec: 28
+    nsec: 800000000
+  }
+  data {
+    key: "frame_id"
+    value: "lidar_link"
+  }
+  data {
+    key: "seq"
+    value: "210"
+  }
+}
+frame: "lidar_link"
+world_pose {
+  position {
+    x: 0.19
+    z: 0.06
+  }
+  orientation {
+    w: 1
+  }
+}
+angle_min: -1.5708
+angle_max: 1.5708
+angle_step: 0.017453333333333335
+range_min: 0.05
+range_max: 8
+count: 181
+vertical_angle_step: nan
+vertical_count: 1
+

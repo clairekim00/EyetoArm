@@ -1,0 +1,42 @@
+{
+ "label": "rec1",
+ "mode": "record",
+ "domain": "89",
+ "partition": "wh_slam_v1_rec",
+ "world": "/home/user/EyetoArm/evaluation/logistics/map_coords/warehouse_slam_v1/record/world/sort_warehouse_racks_v1rec.sdf",
+ "robot_sdf": "/home/user/EyetoArm/evaluation/logistics/map_coords/warehouse_slam_v1/record/robot/amr_lowdeck_lidar06/model.sdf",
+ "lidar_z": 0.06,
+ "start": [
+  -2.975,
+  1.0,
+  0.0
+ ],
+ "t_start": "2026-12-08 02:58:14",
+ "arm_active_s": 13,
+ "rtf_before": [
+  1.0000820067245515,
+  0.9998120353373566,
+  1.000024000576014,
+  0.9989910190707385,
+  0.9992705325112667
+ ],
+ "scan_world_z": 0.06,
+ "drive_rc": 0,
+ "drive_wall_s": 451.2,
+ "rtf_after": [
+  0.9992585501557844,
+  0.9995881696740943,
+  0.9977510690902706,
+  1.0005503026664666,
+  1.0003961568781237
+ ],
+ "drive_sim_s": 444.4,
+ "drive_wall_s_inner": 448.3,
+ "drive_rtf": 0.991,
+ "rec": "/home/user/EyetoArm/outputs/warehouse_slam_v1/record/rec1/rec/rec.npz",
+ "t_end": "2026-12-08 03:07:19",
+ "cleanup_left": [
+  497896
+ ],
+ "after_cleanup": []
+}
