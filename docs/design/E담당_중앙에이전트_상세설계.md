@@ -336,6 +336,7 @@ stateDiagram-v2
 - `state` 주기는 12/6까지 정합니다(E 안 1 s). 그 전에는 사건마다 오는 `state`로 판정하고 주기는 설정값으로 둡니다.
 - **거부 알아내기:** 로봇은 order를 거부해도 `state.orderId`를 예전 order로 둡니다. E는 `WARNING` 오류의 `errorReferences`에 이 `orderId`가 있으면 거부(실패)로 봅니다. action이 없는 order(`GO_TO`)는 `CRITICAL` 오류로 실패를 압니다.
 - **구현(2026-12-02):** `central_agent/vda.py` `apply_state`·`apply_connection`(콜백: 사본만 바꿈) → tick에서 `update_tasks`(판정) → planner. 수락 시간 초과 `ACCEPT_TIMEOUT`(설정 `order_accept_timeout_s`, 임시 10 s), RUNNING 중 `state`가 끊긴 지 `offline_grace_s`(임시 5 s)를 넘으면 `CONNECTION_LOST`. A 연결부가 `state`를 1 s마다 보내므로(`state_period_s`) 맞는 기준입니다.
+- **`STOP`과 `cancelOrder`(EA-08, 2026-12-08):** `STOPPING` 중 로봇이 하고 있는(`RUNNING`) 작업이 있으면 로봇마다 한 번 `instantActions` `cancelOrder`(`actionParameters` `orderId`)를 보냅니다. 끝났는지는 `orderId`가 아니라(취소 뒤에도 같은 값) `state.instantActionStates`에서 그 `actionId`가 `FINISHED`인지로 봅니다. 그때까지는 그 로봇의 작업을 판정하지 않습니다(취소 중엔 남은 action이 먼저 `FAILED`로 보이고 돌던 `pick`·`drop`은 끝까지 감, A 회신). `FINISHED`면 최종 `loads`로 한 번 판정합니다: 이미 끝났으면 성공, 파레트가 붙었으면 `attached`, 그 밖에는 `FAILED`(`CANCELED_BY_STOP`)로 바꾸고 §5.3의 `STOPPING` 규칙이 `CANCELED`(든 파레트가 있으면 `BLOCKED`)로 정리합니다. 로봇이 `FAILED`(`NO_ORDER_TO_CANCEL`)로 답하면 그 order는 이미 끝난 것이므로 평소 판정으로 돌아가고, `cancel_timeout_s`(임시 30 s) 안에 안 끝나도 평소 판정으로 돌아갑니다. 로봇이 아직 받지 않은(`DISPATCHED`) 작업에는 보내지 않습니다(받으면 `RUNNING`, 거부·시간 초과면 실패). 같은 order에 두 번 보내지 않습니다(두 번째는 로봇이 `NO_ORDER_TO_CANCEL`로 거절해 「이미 끝남」으로 잘못 읽힘). 구현: `central_agent/core.py` `_send_cancel_orders`·`_progress_cancels`, `vda.py` `build_cancel_order`·`finish_cancel`.
 
 ## 6. 판단 규칙 (규칙 기반 배정 초안)
 

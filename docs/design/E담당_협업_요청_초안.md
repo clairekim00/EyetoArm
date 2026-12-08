@@ -1,6 +1,6 @@
 # E → A·B·C·D 협업 요청 초안 (4주차)
 
-문서 버전 0.2 · **E 제안 · 발송 2026-12-01 · 담당자 A 회신 받음(EA-01~08·EX-01·02), 담당자 D 답은 D 상세설계로 받음(ED-01~03, E 회신 §6), 담당자 C 회신 받음(EC-01~04·EX-02), 담당자 B 회신 받음(EB-01)** · 최초 2026-12-01 · 갱신 2026-12-07(담당자 A 회신 EA-08)
+문서 버전 0.2 · **E 제안 · 발송 2026-12-01 · 담당자 A 회신 받음(EA-01~08·EX-01·02), 담당자 D 답은 D 상세설계로 받음(ED-01~03, E 회신 §6), 담당자 C 회신 받음(EC-01~04·EX-02), 담당자 B 회신 받음(EB-01)** · 최초 2026-12-01 · 갱신 2026-12-08(EA-09 추가)
 
 | 항목 | 내용 |
 |---|---|
@@ -31,6 +31,7 @@
 | 0.2 (12/7 요청) | 2026-12-07 | EA-08(`STOP`에 `cancelOrder` 쓰기, A 요청 8건), EC-07(12/7 화면 연동 확인, C 요청 7건) 추가, 전체 22건. ED-04에 보관 자리 후속 확인(`layout.yaml` v1 날짜). 12/5에 알린 A 연결부 `instantActions`·`manufacturer`·`serialNumber` 2건은 코드로 해결을 확인 |
 | 0.2 (담당자 A 회신 EA-08) | 2026-12-07 | 담당자 A가 EA-08에 회신: 동의. ① 멈춤·`orderId` 유지는 같으나 남은 action은 `FAILED`(`actionResult` `취소됨: cancelOrder`), 돌던 동작은 끝까지 하고 `cancelOrder` `FINISHED`로 끝남을 알림 ② 같음(`loads`는 붙음 상태로만) ③ `cancelOrder` `FINISHED` 뒤 새 `orderId`는 받음(그 전은 `OTHER_ORDER_ACTIVE`). 취소·주행 실패 뒤 교대 구역 잠금은 직후 쥔 채, 다른 node 도착 때 가려던 구역까지 반납(고침, 단위 시험만). Gazebo·실제 Nav2·실제 E 잠금 서비스는 확인 안 함 |
 | 0.2 (담당자 A 회신 EA-04 보탬) | 2026-12-07 | 담당자 A가 EA-04 회신의 「맞출 오류 이름」에 `ZONE_LOCK_RELEASE_FAILED`(`WARNING`, 교대 구역 잠금 반납 호출의 예상 밖 오류, order는 계속, E 할 일 없음)를 보탬. 단위 시험만 |
+| 0.2 (12/8 요청) | 2026-12-08 | EA-09(`test_cli_opencv_run_imports_no_torch` 실패: 인식 CLI stdout에 `[C handoff]` 로그가 섞임, A 요청 9건) 추가. 12/8 전체 시험에서 환경과 무관하게 남은 실패 1건. 이 문서 게시로 전달(채팅 발송 없음) |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -61,7 +62,7 @@
 
 **우선 회신 요청 (12/2까지, 계획 §8 「계약 미결은 12/2까지」):** EA-01, EA-02, EA-03, EA-06, EC-01, EC-02, ED-01, EX-01, EX-02. 나머지는 12/3~12/6 기능 단독 구현 중에 정해도 됩니다.
 
-## 3. 담당자 A(로봇 실행)에게 요청 (8건)
+## 3. 담당자 A(로봇 실행)에게 요청 (9건)
 
 ### EA-01 `get_run` 조회에 잠금·복구 필드 추가
 
@@ -327,7 +328,7 @@
 ### EA-08 `STOP`에 `cancelOrder` 쓰기 (2026-12-07)
 
 - **배경:** E의 `STOP`은 지금 로봇 위 작업을 취소하지 않고 끝까지 기다립니다(`cancelOrder`가 없던 때의 임시 동작, E 작업계획 12/6). 담당자 A 연결부에 `instantActions` 처리(`stopCharging`·`cancelOrder`, A 결정 2026-12-02, `eyetoarm_amr/instant_actions.py`)가 들어왔고, `manufacturer`·`serialNumber`도 `eyetoarm`·`amr_1`로 맞아 있는 것을 코드로 확인했습니다(12/5 알림 2건은 해결로 봅니다).
-- **E 제안:** 사용자 `STOP`일 때 아직 로봇이 하는 작업이 있으면 `instantActions`로 `cancelOrder`를 보내고, 로봇 `state`에서 그 `orderId`가 끝났음을 확인한 뒤 작업을 `CANCELED`(든 파레트가 있으면 `BLOCKED`)로 정리합니다. 아직 E는 구현하지 않았습니다(A 회신 뒤 맞춤).
+- **E 제안:** 사용자 `STOP`일 때 아직 로봇이 하는 작업이 있으면 `instantActions`로 `cancelOrder`를 보내고, 로봇 `state`에서 그 `orderId`가 끝났음을 확인한 뒤 작업을 `CANCELED`(든 파레트가 있으면 `BLOCKED`)로 정리합니다. 12/8에 A 회신(아래)에 맞춰 구현했습니다(가짜 로봇으로만 확인, 실제 연결부는 연동 때).
 - **질문:**
 
   | # | 질문 | E가 가정한 것 |
@@ -359,6 +360,29 @@
 - **미결 영향:**
   - **확인한 범위:** 단위 시험(가짜 MQTT·주행·서비스)과 ROS 시험(가짜 Nav2 액션 서버, 2026-12-07 위 시험 모두 통과)뿐입니다. **Gazebo·실제 Nav2·실제 MQTT 브로커에서는 확인 안 함**(12/8 연동 때 확인). 파레트를 든 채 취소한 뒤 `loads`가 남는지를 한 시험으로 본 것은 없고 코드 읽기로 확인했습니다. 잠금을 기다리는 중의 취소도 코드 읽기로만 확인했습니다.
   - **교대 구역 잠금(고침, 2026-12-07):** 취소·주행 실패 직후에는 잠금을 쥔 채 두고, 그 뒤 로봇이 다른 node에 주행해 도착하면 가려던 구역의 잠금까지 반납합니다. 같은 구역으로 다시 가는 order면 새로 요청하지 않고 쥔 채 들어갑니다. 첫 node를 주행하지 않는 설정(`drive_to_first_node=false`)에서는 다음에 주행해 도착한 node에서 반납합니다. 이 고침은 **단위 시험(가짜 잠금 서비스)만 했으며 Gazebo·실제 E `ZoneLock` 서비스로는 확인 안 함**입니다(12/8 연동에서 잠금 옵션 `zone_lock_enabled`를 켤 때 확인). 잠금 옵션은 기본 꺼짐입니다.
+
+### EA-09 `test_cli_opencv_run_imports_no_torch` 실패: 인식 CLI stdout에 `[C handoff]` 로그가 섞임 (2026-12-08)
+
+- **배경:** 12/8에 `origin/main`을 받아 전체 시험(`pytest tests`)을 돌렸습니다. 통과 2673·실패 4·에러 21이었고, 실패 4건 중 3건은 E가 ROS 환경을 불러놓고 돌려서 난 것이라 환경 없이 다시 돌리니 통과했습니다. **1건만 환경과 상관없이 계속 실패합니다.**
+- **실패한 시험:** `tests/unit/test_ai_runner.py::AiCliTest::test_cli_opencv_run_imports_no_torch`(`PYTHONPATH=src`만 지정해 다시 돌려도 같음).
+- **원인(E가 확인한 것):**
+  - 시험은 `scripts/run_pipeline.py`를 OpenCV 방식으로 끝까지 돌리고 **stdout이 정확히 `0 none`** 이길 기대합니다(`assertEqual(res.stdout.strip(), "0 none")`, 667행).
+  - 실제 stdout은 5줄입니다. 앞 4줄이 `[C handoff] kind=RUN_START`·`RESULT`(`valid=False reason=CALIBRATION_MISMATCH`)·`INPUT_STATUS`(`END_OF_STREAM`)·`RUN_END`(`exit_code` 0)이고, 마지막 줄이 `0 none`입니다. stderr는 비어 있습니다.
+  - 마지막 줄이 `0 none`이므로 **종료 코드 0, torch·ultralytics 미로드라는 시험의 본뜻은 만족**합니다. 코드 결함이 아니라 시험이 stdout에 로그가 섞이는 것을 가정하지 않은 것으로 보입니다.
+  - 로그는 `scripts/run_pipeline.py` 880~881행에서 `HandoffProbe`를 항상 켜고 `src/eyetoarm/vision/c_handoff_probe.py`가 stdout에 `print`해서 나옵니다.
+- **E가 모르는 것:** 이 프로브가 어느 커밋에서 기본으로 켜졌는지는 확인하지 않았습니다(최근 `ee136cb`를 의심했으나 검증 안 함). 프로브를 stdout에 찍는 것이 의도인지도 모릅니다.
+- **E 제안(둘 중 하나, 정하는 쪽은 A):**
+
+  | # | 방법 | 비고 |
+  |---|---|---|
+  | ① | 시험에서 `res.stdout.strip().splitlines()[-1]`처럼 마지막 줄만 비교 | 가장 작은 고침. 시험 의도(torch 미로드) 그대로 |
+  | ② | 프로브 로그를 stderr로 보냄 | 다른 곳이 stdout 로그를 읽고 있다면 영향이 있어 범위가 큼 |
+
+- **질문:** 위 둘 중 어느 쪽으로 하시겠습니까? 인식 파이프라인(`scripts/run_pipeline.py`·`vision/`)을 지금 고치는 분이 A가 아니면 해당 담당을 알려 주세요.
+- **제안 기한:** 12/9(연동 전 시험을 초록으로 만들기 위함).
+- **미회신 영향:** E는 이 시험을 「기존 실패」로 두고, E 작업의 회귀로 세지 않습니다. E 코드는 고치지 않습니다.
+- **근거:** 12/8 전체 시험 결과, `tests/unit/test_ai_runner.py` 653~667행, `scripts/run_pipeline.py` 880~881행, `src/eyetoarm/vision/c_handoff_probe.py`.
+- **참고(같은 시험에서 본 환경 문제, 요청 아님):** `PySide6`가 없으면 `test_d_*` 17개 파일이 수집 단계에서 에러가 나고, `tests/tcp/cam_test.py`는 카메라 서버가 없으면 연결 거부로 에러가 납니다. `tests/integration/test_gripper_one_third.py` 4건 에러는 원인을 아직 보지 못했습니다.
 
 ## 4. 담당자 B(인식·주행)에게 요청 (1건)
 

@@ -32,6 +32,7 @@ COMMANDS = ('START', 'PAUSE', 'RESUME', 'STOP', 'SET_AUTO_RECOVERY', 'RETRY', 'C
 MAX_ATTEMPTS = recovery.MAX_ATTEMPTS   # 첫 시도 + 자동 재시도 1회(계획 §2.1)
 RECENT_DONE_NS = 10 * 10**9      # 상태 스냅샷에 끝난 작업을 남겨 두는 시간
 STOP_CHARGING_RESEND_NS = 3 * 10**9
+CANCEL_TIMEOUT_S = 30.0          # config amr.cancel_timeout_s 기본값(EA-08)
 REPLY_CACHE = 200                # 같은 request_id 응답을 기억하는 개수
 # 화면 명령에서 문자열이어야 하는 필드(#263). 목록·객체가 오면 BAD_COMMAND.
 COMMAND_STR_FIELDS = ('request_id', 'command', 'task_id', 'part_class', 'requester')
@@ -68,6 +69,7 @@ class AgentCore:
             world.amrs.setdefault(serial, AmrView(serial))
         self.accept_timeout_ns = int(float(a['amr']['order_accept_timeout_s']) * 1e9)
         self.offline_grace_ns = int(float(a['amr']['offline_grace_s']) * 1e9)
+        self.cancel_timeout_ns = int(float(a['amr'].get('cancel_timeout_s', CANCEL_TIMEOUT_S)) * 1e9)
         m = a['mqtt']
         self.manufacturer = str(m['manufacturer'])
         self.vda_prefix = f"{m['interface_name']}/{m['major_version']}/{self.manufacturer}"
@@ -81,6 +83,11 @@ class AgentCore:
         self._last_run_id = ''
         self._stop_sent_ns: dict[str, int] = {}
         self._stop_seq = 0
+        # STOP 때 보낸 cancelOrder(EA-08): serial -> (actionId, 취소하는 orderId, 보낸 시각).
+        # 끝날 때까지 그 로봇의 작업은 update_tasks로 판정하지 않는다(취소 중엔 action이 먼저 FAILED로 보임).
+        self._cancels: dict[str, tuple[str, str, int]] = {}
+        self._cancel_tried: set[str] = set()         # cancelOrder를 이미 보낸 orderId(거듭 안 보냄)
+        self._cancel_seq = 0
 
     # ---- 토픽 이름 ----
 
@@ -276,6 +283,12 @@ class AgentCore:
             return f'order {oid}를 보내지 못함(MQTT 연결 없음) → {task.task_id} {task.state}, 다시 보냄'
         if topic.endswith('/instantActions'):
             serial = topic.split('/')[-2]
+            if any(a.get('actionType') == 'cancelOrder' for a in payload.get('actions', [])):
+                sent = self._cancels.pop(serial, None)    # 다음 tick에 다시 보냄(EA-08)
+                if sent:
+                    self._cancel_tried.discard(sent[1])
+                self.log.write('order_unsent', now_ns, robot=serial, instant='cancelOrder')
+                return f'{serial} cancelOrder를 보내지 못함(MQTT 연결 없음) → 다음 tick에 다시'
             self._stop_sent_ns.pop(serial, None)
             self.log.write('order_unsent', now_ns, robot=serial, instant='stopCharging')
             return f'{serial} stopCharging을 보내지 못함(MQTT 연결 없음) → 다음 tick에 다시'
@@ -303,14 +316,16 @@ class AgentCore:
         w = self.world
         self._now_ns = now_ns
         self.log.sample(now_ns, wall_s)
+        ts = vda.iso_timestamp(wall_s)
         self._reconcile_robots(now_ns, out)
+        self._progress_cancels(now_ns, out)
         for e in vda.update_tasks(w, now_ns, self.accept_timeout_ns, self.offline_grace_ns,
-                                  frozenset(self._reconcile)):
+                                  frozenset(self._reconcile) | frozenset(self._cancels)):
             out.events.append(f'작업 {e.task_id} {e.kind} {e.reason}'.rstrip())
+        self._send_cancel_orders(out, now_ns, ts)
         self._log_tasks(now_ns, 'ROBOT_STATE')
         decisions = planner.decide(w, now_ns, self.params)
         planner.apply(w, decisions, now_ns, self.params)
-        ts = vda.iso_timestamp(wall_s)
         plan: dict[str, dict] = {}
         for d in decisions:
             if d.kind == D.DISPATCH:
@@ -421,6 +436,60 @@ class AgentCore:
                 out.events.append(f'재시작 맞춤 {task_id} {serial}: {result}')
                 self.log.write('reconcile', now_ns, task_id=task_id, serial=serial,
                                result=result, robot_order=v.order_id)
+
+    # ---- STOP 때 cancelOrder (EA-08) ----
+
+    def _send_cancel_orders(self, out: Outbox, now_ns: int, ts: str) -> None:
+        """STOPPING 중 로봇이 하고 있는 작업(RUNNING)이 있으면 그 order를 취소하라고 한 번 보낸다.
+
+        DISPATCHED는 로봇이 아직 받지 않았으므로 보내지 않는다(받으면 RUNNING, 거부·시간 초과면 실패).
+        같은 로봇에 거듭 보내지 않는다: 두 번째 cancelOrder는 로봇이 NO_ORDER_TO_CANCEL로 거절해
+        「이미 끝남」으로 잘못 읽힐 수 있다.
+        """
+        w = self.world
+        if w.agent.mode != M.STOPPING:
+            return
+        for serial in sorted(w.amrs):
+            if serial in self._cancels or serial in self._reconcile:
+                continue
+            running = [t for t in w.tasks.values()
+                       if t.robot == serial and t.state == T.RUNNING and t.order_id]
+            if not running or w.amrs[serial].connection != 'ONLINE':
+                continue
+            order_id = running[0].order_id
+            if order_id in self._cancel_tried:
+                continue
+            self._cancel_tried.add(order_id)
+            self._cancel_seq += 1
+            action_id = f'cancelOrder/{self._cancel_seq}'
+            topic = self.vda_topic(serial, 'instantActions')
+            out.mqtt.append((topic, vda.build_cancel_order(
+                vda.OrderHeader(self.manufacturer, serial), self.headers.next(topic), ts,
+                action_id, order_id)))
+            self._cancels[serial] = (action_id, order_id, now_ns)
+            out.events.append(f'STOP: {serial} cancelOrder {order_id} 보냄')
+            self.log.write('cancel_order', now_ns, robot=serial, order_id=order_id,
+                           action_id=action_id, phase='sent')
+
+    def _progress_cancels(self, now_ns: int, out: Outbox) -> None:
+        """보낸 cancelOrder의 결과를 본다. FINISHED면 최종 state로 작업을 정리, 아니면 평소 판정으로."""
+        for serial, (action_id, order_id, sent_ns) in sorted(self._cancels.items()):
+            view = self.world.amrs[serial]
+            status = view.instant_states.get(action_id) or view.action_states.get(action_id, '')
+            if status == 'FINISHED':
+                phase = 'finished'
+                for e in vda.finish_cancel(self.world, serial, order_id, now_ns):
+                    out.events.append(f'작업 {e.task_id} {e.kind} {e.reason}'.rstrip())
+            elif status == 'FAILED':
+                phase = 'refused'           # NO_ORDER_TO_CANCEL: 그 order는 이미 끝남 → 평소 판정
+            elif now_ns - sent_ns > self.cancel_timeout_ns:
+                phase = 'timeout'           # 끝내 안 끝남 → 평소 판정(ACTION_FAILED·CONNECTION_LOST 등)
+            else:
+                continue
+            del self._cancels[serial]
+            out.events.append(f'STOP: {serial} cancelOrder {order_id} {phase}')
+            self.log.write('cancel_order', now_ns, robot=serial, order_id=order_id,
+                           action_id=action_id, phase=phase, status=status)
 
     # ---- 기록 ----
 
